@@ -1,0 +1,136 @@
+{
+  "args": {
+    "video": "../../temp/sample_data_1.mp4",
+    "mode": "single",
+    "model": "qwen2.5vl:7b",
+    "fps": "2.0",
+    "start": "None",
+    "end": "None",
+    "crop": "1348:1080:286:0",
+    "height": "448",
+    "num_ctx": "16384",
+    "out": "outputs"
+  },
+  "result": [
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no vehicles moving into the ego vehicle's lane from an adjacent lane, side road, or driveway. The vehicles in the image are already in their respective lanes."
+      },
+      "seconds": 1.2,
+      "prompt_tokens": 1201,
+      "t": 0.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no vehicles moving into the ego vehicle's lane from an adjacent lane or side road. The vehicles in the image are already in the ego vehicle's lane."
+      },
+      "seconds": 2.1,
+      "prompt_tokens": 1201,
+      "t": 0.5
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no four-wheeled vehicles moving into the ego vehicle's lane from an adjacent lane or side road. The vehicles in the image are already driving ahead in the ego lane."
+      },
+      "seconds": 2.2,
+      "prompt_tokens": 1201,
+      "t": 1.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no four-wheeled vehicles moving into the ego vehicle's lane from an adjacent lane or side road. The vehicles in the image are either already in the ego vehicle's lane or are further ahead."
+      },
+      "seconds": 2.3,
+      "prompt_tokens": 1201,
+      "t": 1.5
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no four-wheeled vehicles moving into the ego vehicle's lane from an adjacent lane or side road. The vehicles in the image are already driving ahead in the ego lane."
+      },
+      "seconds": 2.2,
+      "prompt_tokens": 1201,
+      "t": 2.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "There are no vehicles moving into the ego vehicle's lane from an adjacent lane or side road. The vehicles in the image are already in their respective lanes."
+      },
+      "seconds": 2.1,
+      "prompt_tokens": 1201,
+      "t": 2.5
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The image shows a busy street with multiple vehicles, but there is no four-wheeled vehicle moving into the ego vehicle's lane from an adjacent lane or a side road. The vehicles in the image are already in their respective lanes."
+      },
+      "seconds": 2.3,
+      "prompt_tokens": 1201,
+      "t": 3.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The ego vehicle is driving in the right lane, and there is no other four-wheeled vehicle moving into its lane from an adjacent lane or a side road. The vehicles in front of the ego vehicle are already driving ahead in the ego lane the whole time."
+      },
+      "seconds": 2.5,
+      "prompt_tokens": 1201,
+      "t": 3.5
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The ego vehicle is driving in the right lane, and there is no other four-wheeled vehicle moving into its lane from an adjacent lane or side road."
+      },
+      "seconds": 2.1,
+      "prompt_tokens": 1201,
+      "t": 4.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The ego vehicle is driving in the right lane, and there is no other four-wheeled vehicle moving into its lane from an adjacent lane or side road."
+      },
+      "seconds": 2.1,
+      "prompt_tokens": 1201,
+      "t": 4.5
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The ego vehicle is stopped and there is no other four-wheeled vehicle moving into its lane from an adjacent lane or a side road."
+      },
+      "seconds": 2.1,
+      "prompt_tokens": 1201,
+      "t": 5.0
+    },
+    {
+      "answer": {
+        "cut_in": false,
+        "vehicle": "none",
+        "evidence": "The ego vehicle is driving in the right lane, and there is no other four-wheeled vehicle moving into its lane from an adjacent lane or a side road."
+      },
+      "seconds": 2.2,
+      "prompt_tokens": 1201,
+      "t": 5.5
+    }
+  ]
+}

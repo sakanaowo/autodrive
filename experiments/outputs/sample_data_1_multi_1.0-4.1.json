@@ -1,0 +1,26 @@
+{
+  "args": {
+    "video": "../../temp/sample_data_1.mp4",
+    "mode": "multi",
+    "model": "qwen2.5vl:7b",
+    "fps": "2.0",
+    "start": "1.0",
+    "end": "4.1",
+    "crop": "1348:1080:286:0",
+    "height": "720",
+    "num_ctx": "16384",
+    "out": "outputs"
+  },
+  "result": {
+    "answer": {
+      "cut_in": false,
+      "vehicle": "white sedan",
+      "entered_from": "left_lane",
+      "start_time_s": 4.0,
+      "end_time_s": 6.0,
+      "evidence": "The white sedan is seen entering the ego vehicle's lane from the left in image 4 and is fully in front of the ego vehicle by image 6."
+    },
+    "seconds": 8.9,
+    "prompt_tokens": 6563
+  }
+}
