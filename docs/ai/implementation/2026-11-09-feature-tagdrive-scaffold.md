@@ -1,73 +1,52 @@
 ---
 phase: implementation
 title: Implementation Guide
-description: Technical implementation notes, patterns, and code guidelines
+description: Ghi chép triển khai scaffold tagdrive, CutInTagger trong không gian mét, adapter meta-action
 ---
 
 # Implementation Guide
 
 ## Development Setup
 
-**How do we get started?**
+```bash
+source ~/miniconda3/etc/profile.d/conda.sh && conda activate tagdrive
+cd tagdrive
+pip install -e . --no-deps        # torch/opencv/ultralytics đã có sẵn trong env
+pip install pytest "laspy[lazrs]" # nếu thiếu
+python -m pytest -q
+```
 
-- Prerequisites and dependencies
-- Environment setup steps
-- Configuration needed
+- Dùng `--no-deps` để pip không cài đè `opencv-python` / numpy mà env đã có (cv2 5.0.0, numpy 2.5.4, pandas 3.1.1).
+- `data/` và `outputs/` trong `tagdrive/` bị gitignore (data mentor, kết quả chạy).
 
 ## Code Structure
 
-**How is the code organized?**
-
-- Directory structure
-- Module organization
-- Naming conventions
+- `src/tagdrive/`: package, cấu trúc theo design doc.
+- `tests/`: pytest, không cần GPU và không cần data mentor.
+- `experiments/`: spike cũ, không import vào package.
 
 ## Implementation Notes
 
-**Key technical details to remember:**
-
 ### Core Features
 
-- Feature 1: Implementation approach
-- Feature 2: Implementation approach
-- Feature 3: Implementation approach
+- 1.1 Khung package: `pyproject.toml` (setuptools, src layout, version lấy từ `tagdrive.__version__`), extra `[track]` = ultralytics, `[lidar]` = laspy[lazrs], `[dev]` = pytest.
 
 ### Patterns & Best Practices
 
-- Design patterns being used
-- Code style guidelines
-- Common utilities/helpers
+- TDD: test fail trước, rồi code tối thiểu để pass.
 
 ## Integration Points
 
-**How do pieces connect?**
-
-- API integration details
-- Database connections
-- Third-party service setup
+- third_party meta-action: chưa làm (task 4.1).
 
 ## Error Handling
 
-**How do we handle failures?**
-
-- Error handling strategy
-- Logging approach
-- Retry/fallback mechanisms
+- Chưa có.
 
 ## Performance Considerations
 
-**How do we keep it fast?**
-
-- Optimization strategies
-- Caching approach
-- Query optimization
-- Resource management
+- Chưa có.
 
 ## Security Notes
 
-**What security measures are in place?**
-
-- Authentication/authorization
-- Input validation
-- Data encryption
-- Secrets management
+- Không đọc/ghi data mentor trong test; không commit data/media/weights.

@@ -224,3 +224,6 @@ __marimo__/
 *.mp4
 experiments/outputs/**/*.jpg
 experiments/outputs/
+# Data mentor va output chay pipeline
+/data/
+/outputs/

@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tagdrive"
+dynamic = ["version"]
+description = "Video-based tagging pipeline for autonomous-driving data mining"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "pandas",
+    "opencv-python",
+    "pyyaml",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+# ultralytics la AGPL-3.0: chi cai khi can chay detection + tracking
+track = ["ultralytics"]
+lidar = ["laspy[lazrs]"]
+dev = ["pytest"]
+
+[tool.setuptools.dynamic]
+version = { attr = "tagdrive.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
