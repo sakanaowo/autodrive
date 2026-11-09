@@ -1,15 +1,15 @@
 ---
 phase: testing
 title: Testing Strategy
-description: Test cho schema, luật cut-in, adapter meta-action và chạy thử trên video mẫu
+description: Test cho schema, data, chiếu xuống mặt đường, luật cut-in trong không gian mét, adapter meta-action và chạy thật trên clip mentor
 ---
 
 # Testing Strategy
 
 ## Test Coverage Goals
 
-- Unit test cho toàn bộ code mới trong `schema`, `data`, `taggers.cut_in.detect`, `taggers.meta_action` (không cần GPU).
-- `CutInTagger.track` và `viz` kiểm bằng chạy thật trên video mẫu (không unit test model).
+- Unit test cho toàn bộ code mới trong `schema`, `data` (gồm `calib`, `lidar`), `taggers.cut_in.detect`, `taggers.meta_action` (không cần GPU, không cần data mentor).
+- `CutInTagger.track`, `viz`, `check_calib.py` kiểm bằng chạy thật trên clip mentor (không unit test model).
 - Không test lại logic third_party ngoài phạm vi adapter gọi tới.
 
 ## Unit Tests
@@ -21,19 +21,32 @@ description: Test cho schema, luật cut-in, adapter meta-action và chạy th�
 
 ### data
 
-- [ ] `video_only.load` trả `Clip` với `clip_id` = tên file, `ego is None`, giữ `crop`.
 - [ ] `FrameSource` trên thư mục ảnh giả (`<sec>-<nsec>.jpg` + một file `.txt` lạ): sort đúng theo timestamp, `timestamps()[0] == 0`, bỏ file không đúng mẫu, `t0_epoch` đúng.
 - [ ] `FrameSource` trên mp4 nhỏ sinh trong test: số frame và `timestamps()` = i / fps.
-- [ ] `image_folder.load` lấy `clip_id` từ thư mục clip cha của `CAMERA/`.
+- [ ] `image_folder.load` lấy `clip_id` từ tên thư mục clip, ngày từ tiền tố `YYYYMMDD`, `ego is None`.
 - [ ] `EgoMotion` báo lỗi khi các mảng khác độ dài.
 
-### taggers.cut_in.detect (quỹ đạo khung giả)
+### data.calib (camera tổng hợp, không méo)
 
-- [ ] Xe đi từ ngoài phải vào trong vùng và ở lại -> đúng 1 tag, `side == "right"`, `start <= enter <= end`.
-- [ ] Xe chạy sẵn trong vùng từ đầu -> không tag.
-- [ ] Xe chạm mép vùng < `min_in_s` giây rồi ra -> không tag.
+- [ ] `load_camera_calib` trên JSON giả cùng cấu trúc file mentor: lấy đúng K, dist, chọn đúng period extrinsics theo ngày; báo lỗi khi không có period nào khớp.
+- [ ] Camera đặt ở (1, 0, 1.8) nhìn +x, `ground_z = 0`: chiếu điểm đất (11, 0, 0) và (11, 1.75, 0) lên ảnh rồi `image_to_ground` lấy lại đúng (sai <= 1 cm).
+- [ ] Điểm ảnh ở trên đường chân trời -> NaN.
+- [ ] Có méo (k1 âm): điểm đất -> `cv2.projectPoints` (có méo) -> `image_to_ground` vẫn lấy lại đúng (sai <= 5 cm).
+
+### data.lidar
+
+- [ ] `estimate_ground_z` trên đám điểm giả (mặt phẳng z = −0.3 + vài điểm xe cao hơn) trả ≈ −0.3.
+- [ ] `project_to_image` chiếu điểm phía sau camera bị loại.
+
+### taggers.cut_in.detect (quỹ đạo mét giả)
+
+- [ ] Xe phía trước 15 m, `y_lat` đi từ −4 m về 0 rồi ở lại -> đúng 1 tag, `side == "right"`, `start <= enter <= end`.
+- [ ] Xe chạy sẵn trong làn từ đầu -> không tag.
+- [ ] Xe lấn vào làn < `min_in_s` giây rồi ra -> không tag.
+- [ ] Xe vào làn nhưng ở xa hơn `max_fwd_m` -> không tag.
+- [ ] Xe ở làn bên chạy song song (|y_lat| ≈ 3.5 m suốt clip) -> không tag.
+- [ ] Nhiễu ±0.3 m trên `y_lat` của xe ở làn bên không sinh tag (kiểm làm mượt).
 - [ ] Cùng quỹ đạo lấy mẫu ở 25fps và 30fps cho cùng kết quả (ngưỡng theo giây).
-- [ ] Xe ở xa (y2 < y_min) trôi vào giữa ảnh -> không tag.
 - [ ] Bảng tracks rỗng -> `[]`.
 - [ ] `CutInConfig` đọc đúng từ YAML.
 
@@ -48,24 +61,26 @@ description: Test cho schema, luật cut-in, adapter meta-action và chạy th�
 - [ ] `third_party` import được độc lập (không kéo trajdata).
 - [ ] `run_meta_action` chạy hết chuỗi segment -> classify -> clean không lỗi trên quỹ đạo giả.
 
-## End-to-End Tests
+## End-to-End Tests (chạy tay trên PC)
 
-- [ ] `scripts/run_cut_in.py temp/sample_data_1.mp4 --config configs/cut_in/sample_data_1.yaml --viz` -> đúng 1 tag `cut_in`, mốc 0.8 / 2.28 / 3.84 s (lệch <= 1 frame = 0.04 s); có `tracks.csv`, `annotated.mp4`, `lateral.png`.
-- [ ] `scripts/run_cut_in.py data/<clip>/CAMERA/CAM_P_F --config configs/cut_in/vf6_cam_p_f.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s.
+- [ ] `scripts/check_calib.py data/<clip> --camera CAM_P_F`: in `ground_z` hợp lý (âm, khoảng −0.2..−0.6 m nếu gốc hệ xe ở trục bánh), ảnh chiếu LiDAR khớp xe và mép đường khi xem bằng mắt.
+- [ ] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
+- [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
 
 ## Test Data
 
-- Quỹ đạo khung và quỹ đạo ego được sinh trong fixture (numpy), không dùng file data mentor.
-- Video mẫu `../temp/sample_data_1.mp4` và clip thật `../data/<clip>/` chỉ dùng cho E2E chạy tay, không đưa vào repo.
+- Quỹ đạo mét, camera tổng hợp, JSON calibration giả và đám điểm giả được sinh trong fixture (numpy), không dùng file data mentor.
+- Clip thật `../data/<clip>/` chỉ dùng cho E2E chạy tay, không đưa vào repo, không có trên laptop.
 
 ## Test Reporting & Coverage
 
 - `pytest -q` (+ `pytest --cov=tagdrive` nếu cài pytest-cov).
-- Ghi kết quả E2E vào doc implementation.
+- Ghi kết quả E2E (gồm `ground_z` đã dùng) vào doc implementation.
 
 ## Manual Testing
 
 - Xem `annotated.mp4`: SUV đen giữ một ID, khung đỏ khi bị tag.
+- Xem `lateral.png`: đường `y_lat` của SUV cắt vào dải ±1.75 m đúng lúc trên video.
 
 ## Performance Testing
 
@@ -73,4 +88,4 @@ description: Test cho schema, luật cut-in, adapter meta-action và chạy th�
 
 ## Bug Tracking
 
-- Ghi lỗi/khác biệt so với spike vào doc implementation.
+- Ghi lỗi/khác biệt so với spike pixel vào doc implementation.

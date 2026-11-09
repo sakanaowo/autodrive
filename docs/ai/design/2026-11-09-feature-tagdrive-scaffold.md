@@ -1,7 +1,7 @@
 ---
 phase: design
 title: System Design & Architecture
-description: Cấu trúc package tagdrive, interface Tag/Clip/CutInTagger, adapter meta-action
+description: Cấu trúc package tagdrive, interface Tag/Clip/CameraCalib/CutInTagger, luật cut-in trong không gian mét, adapter meta-action
 ---
 
 # System Design & Architecture
@@ -10,45 +10,51 @@ description: Cấu trúc package tagdrive, interface Tag/Clip/CutInTagger, adapt
 
 ```mermaid
 graph TD
-  V[mp4 / thư mục ảnh camera] --> L[data.loaders]
-  L --> C[data.Clip<br/>front: FrameSource, crop, ego?]
+  D[data/clip: CAMERA/CAM_P_F + Calibration_params + LIDAR_TOP] --> L[data.loaders.image_folder]
+  L --> C[data.Clip<br/>front: FrameSource, calib: CameraCalib, ego?]
   C --> CI[taggers.CutInTagger]
   C -->|ego != None| MA[taggers.meta_action]
-  CI -->|track| T[(tracks DataFrame)]
-  T -->|detect| TAGS[list of schema.Tag]
+  CI -->|track: YOLO + ByteTrack| T[(tracks: khung pixel)]
+  T -->|ground projection| G[(tracks: x_fwd, y_lat mét)]
+  G -->|detect: luật ngưỡng vật lý| TAGS[list of schema.Tag]
   MA --> TP[third_party.alpamayo_coc<br/>segment + classify + clean]
   TP --> TAGS
   TAGS --> J[tags.jsonl]
-  T --> VIZ[viz: annotated.mp4, lateral.png]
-  CFG[configs/*.yaml] --> CI
+  G --> VIZ[viz: annotated.mp4, lateral.png]
+  CFG[configs/cut_in.yaml] --> CI
+  LZ[LIDAR_TOP .laz] -.->|ước lượng ground_z, kiểm calibration| C
 ```
 
 Cấu trúc thư mục:
 
 ```
 tagdrive/
-├── pyproject.toml            # package tagdrive; extra [track] = ultralytics; extra [dev] = pytest
+├── pyproject.toml            # package tagdrive; extra [track] = ultralytics; [lidar] = laspy[lazrs]; [dev] = pytest
 ├── src/tagdrive/
 │   ├── __init__.py           # __version__
 │   ├── schema.py             # Tag, write_jsonl, read_jsonl
 │   ├── data/
 │   │   ├── clip.py           # Clip, EgoMotion
 │   │   ├── frames.py         # FrameSource: mp4 hoặc thư mục ảnh <sec>-<nsec>.jpg
-│   │   └── loaders/{video_only,image_folder}.py
+│   │   ├── calib.py          # CameraCalib, load_camera_calib, image_to_ground
+│   │   ├── lidar.py          # read_laz, estimate_ground_z, project_to_image (kiểm calibration)
+│   │   └── loaders/image_folder.py
 │   ├── taggers/
-│   │   ├── cut_in.py         # CutInConfig, Corridor, CutInTagger
+│   │   ├── cut_in.py         # CutInConfig, CutInTagger
 │   │   └── meta_action.py    # EgoScenario, run_meta_action
-│   └── viz.py                # annotated video + lateral plot
+│   └── viz.py                # annotated video + biểu đồ lệch ngang theo thời gian
 ├── third_party/alpamayo_coc/ # copy từ NVlabs/alpamayo-coc-autolabeler@4dda809
 │   ├── NOTICE.md
 │   └── meta_action/...       # giữ nguyên tên package gốc để import nội bộ không phải sửa
-├── configs/cut_in/{sample_data_1,vf6_cam_p_f}.yaml
-├── scripts/run_cut_in.py
+├── configs/cut_in.yaml       # ngưỡng vật lý, dùng chung mọi clip
+├── scripts/
+│   ├── run_cut_in.py         # clip -> tags.jsonl
+│   └── check_calib.py        # chiếu LiDAR lên ảnh + ước lượng ground_z cho một clip
 ├── tests/
-└── experiments/              # giữ nguyên, không import vào package
+└── experiments/              # giữ nguyên (gồm luật pixel cũ), không import vào package
 ```
 
-Stack: Python 3.12, numpy, pandas, opencv-python, PyYAML, matplotlib; ultralytics (YOLO11s + ByteTrack) trong extra `[track]`.
+Stack: Python 3.12, numpy, pandas, opencv-python, PyYAML, matplotlib; ultralytics (YOLO11s + ByteTrack) ở extra `[track]`; laspy + lazrs ở extra `[lidar]`.
 
 ## Data Models
 
@@ -60,8 +66,8 @@ class Tag:
     start_s: float
     end_s: float
     confidence: float   # 0–1
-    source: str         # "<tagger>@<version>", vd "cut_in_tracker@0.1.0"
-    attributes: dict    # cut_in: track_id, cls, side, enter_s; meta-action: raw caption
+    source: str         # "<tagger>@<version>", vd "cut_in_tracker@0.2.0"
+    attributes: dict    # cut_in: track_id, cls, side, enter_s, min_x_fwd_m; meta-action: raw caption
 
 @dataclass
 class EgoMotion:        # 10Hz, mét cục bộ
@@ -69,44 +75,54 @@ class EgoMotion:        # 10Hz, mét cục bộ
 
 class FrameSource:      # mp4 hoặc thư mục ảnh; t tính bằng giây từ frame đầu
     path: Path
-    def timestamps(self) -> np.ndarray: ...          # video: i / fps; ảnh: parse <sec>-<nsec> - t0
+    t0_epoch: float | None                            # epoch frame đầu (ảnh), None với video
+    def timestamps(self) -> np.ndarray: ...
     def __iter__(self) -> Iterator[tuple[float, np.ndarray]]: ...   # (t, BGR frame)
-    t0_epoch: float | None                            # epoch của frame đầu (ảnh), None với video
+
+@dataclass
+class CameraCalib:
+    name: str                       # "CAM_P_F"
+    K: np.ndarray                   # 3x3
+    dist: np.ndarray                # hệ số méo (5 hoặc 8, mô hình OpenCV)
+    T_cam_from_vehicle: np.ndarray  # 4x4, quy ước file: xe -> camera
+    image_size: tuple[int, int]     # (w, h)
+    ground_z: float                 # độ cao mặt đường trong hệ xe (m), từ LiDAR
 
 @dataclass
 class Clip:
     clip_id: str
     front: FrameSource
-    crop: tuple[int, int, int, int] | None = None   # w, h, x, y
+    calib: CameraCalib
     ego: EgoMotion | None = None
 ```
 
-Thời gian dùng **timestamp thật của frame** (không giả định fps cố định), để ảnh 30Hz có jitter và video đều xử lý giống nhau.
+Hệ toạ độ xe: x tiến, y trái, z lên (kiểm từ extrinsics: camera F nhìn +x, L nhìn +y). Thời gian dùng timestamp thật của frame.
 
-`tracks` (DataFrame, đầu ra `CutInTagger.track`): `frame, t, id, cls, conf, x1, y1, x2, y2`.
-
-JSONL: mỗi dòng `json.dumps(asdict(tag))`.
+`tracks` (DataFrame): `frame, t, id, cls, conf, x1, y1, x2, y2` + sau chiếu: `x_fwd, y_lat` (điểm giữa đáy), `y_lat_l, y_lat_r` (hai góc đáy).
 
 ## API Design
 
 ```python
+def load_camera_calib(calib_dir, camera: str, date: str, ground_z: float) -> CameraCalib: ...
+def image_to_ground(calib: CameraCalib, uv: np.ndarray) -> np.ndarray: ...   # (N,2) pixel -> (N,2) [x_fwd, y_lat] mét; NaN nếu tia không chạm đất phía trước
+
 class CutInTagger:
-    VERSION = "0.1.0"
+    VERSION = "0.2.0"
     def __init__(self, config: CutInConfig): ...
     @classmethod
     def from_yaml(cls, path) -> "CutInTagger": ...
-    def track(self, clip: Clip) -> pd.DataFrame: ...          # cần ultralytics + GPU (CPU vẫn chạy được)
-    def detect(self, tracks: pd.DataFrame, clip_id: str) -> list[Tag]: ...   # thuần numpy/pandas, dùng cột t
+    def track(self, clip: Clip) -> pd.DataFrame: ...      # YOLO + ByteTrack + chiếu xuống đất
+    def detect(self, tracks: pd.DataFrame, clip_id: str) -> list[Tag]: ...   # chỉ dùng t, id, x_fwd, y_lat*
     def __call__(self, clip: Clip) -> list[Tag]: ...
 
 @dataclass
-class CutInConfig:
-    corridor_left: tuple[tuple[float, float], tuple[float, float]]
-    corridor_right: tuple[tuple[float, float], tuple[float, float]]
-    y_min: float = 760
-    min_out_s: float = 0.4     # thời gian gần-ngoài vùng trước đó (giây, không phải số frame)
-    min_in_s: float = 0.4      # thời gian trong vùng liên tục
-    approach_px: float = 250
+class CutInConfig:          # ngưỡng vật lý, đặt một lần
+    lane_half_width_m: float = 1.75   # làn ~3.5 m
+    max_fwd_m: float = 25.0           # chỉ xét xe phía trước trong khoảng này
+    min_fwd_m: float = 0.0
+    min_out_s: float = 0.8            # ở ngoài làn ego trước đó (cùng mức tối thiểu 0.8 s của meta-action)
+    min_in_s: float = 0.8             # ở trong làn ego liên tục
+    approach_lat_m: float = 3.5       # start = lúc lệch ngang bắt đầu < giá trị này và đang giảm
     model: str = "yolo11s.pt"
     tracker: str = "bytetrack.yaml"
     conf: float = 0.25
@@ -115,31 +131,36 @@ class CutInConfig:
 def run_meta_action(ego: EgoMotion, clip_id: str) -> list[Tag]: ...
 ```
 
-CLI: `run_cut_in.py VIDEO --config YAML [--crop w:h:x:y] [--out DIR] [--viz]` -> `DIR/<clip_id>/tags.jsonl`, `tracks.csv`, tùy chọn `annotated.mp4`, `lateral.png`.
+CLI:
+- `check_calib.py CLIP_DIR --camera CAM_P_F` -> in `ground_z` ước lượng, lưu ảnh chiếu LiDAR lên camera để xem bằng mắt.
+- `run_cut_in.py CLIP_DIR --camera CAM_P_F --config configs/cut_in.yaml [--ground-z Z] [--out DIR] [--viz]` -> `DIR/<clip_id>/tags.jsonl`, `tracks.csv`, bản sao config, tùy chọn `annotated.mp4`, `lateral.png`.
 
 ## Component Breakdown
 
-- **schema**: dataclass + JSONL I/O, không phụ thuộc gì ngoài stdlib.
-- **data.frames.FrameSource**: phát hiện loại theo đường dẫn (file -> video qua OpenCV; thư mục -> sort ảnh `*.jpg`/`*.png` theo timestamp trong tên, bỏ file không đúng mẫu như `ffmpeg_input.txt`).
-- **data.loaders.video_only**: `load(path, crop=None) -> Clip` (clip_id = stem file, ego = None).
-- **data.loaders.image_folder**: `load(dir, clip_id=None, crop=None) -> Clip` (clip_id mặc định = tên thư mục clip cha của `CAMERA/`, ego = None). Loader `vf_clip` có ego thuộc feature sau.
-- **taggers.cut_in**: logic từ `experiments/track_cutin.py`, tách `track` (I/O + model) khỏi `detect` (luật). Luật giữ nguyên spike nhưng ngưỡng tính bằng giây: `inside` = gần (y2 >= y_min) và điểm giữa đáy trong hình thang; cần >= `min_out_s` giây gần-ngoài trước đó, rồi >= `min_in_s` giây trong liên tục; `start` lùi tới khi cách vùng < `approach_px`; `end` = frame đầu cả hai góc đáy trong vùng.
-- **taggers.meta_action**: `EgoScenario` duck-type gồm `all_agents_names=["ego"]` và `agent_trajdata = {agent_xyh (1,T,3), agent_speed (1,T), agent_speed_along_heading (1,T)}` (numpy). Gọi segment -> classify -> clean của longitudinal và lateral, đổi mỗi segment thành `Tag` với tên `ego.long.<caption>` / `ego.lat.<caption>`.
-- **third_party/alpamayo_coc**: copy nguyên `processor/common.py`, `processor/longitudinal/*`, `processor/lateral/*`, `utils/constant.py`. `clean_longitudinal_segments`, `clean_lateral_segments` (+ helper `_safe_float`, `_weighted_avg`) **trích** từ `data_structures/ego_meta_action.py` sang `meta_action/cleaning.py` vì file gốc import lane/trajdata. Ghi rõ trong `NOTICE.md`.
-- **viz**: vẽ khung/ID/vùng làn lên video và biểu đồ khoảng cách tới vùng làn theo thời gian.
+- **schema**: dataclass + JSONL I/O, chỉ stdlib.
+- **data.frames.FrameSource**: file -> video qua OpenCV; thư mục -> sort ảnh theo timestamp trong tên `<sec>-<nsec>`, bỏ file không đúng mẫu (vd `ffmpeg_input.txt`).
+- **data.calib**: đọc `*_Intrinsics.json` (K, dist, size) và `*_Extrinsics_By_Dates.json` (chọn period có `valid_from <= date < valid_to`). `image_to_ground`: `cv2.undistortPoints` -> tia trong hệ camera -> đổi sang hệ xe bằng nghịch đảo `T_cam_from_vehicle` -> giao với mặt phẳng `z = ground_z`.
+- **data.lidar**: `read_laz` (laspy), extrinsics LiDAR là **cảm biến -> xe**; `estimate_ground_z` = phân vị thấp của z các điểm trong vùng |x|,|y| < 10 m quanh xe; `project_to_image` dùng cho `check_calib.py`.
+- **data.loaders.image_folder**: `load(clip_dir, camera="CAM_P_F", ground_z=None) -> Clip`; đọc ngày từ tên clip (`YYYYMMDD_...`), nếu `ground_z` None thì ước lượng từ frame LiDAR đầu (cần extra `[lidar]`). `ego = None` (loader `vf_clip` có ego thuộc feature sau).
+- **taggers.cut_in**: `track` chạy YOLO + ByteTrack trên `clip.front`, chiếu điểm giữa đáy và hai góc đáy xuống đất. `detect` theo từng `id`:
+  - `inside` = `min_fwd_m <= x_fwd <= max_fwd_m` và `|y_lat| < lane_half_width_m`; `fully` = cả hai góc đáy `|y_lat_*| < lane_half_width_m`.
+  - Cut-in khi có >= `min_out_s` giây ở phía trước nhưng ngoài làn ego, rồi >= `min_in_s` giây trong làn liên tục.
+  - `enter_s` = frame đầu `inside`; `start_s` = lùi từ `enter_s` khi `|y_lat| < approach_lat_m`; `end_s` = frame đầu `fully`; `side` = dấu `y_lat` trước khi vào (y > 0 trái).
+  - Làm mượt `y_lat` (trung vị trượt ~0.3 s) trước khi so ngưỡng, vì đáy khung rung theo frame.
+- **taggers.meta_action**: `EgoScenario` duck-type (`all_agents_names=["ego"]`, `agent_trajdata` gồm `agent_xyh (1,T,3)`, `agent_speed (1,T)`, `agent_speed_along_heading (1,T)`); gọi segment -> classify -> clean; đổi mỗi segment thành `Tag` `ego.long.<caption>` / `ego.lat.<caption>`.
+- **third_party/alpamayo_coc**: copy nguyên `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py`; trích `clean_longitudinal_segments`, `clean_lateral_segments` (+ `_safe_float`, `_weighted_avg`) từ `data_structures/ego_meta_action.py` sang `meta_action/cleaning.py`. Ghi trong `NOTICE.md`.
+- **viz**: vẽ khung/ID (đỏ nếu bị tag) lên video; biểu đồ `y_lat` theo thời gian với dải ±`lane_half_width_m`.
 
 ## Design Decisions
 
-- **src layout + CLI mỏng** (chọn) thay vì script theo bước hoặc framework plugin: import gọn, test được, không thừa (YAGNI).
-- **Copy lõi vào third_party** thay vì `pip install -e` repo gốc (kéo trajdata, hydra, openai) hay tự viết lại (dễ lệch bản gốc). `third_party/` được thêm vào package qua `pyproject` (package-dir) để import `meta_action.*` như gốc.
-- **Tag JSONL dataclass** thay vì OpenLABEL ngay: đơn giản, đủ cho đánh giá precision/recall; chuyển đổi sau.
-- **Tách track/detect**: test luật không cần GPU; cùng `tracks.csv` có thể chạy lại luật với config khác.
-- **Tham số trong YAML**: mỗi nguồn video một config; config đi kèm kết quả để truy được version. `vf6_cam_p_f.yaml` = vùng làn của `sample_data_1.yaml` quy đổi toạ độ (cùng camera CAM_P_F: x × 1920/1348, y × 1536/1080, không crop), `min_*_s` = 0.6 s (0.4 s video mẫu × 1.5).
-- **Ngưỡng theo giây, thời gian theo timestamp frame**: video mẫu là CAM_P_F bị nén 1.5 lần và 25fps, data thật 30Hz; ngưỡng theo số frame sẽ sai khi đổi nguồn.
-- **ultralytics ở extra `[track]`**, import lười trong `track()`: phần còn lại không dính AGPL.
+- **Luật trong không gian mét, ngưỡng vật lý** (chọn, 2026-11-09) thay vì vùng làn pixel chỉnh bằng mắt: cùng tinh thần ngưỡng meta-action của pipeline (đơn vị vật lý, đặt một lần, không phụ thuộc camera). Đổi camera/độ phân giải chỉ cần calibration, không chỉnh luật. Giả định còn lại (mặt đường phẳng, làn 3.5 m) ghi rõ trong config.
+- **Chiếu bằng calibration camera, LiDAR chỉ để ước lượng `ground_z` và kiểm tra**: nhẹ, không phải đồng bộ LiDAR với từng frame. Dùng LiDAR làm nguồn khoảng cách chính để sau nếu chiếu bằng mặt phẳng sai nhiều.
+- **Bỏ video mẫu khỏi E2E**: không có calibration, bị crop và nén thời gian, lại là bản sao của chính clip thật.
+- **src layout + CLI mỏng**, **copy lõi meta-action vào third_party**, **Tag JSONL**, **tách track/detect**: như trước (test luật bằng quỹ đạo mét giả, không cần GPU).
+- **ultralytics ở extra `[track]`, laspy ở `[lidar]`**, import lười.
 
 ## Non-Functional Requirements
 
-- Hiệu năng: không mục tiêu cứng; tham chiếu spike ~ vài giây cho video 6s/151 frame trên RTX 3060.
-- Bảo mật / dữ liệu: không ghi dữ liệu mentor vào git; output mặc định ra `outputs/` (gitignored).
-- Tái lập: `Tag.source` chứa version tagger; CLI ghi bản sao config vào thư mục output.
+- Hiệu năng: 600 frame 1920×1536 trên RTX 3060, chấp nhận vài chục giây; không mục tiêu cứng.
+- Dữ liệu: không ghi dữ liệu mentor vào git; output mặc định ra `outputs/` (gitignored).
+- Tái lập: `Tag.source` chứa version tagger; CLI ghi bản sao config + `ground_z` đã dùng vào thư mục output.
