@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project: model weights va media (video/anh tu data mentor, khong dua len git)
+*.pt
+*.mp4
+experiments/outputs/**/*.jpg
+experiments/outputs/
