@@ -33,6 +33,11 @@ python -m pytest -q
 - 1.2 `schema`: `Tag` dataclass (stdlib), `write_jsonl` / `read_jsonl` (một tag một dòng, `ensure_ascii=False`, bỏ dòng trống).
 - 1.3 `data`: `FrameSource` tách tên `<sec>-<nsec>` thành số nguyên rồi sort (không sort chuỗi), bỏ file khác mẫu; video thì `t = i / fps`. `EgoMotion` kiểm độ dài mảng trong `__post_init__`. `Clip.calib` khai báo kiểu qua `TYPE_CHECKING` (calib làm ở 2.1). Chạy thử trên CAM_P_F thật: 600 frame, 19.97 s, dt 29.5–36.9 ms (không đều, nên dùng timestamp thật).
 - 2.1 `data.calib`: `image_to_ground` = `cv2.undistortPoints` (OpenCV 5 không còn `undistortPointsIter`, truyền `criteria` 50 vòng) -> tia camera -> xoay sang hệ xe -> giao `z = ground_z`; tia không đi xuống phía trước -> NaN. `load_camera_calib` chỉ nhận `CAM_P_*` (camera `CAM_F_*` là fisheye 4 hệ số, mô hình khác). Đọc thêm `sensor_offset` thành `time_offset_s`, chưa dùng. Thử calib thật CAM_P_F với `ground_z = 0`: hàng ảnh 1535 -> 5.2 m, 1300 -> 7.5 m, 1000 -> 19 m, 850 -> 106 m (gần chân trời rất nhạy, lý do giới hạn `max_fwd_m`). File extrinsics có cả `LIDAR_TOP`, `IMU`, `NAV`.
+- 2.2 `data.lidar` + loader + `check_calib.py`:
+  - Ước lượng `ground_z`: cách "mode của z trong vòng 3–15 m" và "trung vị z thấp nhất mỗi ô trên cả vòng" đều hỏng ở cảnh đô thị đông (xe, tường chiếm đa số ô, kết quả 0.35–0.95 m). Thu về dải đường |y| < 3 m: −0.022 ± 0.029 m trên 20 sweep, trung vị 10 sweep = 0.003 m. Gốc hệ xe gần như nằm trên mặt đường.
+  - Lệch `ground_z` 0.1 m chỉ gây ~5% sai khoảng cách (camera cao ~1.78 m), nên không cần chính xác hơn.
+  - E2E `check_calib.py --detect` (t = 4, 6, 8 s; sweep LiDAR lệch −32 ms so với ảnh): 7/9 khung lệch camera vs LiDAR trong ±7%; xe ở 35 m lệch +16%; một ca +92% do xe máy gần che taxi xa (điểm LiDAR trong khung thuộc xe máy), không phải lỗi calibration. Ảnh chiếu LiDAR khớp mép vật thể. SUV: x_fwd 10.5 -> 6.8 -> 7.0 m, y_lat −4.59 -> −2.34 -> −1.31 m (đi vào làn ego từ phải).
+  - Quan sát: rất nhiều xe máy trong làn ego (giao thông Hà Nội); lớp hiện tại chỉ car/bus/truck, chờ mentor quyết định có tính xe máy.
 
 ### Patterns & Best Practices
 

@@ -62,25 +62,28 @@ def _one(calib_dir: Path, pattern: str) -> Path:
     return found[0]
 
 
+def _extrinsics_period(calib_dir: Path, date: str | Date) -> tuple[dict, dict]:
+    day = date if isinstance(date, Date) else Date.fromisoformat(date)
+    extr_file = json.loads(_one(Path(calib_dir), "*_Extrinsics_By_Dates.json").read_text())
+    for p in extr_file["periods"]:
+        if Date.fromisoformat(p["valid_from"]) <= day < Date.fromisoformat(p["valid_to"]):
+            return extr_file, p
+    raise ValueError(f"no extrinsics period covers {day.isoformat()}")
+
+
+def load_lidar_extrinsic(calib_dir, date: str | Date, sensor: str = "LIDAR_TOP") -> np.ndarray:
+    """4x4 sensor -> vehicle (LiDAR convention of the VF files, opposite of the cameras)."""
+    _, period = _extrinsics_period(Path(calib_dir), date)
+    return np.array(period["extrinsics"][sensor], dtype=np.float64)
+
+
 def load_camera_calib(calib_dir, camera: str, date: str | Date, ground_z: float) -> CameraCalib:
     """Load intrinsics + the extrinsics period valid on `date` ([valid_from, valid_to))."""
     if not camera.startswith("CAM_P_"):
         raise ValueError(f"{camera}: only pinhole cameras CAM_P_* are supported")
     calib_dir = Path(calib_dir)
-    day = date if isinstance(date, Date) else Date.fromisoformat(date)
-
     intr = json.loads(_one(calib_dir, "*_Intrinsics.json").read_text())[camera]
-    extr_file = json.loads(_one(calib_dir, "*_Extrinsics_By_Dates.json").read_text())
-    period = next(
-        (
-            p
-            for p in extr_file["periods"]
-            if Date.fromisoformat(p["valid_from"]) <= day < Date.fromisoformat(p["valid_to"])
-        ),
-        None,
-    )
-    if period is None:
-        raise ValueError(f"no extrinsics period covers {day.isoformat()}")
+    extr_file, period = _extrinsics_period(calib_dir, date)
 
     return CameraCalib(
         name=camera,

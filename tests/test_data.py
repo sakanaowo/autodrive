@@ -53,3 +53,9 @@ def test_ego_motion_rejects_arrays_of_different_length():
     t = np.arange(5) * 0.1
     with pytest.raises(ValueError):
         EgoMotion(t=t, x=t, y=t, heading=t, speed=t[:4])
+
+
+def test_nearest_returns_frame_closest_in_time(image_dir):
+    t, img = FrameSource(image_dir).nearest(0.5)
+    assert t == pytest.approx(0.6)
+    assert int(img[0, 0, 0]) == 30

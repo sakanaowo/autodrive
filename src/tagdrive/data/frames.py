@@ -47,6 +47,20 @@ class FrameSource:
     def timestamps(self) -> np.ndarray:
         return self._t.copy()
 
+    def nearest(self, t: float) -> tuple[float, np.ndarray]:
+        """Frame whose timestamp is closest to t (seconds from the first frame)."""
+        i = int(np.abs(self._t - t).argmin())
+        if self._files is not None:
+            img = cv2.imread(str(self._files[i]))
+        else:
+            cap = cv2.VideoCapture(str(self.path))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+            img = cap.read()[1]
+            cap.release()
+        if img is None:
+            raise OSError(f"cannot read frame {i} of {self.path}")
+        return float(self._t[i]), img
+
     def __iter__(self) -> Iterator[tuple[float, np.ndarray]]:
         if self._files is not None:
             for t, p in zip(self._t, self._files):

@@ -134,7 +134,7 @@ def run_meta_action(ego: EgoMotion, clip_id: str) -> list[Tag]: ...
 ```
 
 CLI:
-- `check_calib.py CLIP_DIR --camera CAM_P_F` -> in `ground_z` ước lượng, lưu ảnh chiếu LiDAR lên camera để xem bằng mắt.
+- `check_calib.py CLIP_DIR --camera CAM_P_F [--times 4 6 8] [--detect]` -> in `ground_z`, lưu ảnh chiếu LiDAR + vạch làn ±1.75 m chiếu từ mặt đất; `--detect` chạy YOLO và so khoảng cách camera (đáy khung) với LiDAR (phân vị 20% của x các điểm trong khung thu nhỏ 15%).
 - `run_cut_in.py CLIP_DIR --camera CAM_P_F --config configs/cut_in.yaml [--ground-z Z] [--out DIR] [--viz]` -> `DIR/<clip_id>/tags.jsonl`, `tracks.csv`, bản sao config, tùy chọn `annotated.mp4`, `lateral.png`.
 
 ## Component Breakdown
@@ -142,7 +142,7 @@ CLI:
 - **schema**: dataclass + JSONL I/O, chỉ stdlib.
 - **data.frames.FrameSource**: file -> video qua OpenCV; thư mục -> sort ảnh theo timestamp trong tên `<sec>-<nsec>`, bỏ file không đúng mẫu (vd `ffmpeg_input.txt`).
 - **data.calib**: đọc `*_Intrinsics.json` (K, dist, size) và `*_Extrinsics_By_Dates.json` (chọn period có `valid_from <= date < valid_to`). `image_to_ground`: `cv2.undistortPoints` -> tia trong hệ camera -> đổi sang hệ xe bằng nghịch đảo `T_cam_from_vehicle` -> giao với mặt phẳng `z = ground_z`.
-- **data.lidar**: `read_laz` (laspy), extrinsics LiDAR là **cảm biến -> xe**; `estimate_ground_z` = phân vị thấp của z các điểm trong vùng |x|,|y| < 10 m quanh xe; `project_to_image` dùng cho `check_calib.py`.
+- **data.lidar**: `read_laz` (laspy), `to_vehicle` (extrinsics LiDAR là **cảm biến -> xe**, nằm cùng file extrinsics camera, key `LIDAR_TOP`); `estimate_ground_z` = trung vị của z thấp nhất mỗi ô 1 m trong dải đường 3 < |x| < 15 m, |y| < 3 m (vật đứng trên mặt đường nên điểm thấp nhất mỗi ô là mặt đường; bỏ vỉa hè, tường); loader lấy trung vị trên tối đa 10 sweep rải đều. `project_to_image` bỏ điểm sau camera và ngoài FOV trước khi áp méo (méo thùng mạnh gập điểm ngoài FOV vào trong ảnh).
 - **data.loaders.image_folder**: `load(clip_dir, camera="CAM_P_F", ground_z=None) -> Clip`; đọc ngày từ tên clip (`YYYYMMDD_...`), nếu `ground_z` None thì ước lượng từ frame LiDAR đầu (cần extra `[lidar]`). `ego = None` (loader `vf_clip` có ego thuộc feature sau).
 - **taggers.cut_in**: `track` chạy YOLO + ByteTrack trên `clip.front`, chiếu điểm giữa đáy và hai góc đáy xuống đất. `detect` theo từng `id`:
   - `inside` = `min_fwd_m <= x_fwd <= max_fwd_m` và `|y_lat| < lane_half_width_m`; `fully` = cả hai góc đáy `|y_lat_*| < lane_half_width_m`.

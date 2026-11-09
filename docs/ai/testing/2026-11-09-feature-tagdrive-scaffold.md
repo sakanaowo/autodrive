@@ -23,7 +23,7 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 - [x] `FrameSource` trên thư mục ảnh giả (`<sec>-<nsec>.jpg` + một file `.txt` lạ): sort đúng theo timestamp, `timestamps()[0] == 0`, bỏ file không đúng mẫu, `t0_epoch` đúng.
 - [x] `FrameSource` trên mp4 nhỏ sinh trong test: số frame và `timestamps()` = i / fps.
-- [ ] `image_folder.load` lấy `clip_id` từ tên thư mục clip, ngày từ tiền tố `YYYYMMDD`, `ego is None`.
+- [x] `image_folder.load` lấy `clip_id` từ tên thư mục clip, ngày từ tiền tố `YYYYMMDD`, `ego is None`.
 - [x] `EgoMotion` báo lỗi khi các mảng khác độ dài.
 
 ### data.calib (camera tổng hợp, không méo)
@@ -36,8 +36,10 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ### data.lidar
 
-- [ ] `estimate_ground_z` trên đám điểm giả (mặt phẳng z = −0.3 + vài điểm xe cao hơn) trả ≈ −0.3.
-- [ ] `project_to_image` chiếu điểm phía sau camera bị loại.
+- [x] `estimate_ground_z` trên đám điểm giả (mặt phẳng z = −0.3 + vài điểm xe cao hơn) trả ≈ −0.3.
+- [x] `project_to_image` chiếu điểm phía sau camera bị loại.
+- [x] Đọc/ghi `.laz` vòng + đổi cảm biến -> xe; `load_lidar_extrinsic` theo ngày; ước lượng `ground_z` báo lỗi khi không có điểm quanh xe; loader ước lượng `ground_z` từ nhiều sweep; tên thư mục không có tiền tố ngày -> lỗi.
+- [x] `FrameSource.nearest(t)` trả frame gần nhất.
 
 ### taggers.cut_in.detect (quỹ đạo mét giả)
 
@@ -64,8 +66,8 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ## End-to-End Tests (chạy tay trên PC)
 
-- [ ] `scripts/check_calib.py data/<clip> --camera CAM_P_F`: in `ground_z` hợp lý (âm, khoảng −0.2..−0.6 m nếu gốc hệ xe ở trục bánh), ảnh chiếu LiDAR khớp xe và mép đường khi xem bằng mắt.
-- [ ] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
+- [x] `scripts/check_calib.py data/<clip> --camera CAM_P_F`: in `ground_z` hợp lý (âm, khoảng −0.2..−0.6 m nếu gốc hệ xe ở trục bánh), ảnh chiếu LiDAR khớp xe và mép đường khi xem bằng mắt.
+- [x] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
 - [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
 
 ## Test Data
