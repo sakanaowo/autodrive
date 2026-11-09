@@ -38,6 +38,7 @@ python -m pytest -q
   - Lệch `ground_z` 0.1 m chỉ gây ~5% sai khoảng cách (camera cao ~1.78 m), nên không cần chính xác hơn.
   - E2E `check_calib.py --detect` (t = 4, 6, 8 s; sweep LiDAR lệch −32 ms so với ảnh): 7/9 khung lệch camera vs LiDAR trong ±7%; xe ở 35 m lệch +16%; một ca +92% do xe máy gần che taxi xa (điểm LiDAR trong khung thuộc xe máy), không phải lỗi calibration. Ảnh chiếu LiDAR khớp mép vật thể. SUV: x_fwd 10.5 -> 6.8 -> 7.0 m, y_lat −4.59 -> −2.34 -> −1.31 m (đi vào làn ego từ phải).
   - Quan sát: rất nhiều xe máy trong làn ego (giao thông Hà Nội); lớp hiện tại chỉ car/bus/truck, chờ mentor quyết định có tính xe máy.
+- 3.1 `taggers.cut_in`: `CutInConfig` (ngưỡng vật lý + `smooth_s`), `from_yaml` báo lỗi khi có key lạ. `detect` theo từng track: làm mượt `y_lat`, `y_lat_l`, `y_lat_r` bằng trung vị trượt theo thời gian (`rolling("300ms", center=True)`, không phụ thuộc fps) -> trạng thái mỗi frame OUTSIDE (phía trước, ngoài làn) / INSIDE / NONE (ngoài 0–25 m hoặc NaN) -> chia đoạn liên tục; cut-in = có đoạn OUTSIDE >= `min_out_s` rồi đoạn INSIDE >= `min_in_s`; mỗi track tối đa 1 tag. Nếu không có frame nào cả hai góc đáy trong làn, `end_s` = frame cuối của đoạn INSIDE và `fully_inside = False`. Thời lượng đoạn = `t[last] - t[first] + dt` (dt trung vị).
 
 ### Patterns & Best Practices
 

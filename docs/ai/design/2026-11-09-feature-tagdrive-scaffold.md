@@ -124,7 +124,8 @@ class CutInConfig:          # ngưỡng vật lý, đặt một lần
     min_fwd_m: float = 0.0
     min_out_s: float = 0.8            # ở ngoài làn ego trước đó (cùng mức tối thiểu 0.8 s của meta-action)
     min_in_s: float = 0.8             # ở trong làn ego liên tục
-    approach_lat_m: float = 3.5       # start = lúc lệch ngang bắt đầu < giá trị này và đang giảm
+    approach_lat_m: float = 3.5       # start = lúc lệch ngang bắt đầu < giá trị này
+    smooth_s: float = 0.3             # trung vị trượt theo thời gian trên y_lat*
     model: str = "yolo11s.pt"
     tracker: str = "bytetrack.yaml"
     conf: float = 0.25

@@ -43,15 +43,17 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ### taggers.cut_in.detect (quỹ đạo mét giả)
 
-- [ ] Xe phía trước 15 m, `y_lat` đi từ −4 m về 0 rồi ở lại -> đúng 1 tag, `side == "right"`, `start <= enter <= end`.
-- [ ] Xe chạy sẵn trong làn từ đầu -> không tag.
-- [ ] Xe lấn vào làn < `min_in_s` giây rồi ra -> không tag.
-- [ ] Xe vào làn nhưng ở xa hơn `max_fwd_m` -> không tag.
-- [ ] Xe ở làn bên chạy song song (|y_lat| ≈ 3.5 m suốt clip) -> không tag.
-- [ ] Nhiễu ±0.3 m trên `y_lat` của xe ở làn bên không sinh tag (kiểm làm mượt).
-- [ ] Cùng quỹ đạo lấy mẫu ở 25fps và 30fps cho cùng kết quả (ngưỡng theo giây).
-- [ ] Bảng tracks rỗng -> `[]`.
-- [ ] `CutInConfig` đọc đúng từ YAML.
+- [x] Xe phía trước 15 m, `y_lat` đi từ −4 m về 0 rồi ở lại -> đúng 1 tag, `side == "right"`, `start <= enter <= end`.
+- [x] Xe chạy sẵn trong làn từ đầu -> không tag.
+- [x] Xe lấn vào làn < `min_in_s` giây rồi ra -> không tag.
+- [x] Xe vào làn nhưng ở xa hơn `max_fwd_m` -> không tag.
+- [x] Xe ở làn bên chạy song song (|y_lat| ≈ 3.5 m suốt clip) -> không tag.
+- [x] Nhiễu ±0.3 m trên `y_lat` của xe ở làn bên không sinh tag (kiểm làm mượt).
+- [x] Cùng quỹ đạo lấy mẫu ở 25fps và 30fps cho cùng kết quả (ngưỡng theo giây).
+- [x] Bảng tracks rỗng -> `[]`.
+- [x] `CutInConfig` đọc đúng từ YAML.
+- [x] Xe vào từ trái -> `side == "left"`; mỗi track xét riêng (track làn bên không bị tag).
+- [x] Khung chớp mỗi 4 frame sau khi vào làn không làm mất tag (kiểm đột biến: tắt làm mượt thì test fail).
 
 ### taggers.meta_action
 
