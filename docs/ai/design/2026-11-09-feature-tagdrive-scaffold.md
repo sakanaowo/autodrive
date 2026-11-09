@@ -87,6 +87,8 @@ class CameraCalib:
     T_cam_from_vehicle: np.ndarray  # 4x4, quy ước file: xe -> camera
     image_size: tuple[int, int]     # (w, h)
     ground_z: float                 # độ cao mặt đường trong hệ xe (m), từ LiDAR
+    time_offset_s: float = 0.0      # "sensor_offset" của file (ms -> s), chưa rõ ý nghĩa dấu
+    center -> np.ndarray            # property: tâm camera trong hệ xe
 
 @dataclass
 class Clip:

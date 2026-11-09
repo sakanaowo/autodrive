@@ -1,0 +1,93 @@
+"""Camera calibration and image -> ground-plane projection.
+
+Conventions of the VF calibration files (checked 2026-11-09):
+- vehicle frame: x forward, y left, z up (meters);
+- camera extrinsics are vehicle -> camera (4x4), camera axes follow OpenCV
+  (x right, y down, z along the optical axis);
+- only pinhole cameras CAM_P_* are supported (OpenCV radial-tangential distortion).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import date as Date
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+_UNDISTORT_CRITERIA = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 50, 1e-9)
+
+
+@dataclass
+class CameraCalib:
+    name: str
+    K: np.ndarray
+    dist: np.ndarray
+    T_cam_from_vehicle: np.ndarray
+    image_size: tuple[int, int]  # (w, h)
+    ground_z: float  # road height in the vehicle frame (m)
+    time_offset_s: float = 0.0  # "sensor_offset" of the file, meaning of the sign not confirmed
+
+    @property
+    def center(self) -> np.ndarray:
+        """Camera center in the vehicle frame."""
+        R, t = self.T_cam_from_vehicle[:3, :3], self.T_cam_from_vehicle[:3, 3]
+        return -R.T @ t
+
+
+def image_to_ground(calib: CameraCalib, uv: np.ndarray) -> np.ndarray:
+    """Pixels (N, 2) -> points (N, 2) [x_fwd, y_lat] on the plane z = ground_z.
+
+    Pixels whose ray does not hit the ground in front of the camera give NaN.
+    """
+    uv = np.asarray(uv, dtype=np.float64).reshape(-1, 1, 2)
+    norm = cv2.undistortPoints(uv, calib.K, calib.dist, None, None, None, _UNDISTORT_CRITERIA)
+    rays_cam = np.concatenate([norm.reshape(-1, 2), np.ones((len(norm), 1))], axis=1)
+    R = calib.T_cam_from_vehicle[:3, :3]
+    rays = rays_cam @ R  # == (R.T @ ray) for each row: camera -> vehicle rotation
+    origin = calib.center
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s = (calib.ground_z - origin[2]) / rays[:, 2]
+    pts = origin[:2] + s[:, None] * rays[:, :2]
+    pts[~(s > 0)] = np.nan
+    return pts
+
+
+def _one(calib_dir: Path, pattern: str) -> Path:
+    found = sorted(calib_dir.glob(pattern))
+    if len(found) != 1:
+        raise FileNotFoundError(f"expected one {pattern} in {calib_dir}, found {len(found)}")
+    return found[0]
+
+
+def load_camera_calib(calib_dir, camera: str, date: str | Date, ground_z: float) -> CameraCalib:
+    """Load intrinsics + the extrinsics period valid on `date` ([valid_from, valid_to))."""
+    if not camera.startswith("CAM_P_"):
+        raise ValueError(f"{camera}: only pinhole cameras CAM_P_* are supported")
+    calib_dir = Path(calib_dir)
+    day = date if isinstance(date, Date) else Date.fromisoformat(date)
+
+    intr = json.loads(_one(calib_dir, "*_Intrinsics.json").read_text())[camera]
+    extr_file = json.loads(_one(calib_dir, "*_Extrinsics_By_Dates.json").read_text())
+    period = next(
+        (
+            p
+            for p in extr_file["periods"]
+            if Date.fromisoformat(p["valid_from"]) <= day < Date.fromisoformat(p["valid_to"])
+        ),
+        None,
+    )
+    if period is None:
+        raise ValueError(f"no extrinsics period covers {day.isoformat()}")
+
+    return CameraCalib(
+        name=camera,
+        K=np.array(intr["camera_matrix"], dtype=np.float64),
+        dist=np.array(intr["distortion_coefficients"], dtype=np.float64),
+        T_cam_from_vehicle=np.array(period["extrinsics"][camera], dtype=np.float64),
+        image_size=(int(intr["image_width"]), int(intr["image_height"])),
+        ground_z=float(ground_z),
+        time_offset_s=float(extr_file.get("sensor_offset", {}).get(camera, 0.0)) / 1000.0,
+    )

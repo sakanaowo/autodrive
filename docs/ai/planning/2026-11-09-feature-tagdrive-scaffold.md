@@ -27,7 +27,7 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
 
 ### Phase 2: Calibration
 
-- [ ] **2.1 `data.calib`: `CameraCalib`, `load_camera_calib`, `image_to_ground`.** Kiểm: test calib (JSON giả, camera tổng hợp có/không méo, điểm trên chân trời -> NaN). Phụ thuộc: 1.1.
+- [x] **2.1 `data.calib`: `CameraCalib`, `load_camera_calib`, `image_to_ground`.** Kiểm: test calib (JSON giả, camera tổng hợp có/không méo, điểm trên chân trời -> NaN). Phụ thuộc: 1.1.
 - [ ] **2.2 `data.lidar` + loader `image_folder` + `scripts/check_calib.py`.** `estimate_ground_z`, `project_to_image`; loader ghép FrameSource + calib + `ground_z`. Kiểm: test lidar + loader; E2E tay: ảnh chiếu LiDAR khớp, `ground_z` hợp lý, khoảng cách SUV lệch <= 15% so với LiDAR. Phụ thuộc: 1.3, 2.1.
   Điểm dừng: nếu chiếu lệch nhiều (quy ước extrinsics sai, `sensor_offset` thời gian đáng kể), báo user trước khi làm Phase 3.
 

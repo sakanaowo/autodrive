@@ -28,10 +28,11 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ### data.calib (camera tổng hợp, không méo)
 
-- [ ] `load_camera_calib` trên JSON giả cùng cấu trúc file mentor: lấy đúng K, dist, chọn đúng period extrinsics theo ngày; báo lỗi khi không có period nào khớp.
-- [ ] Camera đặt ở (1, 0, 1.8) nhìn +x, `ground_z = 0`: chiếu điểm đất (11, 0, 0) và (11, 1.75, 0) lên ảnh rồi `image_to_ground` lấy lại đúng (sai <= 1 cm).
-- [ ] Điểm ảnh ở trên đường chân trời -> NaN.
-- [ ] Có méo (k1 âm): điểm đất -> `cv2.projectPoints` (có méo) -> `image_to_ground` vẫn lấy lại đúng (sai <= 5 cm).
+- [x] `load_camera_calib` trên JSON giả cùng cấu trúc file mentor: lấy đúng K, dist, chọn đúng period extrinsics theo ngày; báo lỗi khi không có period nào khớp.
+- [x] Camera đặt ở (1, 0, 1.8) nhìn +x, `ground_z = 0`: chiếu điểm đất (11, 0, 0) và (11, 1.75, 0) lên ảnh rồi `image_to_ground` lấy lại đúng (sai <= 1 cm).
+- [x] Điểm ảnh ở trên đường chân trời -> NaN.
+- [x] Có méo (k1 âm): điểm đất -> `cv2.projectPoints` (có méo) -> `image_to_ground` vẫn lấy lại đúng (sai <= 5 cm).
+- [x] Biên `valid_to` không tính (khoảng `[valid_from, valid_to)`); camera không phải `CAM_P_*` (fisheye `CAM_F_*`) báo lỗi.
 
 ### data.lidar
 
