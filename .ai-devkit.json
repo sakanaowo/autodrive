@@ -1,0 +1,19 @@
+{
+  "version": "0.72.0",
+  "environments": [
+    "claude"
+  ],
+  "phases": [
+    "requirements",
+    "design",
+    "planning",
+    "implementation",
+    "testing",
+    "deployment",
+    "monitoring"
+  ],
+  "memory": {
+    "semantic": false
+  },
+  "createdAt": "2026-11-09T03:25:07.922Z"
+}
