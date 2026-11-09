@@ -30,6 +30,7 @@ python -m pytest -q
 ### Core Features
 
 - 1.1 Khung package: `pyproject.toml` (setuptools, src layout, version lấy từ `tagdrive.__version__`), extra `[track]` = ultralytics, `[lidar]` = laspy[lazrs], `[dev]` = pytest.
+- 1.2 `schema`: `Tag` dataclass (stdlib), `write_jsonl` / `read_jsonl` (một tag một dòng, `ensure_ascii=False`, bỏ dòng trống).
 
 ### Patterns & Best Practices
 

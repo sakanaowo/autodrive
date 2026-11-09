@@ -22,7 +22,7 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
 
 - [x] **1.1 Khung package.** `pyproject.toml` (src layout, extra `[track]` = ultralytics, `[lidar]` = laspy[lazrs], `[dev]` = pytest), `src/tagdrive/__init__.py`, `tests/`, cài `pip install -e ".[dev,lidar]"` trong conda env `tagdrive`.
   Kiểm: `python -c "import tagdrive"`; `pytest` chạy (0 test). Phụ thuộc: không.
-- [ ] **1.2 `schema.Tag` + JSONL.** Kiểm: test schema. Phụ thuộc: 1.1.
+- [x] **1.2 `schema.Tag` + JSONL.** Kiểm: test schema. Phụ thuộc: 1.1.
 - [ ] **1.3 `data`: `EgoMotion`, `FrameSource`, `Clip`.** Kiểm: test data (độ dài mảng ego, thư mục ảnh giả có file lạ, mp4 nhỏ sinh trong test). Phụ thuộc: 1.1.
 
 ### Phase 2: Calibration

@@ -16,8 +16,8 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ### schema
 
-- [ ] Ghi rồi đọc lại JSONL cho ra danh sách `Tag` bằng nhau (gồm `attributes` lồng).
-- [ ] Đọc file rỗng trả `[]`.
+- [x] Ghi rồi đọc lại JSONL cho ra danh sách `Tag` bằng nhau (gồm `attributes` lồng).
+- [x] Đọc file rỗng trả `[]`.
 
 ### data
 
