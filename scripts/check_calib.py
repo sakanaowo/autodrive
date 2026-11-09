@@ -78,7 +78,7 @@ def main():
         uv, depth, keep = project_to_image(calib, pts)
         vis = img.copy()
         draw_lidar(vis, uv, depth)
-        draw_lane(vis, calib, args.lane_half_width)
+        draw_lane(vis, calib, args.lane_half_width, -args.lane_half_width)
         print(f"\nt {t:.2f} s  lidar sweep dt {1000 * (stamps[j] - epoch):+.0f} ms  points in image {len(uv)}")
 
         if model is not None:

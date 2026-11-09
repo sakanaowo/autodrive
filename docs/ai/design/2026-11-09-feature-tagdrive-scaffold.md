@@ -16,7 +16,10 @@ graph TD
   C -->|ego != None| MA[taggers.meta_action]
   CI -->|track: YOLO + ByteTrack| T[(tracks: khung pixel)]
   T -->|ground projection| G[(tracks: x_fwd, y_lat mét)]
-  G -->|detect: luật ngưỡng vật lý| TAGS[list of schema.Tag]
+  C -->|frames + tracks| LN[lane.estimate_lane<br/>BEV, vạch sơn trái + bề rộng làn]
+  LN -->|left_m, right_m theo t| CI2[detect]
+  G --> CI2
+  CI2 -->|luật ngưỡng vật lý| TAGS[list of schema.Tag]
   MA --> TP[third_party.alpamayo_coc<br/>segment + classify + clean]
   TP --> TAGS
   TAGS --> J[tags.jsonl]
@@ -39,6 +42,7 @@ tagdrive/
 │   │   ├── calib.py          # CameraCalib, load_camera_calib, image_to_ground
 │   │   ├── lidar.py          # read_laz, estimate_ground_z, project_to_image (kiểm calibration)
 │   │   └── loaders/image_folder.py
+│   ├── lane.py               # LaneConfig, BevMapper, estimate_lane: biên làn ego từ ảnh nhìn từ trên xuống
 │   ├── taggers/
 │   │   ├── cut_in.py         # CutInConfig, CutInTagger
 │   │   └── meta_action.py    # EgoScenario, run_meta_action
@@ -131,6 +135,25 @@ class CutInConfig:          # ngưỡng vật lý, đặt một lần
     conf: float = 0.25
     classes: tuple[str, ...] = ("car", "bus", "truck")
 
+@dataclass
+class LaneConfig:           # yaml: mục `lane:` trong configs/cut_in.yaml
+    enabled: bool = True
+    x_range_m: tuple = (6.0, 20.0)    # đoạn đường phía trước dùng để tìm vạch
+    y_half_m: float = 6.0
+    res_m: float = 0.04               # m / pixel của ảnh BEV
+    paint_contrast: float = 25        # độ sáng hơn mặt đường xung quanh (top-hat theo ngang)
+    min_paint: float = 0.15           # tỉ lệ hàng có sơn tối thiểu để tính là vạch
+    left_search_m: tuple = (0.3, 3.0) # vùng tìm vạch trái gần nhất
+    next_gap_m: tuple = (2.5, 4.5)    # vạch trái kế tiếp cách vạch gần bao xa (để đo bề rộng làn)
+    frame_step_s: float = 0.2
+    smooth_s: float = 2.0             # trung vị trượt theo thời gian
+    min_frames: int = 10              # ít hơn -> quay về ±lane_half_width_m
+
+def estimate_lane(clip: Clip, tracks: pd.DataFrame, config: LaneConfig) -> pd.DataFrame: ...
+    # cột: t, left_m, right_m, width_m, source ("paint" | "default")
+
+CutInTagger.detect(tracks, clip_id, lane: pd.DataFrame | None = None)  # None -> ±lane_half_width_m
+
 def run_meta_action(ego: EgoMotion, clip_id: str) -> list[Tag]: ...
 ```
 
@@ -150,6 +173,10 @@ CLI:
   - Cut-in khi có >= `min_out_s` giây ở phía trước nhưng ngoài làn ego, rồi >= `min_in_s` giây trong làn liên tục.
   - `enter_s` = frame đầu `inside`; `start_s` = lùi từ `enter_s` khi `|y_lat| < approach_lat_m`; `end_s` = frame đầu `fully`; `side` = dấu `y_lat` trước khi vào (y > 0 trái).
   - Làm mượt `y_lat` (trung vị trượt ~0.3 s) trước khi so ngưỡng, vì đáy khung rung theo frame.
+- **lane** (thêm 2026-11-09 sau E2E): ảnh CAM_P_F -> BEV (lưới mặt đất x 6–20 m, y ±6 m, chiếu bằng calibration, `cv2.remap`) -> che pixel nằm trong khung xe của `tracks` -> top-hat theo ngang (pixel sáng hơn trung bình 31 cột quanh nó) -> tỉ lệ hàng có sơn theo từng cột y -> đỉnh mạnh nhất trong `left_search_m` (vạch trái gần) và trong `[L + next_gap]` (vạch trái kế tiếp). Bề rộng làn = trung vị (L2 − L) trên cả clip; biên phải = L − bề rộng (bên phải thường là vỉa hè, không có vạch). Làm mượt L bằng trung vị trượt `smooth_s`; ít frame có vạch -> ±1.75 m.
+  - Không dùng LiDAR cho biên làn (mentor nhấn mạnh tagging bằng video); vỉa hè từ LiDAR để dành nếu cần.
+  - Giả định: ego không đổi làn trong clip ngắn (bề rộng làn lấy một giá trị cho cả clip).
+- **taggers.cut_in.detect với `lane`**: biên trái/phải nội suy theo `t` của từng track; `inside` = `right < y_lat < left`; `fully` = cả hai góc đáy trong `[right, left]`; vùng tiến lại gần = biên ± (`approach_lat_m` − `lane_half_width_m`).
 - **taggers.meta_action**: `EgoScenario` duck-type (`all_agents_names=["ego"]`, `agent_trajdata` gồm `agent_xyh (1,T,3)`, `agent_speed (1,T)`, `agent_speed_along_heading (1,T)`); gọi segment -> classify -> clean; đổi mỗi segment thành `Tag` `ego.long.<caption>` / `ego.lat.<caption>`.
 - **third_party/alpamayo_coc**: copy nguyên `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py`; trích `clean_longitudinal_segments`, `clean_lateral_segments` (+ `_safe_float`, `_weighted_avg`) từ `data_structures/ego_meta_action.py` sang `meta_action/cleaning.py`. Ghi trong `NOTICE.md`.
 - **viz**: vẽ khung/ID (đỏ nếu bị tag) lên video; biểu đồ `y_lat` theo thời gian với dải ±`lane_half_width_m`.
@@ -158,6 +185,7 @@ CLI:
 
 - **Luật trong không gian mét, ngưỡng vật lý** (chọn, 2026-11-09) thay vì vùng làn pixel chỉnh bằng mắt: cùng tinh thần ngưỡng meta-action của pipeline (đơn vị vật lý, đặt một lần, không phụ thuộc camera). Đổi camera/độ phân giải chỉ cần calibration, không chỉnh luật. Giả định còn lại (mặt đường phẳng, làn 3.5 m) ghi rõ trong config.
 - **Chiếu bằng calibration camera, LiDAR chỉ để ước lượng `ground_z` và kiểm tra**: nhẹ, không phải đồng bộ LiDAR với từng frame. Dùng LiDAR làm nguồn khoảng cách chính để sau nếu chiếu bằng mặt phẳng sai nhiều.
+- **Biên làn từ vạch sơn thay cho "ego ở giữa làn ±1.75 m"** (2026-11-09): E2E cho thấy ego lệch ~0.5 m so với tâm làn và làn rộng ~3.1 m, làm mốc cut-in trễ ~1 s. Chọn tự viết trên BEV (không thêm dependency) thay cho model lane detection có sẵn (license weights theo CULane/CurveLanes, khác camera, cài đặt nặng; xem doc implementation).
 - **Bỏ video mẫu khỏi E2E**: không có calibration, bị crop và nén thời gian, lại là bản sao của chính clip thật.
 - **src layout + CLI mỏng**, **copy lõi meta-action vào third_party**, **Tag JSONL**, **tách track/detect**: như trước (test luật bằng quỹ đạo mét giả, không cần GPU).
 - **ultralytics ở extra `[track]`, laspy ở `[lidar]`**, import lười.

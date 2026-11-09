@@ -2,7 +2,7 @@
 
 Usage: python scripts/run_cut_in.py CLIP_DIR [--camera CAM_P_F] [--config configs/cut_in.yaml]
                                      [--ground-z Z] [--out outputs/cut_in] [--viz]
-Writes OUT/<clip_id>/tags.jsonl, tracks.csv, run.yaml (+ lateral.png, annotated.mp4 with --viz).
+Writes OUT/<clip_id>/tags.jsonl, tracks.csv, lane.csv, run.yaml (+ lateral.png, annotated.mp4 with --viz).
 """
 
 from __future__ import annotations
@@ -17,6 +17,15 @@ import yaml
 from tagdrive.data.loaders import image_folder
 from tagdrive.schema import write_jsonl
 from tagdrive.taggers import CutInTagger
+
+
+def _plain(v):
+    """tuples -> lists so the run record stays plain YAML."""
+    if isinstance(v, dict):
+        return {k: _plain(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_plain(x) for x in v]
+    return v
 
 
 def main():
@@ -37,8 +46,14 @@ def main():
 
     t0 = time.time()
     tracks = tagger.track(clip)
-    tags = tagger.detect(tracks, clip.clip_id)
-    print(f"tracked {tracks['id'].nunique()} vehicles in {time.time() - t0:.1f} s, {len(tags)} tag(s)")
+    print(f"tracked {tracks['id'].nunique()} vehicles in {time.time() - t0:.1f} s")
+    lane = tagger.lane(clip, tracks)
+    if lane is not None:
+        lane.to_csv(out / "lane.csv", index=False)
+        print(f"lane ({lane['source'].iloc[0]}): left {lane['left_m'].median():+.2f} m, "
+              f"right {lane['right_m'].median():+.2f} m, width {lane['width_m'].iloc[0]:.2f} m")
+    tags = tagger.detect(tracks, clip.clip_id, lane)
+    print(f"{len(tags)} tag(s)")
 
     tracks.to_csv(out / "tracks.csv", index=False)
     write_jsonl(tags, out / "tags.jsonl")
@@ -47,20 +62,21 @@ def main():
         "camera": args.camera,
         "ground_z": clip.calib.ground_z,
         "ground_z_source": "given" if args.ground_z is not None else "lidar",
-        "config": {**asdict(tagger.config), "classes": list(tagger.config.classes)},
+        "config": _plain(asdict(tagger.config)),
     }
     (out / "run.yaml").write_text(yaml.safe_dump(run, sort_keys=False, allow_unicode=True))
 
     for g in tags:
         a = g.attributes
         print(f"  {g.tag} id {a['track_id']} ({a['cls']}, from {a['side']}): start {g.start_s:.2f}  "
-              f"enter {a['enter_s']:.2f}  end {g.end_s:.2f}  conf {g.confidence:.2f}  min x {a['min_x_fwd_m']} m")
+              f"enter {a['enter_s']:.2f}  end {g.end_s:.2f}  conf {g.confidence:.2f}  min x {a['min_x_fwd_m']} m  "
+              f"lane [{a['lane_right_m']}, {a['lane_left_m']}]")
 
     if args.viz:
         from tagdrive.viz import plot_lateral, write_annotated
 
-        plot_lateral(tracks, tags, tagger.config, out / "lateral.png")
-        write_annotated(clip, tracks, tags, tagger.config, out / "annotated.mp4")
+        plot_lateral(tracks, tags, tagger.config, out / "lateral.png", lane)
+        write_annotated(clip, tracks, tags, tagger.config, out / "annotated.mp4", lane)
     print(f"saved {out}")
 
 

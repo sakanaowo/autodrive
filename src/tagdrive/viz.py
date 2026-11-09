@@ -11,9 +11,9 @@ import pandas as pd
 from .data.lidar import project_to_image
 
 
-def draw_lane(img, calib, half_width: float, xs=np.arange(4.0, 30.0, 0.5), color=(0, 255, 0), thickness=3):
-    """Assumed ego-lane borders |y| = half_width, projected from the ground plane."""
-    for y in (-half_width, half_width):
+def draw_lane(img, calib, left: float, right: float, xs=np.arange(4.0, 30.0, 0.5), color=(0, 255, 0), thickness=3):
+    """Ego-lane borders y = left / y = right, projected from the ground plane."""
+    for y in (left, right):
         pts = np.c_[xs, np.full_like(xs, y), np.full_like(xs, calib.ground_z)]
         uv, _, _ = project_to_image(calib, pts)
         if len(uv) > 1:
@@ -26,7 +26,7 @@ def _relevant_ids(tracks: pd.DataFrame, config) -> list:
     return sorted(near["id"].unique())
 
 
-def plot_lateral(tracks: pd.DataFrame, tags, config, path: str | Path) -> None:
+def plot_lateral(tracks: pd.DataFrame, tags, config, path: str | Path, lane: pd.DataFrame | None = None) -> None:
     """y_lat over time for tracks that come near the ego lane; tagged tracks highlighted."""
     import matplotlib
 
@@ -35,7 +35,11 @@ def plot_lateral(tracks: pd.DataFrame, tags, config, path: str | Path) -> None:
 
     tagged = {g.attributes["track_id"]: g for g in tags}
     fig, ax = plt.subplots(figsize=(12, 5))
-    ax.axhspan(-config.lane_half_width_m, config.lane_half_width_m, color="green", alpha=0.12, label="ego lane")
+    if lane is None:
+        ax.axhspan(-config.lane_half_width_m, config.lane_half_width_m, color="green", alpha=0.12, label="ego lane")
+    else:
+        ax.fill_between(lane["t"], lane["right_m"], lane["left_m"], color="green", alpha=0.12, label="ego lane (paint)")
+        ax.axhspan(-config.lane_half_width_m, config.lane_half_width_m, fill=False, ls="--", ec="gray", label="ego-centered lane")
     for tid in _relevant_ids(tracks, config):
         tr = tracks[tracks["id"] == tid].sort_values("t")
         ahead = (tr["x_fwd"] >= config.min_fwd_m) & (tr["x_fwd"] <= config.max_fwd_m)
@@ -57,7 +61,8 @@ def plot_lateral(tracks: pd.DataFrame, tags, config, path: str | Path) -> None:
     plt.close(fig)
 
 
-def write_annotated(clip, tracks: pd.DataFrame, tags, config, path: str | Path, scale: float = 0.5) -> None:
+def write_annotated(clip, tracks: pd.DataFrame, tags, config, path: str | Path, lane: pd.DataFrame | None = None,
+                    scale: float = 0.5) -> None:
     """Video with boxes, ids, metric position and lane lines; red while a tag is active."""
     times = clip.front.timestamps()
     fps = (len(times) - 1) / (times[-1] - times[0]) if len(times) > 1 else 30.0
@@ -68,7 +73,12 @@ def write_annotated(clip, tracks: pd.DataFrame, tags, config, path: str | Path, 
     active = [(g.attributes["track_id"], g.start_s, g.end_s) for g in tags]
     try:
         for frame, (t, img) in enumerate(clip.front):
-            draw_lane(img, clip.calib, config.lane_half_width_m)
+            if lane is None:
+                left, right = config.lane_half_width_m, -config.lane_half_width_m
+            else:
+                left = float(np.interp(t, lane["t"], lane["left_m"]))
+                right = float(np.interp(t, lane["t"], lane["right_m"]))
+            draw_lane(img, clip.calib, left, right)
             for r in by_frame.get(frame, pd.DataFrame()).itertuples():
                 hot = any(r.id == i and s <= t <= e for i, s, e in active)
                 color = (0, 0, 255) if hot else (255, 255, 255)

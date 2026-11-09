@@ -39,6 +39,9 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
   Kiểm: E2E clip thật (1 tag, ≈ 3.8/6.0/8.3 s ± 0.5, không tag nhầm). Nếu sai: ghi nhận và báo user, không chỉnh ngưỡng cho khớp riêng clip này. Phụ thuộc: 3.2.
   Kết quả: 1 tag đúng xe, không tag nhầm; mốc trễ 1.0–1.6 s so với spike (do định nghĩa biên làn, chờ mentor chốt). Xem doc implementation.
 
+- [x] **3.4 Biên làn từ BEV (`tagdrive.lane`) + `detect(..., lane)`.** Thêm sau E2E 3.3 (mốc trễ ~1 s do giả định ego ở giữa làn). Kiểm: test BEV (điểm đất -> đúng pixel BEV), profile sơn trên BEV giả, che khung xe, làm mượt + quay về mặc định, `detect` với biên lệch; E2E: enter/end trong ±0.5 s so với spike, vẫn 1 tag, không tag nhầm. Phụ thuộc: 3.3.
+  Kết quả: 1 tag, enter +0.30 s, end +0.47 s (đạt); start +1.0 s (ngưỡng "tiến lại gần" tự đặt).
+
 ### Phase 4: Meta-action
 
 - [ ] **4.1 Copy third_party.** `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py` từ `alpamayo-coc-autolabeler@4dda809`; trích `clean_*_segments` + helper sang `meta_action/cleaning.py`; `NOTICE.md`. Kiểm: test import độc lập (không kéo trajdata). Phụ thuộc: 1.1.

@@ -102,3 +102,14 @@ def test_config_loads_from_yaml(tmp_path):
     assert cfg.lane_half_width_m == 1.6 and cfg.max_fwd_m == 30
     assert cfg.classes == ("car", "truck")
     assert cfg.min_in_s == CutInConfig().min_in_s
+
+
+def test_lane_borders_shift_the_entry_time():
+    t, y = cut_in_from_right()
+    lane = pd.DataFrame({"t": [0.0, 5.0], "left_m": [1.1, 1.1], "right_m": [-2.1, -2.1]})
+    tag = CutInTagger(CutInConfig()).detect(track(t, y), "clip", lane=lane)[0]
+    # y = -2.1 at 1 + 2 * 1.9 / 4 = 1.95 s; right corner (y - 0.95) > -2.1 at y > -1.15 -> 2.425 s
+    assert tag.attributes["enter_s"] == pytest.approx(1.95, abs=0.05)
+    assert tag.end_s == pytest.approx(2.425, abs=0.05)
+    # approach band: right border - (3.5 - 1.75) = -3.85 -> 1.075 s
+    assert tag.start_s == pytest.approx(1.075, abs=0.05)

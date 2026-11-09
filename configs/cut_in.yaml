@@ -13,3 +13,15 @@ model: experiments/yolo11s.pt
 tracker: bytetrack.yaml
 conf: 0.25
 classes: [car, bus, truck]
+
+# ego-lane borders from painted lines in a bird's-eye view of the camera (tagdrive.lane);
+# right border = near left line - lane width measured in the clip; no paint -> +/- lane_half_width_m
+lane:
+  enabled: true
+  x_range_m: [6.0, 20.0]
+  paint_contrast: 25
+  min_paint: 0.15
+  left_search_m: [0.3, 3.0]
+  next_gap_m: [2.5, 4.5]
+  frame_step_s: 0.2
+  smooth_s: 2.0

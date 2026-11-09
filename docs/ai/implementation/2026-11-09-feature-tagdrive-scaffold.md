@@ -45,6 +45,14 @@ python -m pytest -q
   - Mốc lệch 1.0–1.6 s so với spike pixel (tiêu chí ±0.5 s chưa đạt). SUV nhập làn chậm (y −7 -> 0 m trong ~10 s) nên mốc rất nhạy với vị trí biên làn. Vùng làn pixel của spike chiếu xuống đất: +1.17..−2.46 m ở 5.6 m, +2.51..−3.24 m ở 31 m (rộng dần, lệch phải). Không chỉnh ngưỡng theo clip.
   - Quan sát: xe làn trái chạy song song ở y ≈ +2.2..+2.5 m (không phải +3.5 m): làn hẹp hơn 3.5 m hoặc ego không ở giữa làn. Giả định "ego ở giữa làn, làn 3.5 m" là điểm yếu chính; hướng khắc phục là phát hiện vạch làn (ngoài phạm vi feature này).
   - Khung SUV bị cắt ở mép phải ảnh trước ~5.9 s (CAM_P_F ~55°), tạo bước nhảy y −2.9 -> −2.1 m; camera FR có thể bổ sung (feature sau).
+- 3.4 `tagdrive.lane` + `detect(..., lane)`:
+  - Chẩn đoán trước khi làm (BEV CAM_P_F tại 0.5–12 s): vạch đứt trái gần ở ~+1.1 m, vạch kế tiếp ~+4.3 m, bên phải là vỉa hè (~−2.2 m), có miệng đường nhánh bên phải lúc ~5 s (nơi SUV đi ra). Ego chạy làn ngoài cùng bên phải, lệch trái ~0.5 m so với tâm làn.
+  - Đếm sơn trên BEV không che xe rất nhiễu; che pixel nằm trong khung xe của `tracks` + tìm vạch trái gần trong (0.3, 3.0) m và vạch kế tiếp cách 2.5–4.5 m: vạch gần trung vị +1.10 m (từng frame nhảy 0.4–2.7 m), vạch kế tiếp ổn định 4.1–4.4 m, bề rộng 3.08 m (IQR 3.0–3.4). Đo trực tiếp biên phải quá nhiễu (vỉa hè, xe, đường nhánh) nên biên phải = vạch trái − bề rộng.
+  - Vị trí vạch = tâm có trọng số của đoạn cột liền quanh đỉnh (>= 50% đỉnh), vì vạch rộng vài pixel và `argmax` lấy cột đầu (lệch 0.08 m, test bắt được).
+  - Vùng "tiến lại gần" khi có `lane`: biên ± (`approach_lat_m` − `lane_half_width_m`) = ± 1.75 m. `side` so với tâm làn thật.
+  - E2E: lane (paint) trái +1.14, phải −1.94, rộng 3.07 m; 1 tag id 20, start 4.80 / enter 6.30 / end 8.77 s (spike 3.8 / 6.0 / 8.3). Biên làn dao động quanh 9–10 s và sau 18 s (vạch trái bị nhận lệch). Track + lane chạy 21 s cho 600 frame.
+  - Lưu ý: enter 6.30 s trùng bước nhảy y của SUV do khung bị cắt mép phải ảnh (~5.9–6.3 s), nên mốc enter ở clip này còn phụ thuộc lỗi khung bị cắt; thêm camera FR sẽ gỡ được (feature sau).
+  - Phương án bỏ: model lane detection có sẵn (UFLD/CLRNet): weights theo license CULane/CurveLanes (thường phi thương mại, phải hỏi mentor), camera khác (CULane 1640×590 ít méo, CAM_P_F 1920×1536 k1 = −0.49), CLRNet cần mmcv cũ + CUDA op, vẫn phải tự chọn biên làn ego + làm mượt, và chưa chắc nhận vỉa hè làm biên. Vỉa hè từ LiDAR: để dành, vì mentor nhấn mạnh tagging bằng video.
 
 ### Patterns & Best Practices
 

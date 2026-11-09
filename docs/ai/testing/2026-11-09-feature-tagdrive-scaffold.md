@@ -55,6 +55,14 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Xe vào từ trái -> `side == "left"`; mỗi track xét riêng (track làn bên không bị tag).
 - [x] Khung chớp mỗi 4 frame sau khi vào làn không làm mất tag (kiểm đột biến: tắt làm mượt thì test fail).
 
+### lane (BEV, ảnh giả)
+
+- [x] Điểm đất camera nhìn thấy hiện đúng chỗ trên BEV (sai <= 0.1 m).
+- [x] Profile sơn có đỉnh ở đúng vạch giả +1.1 m, +4.2 m (tâm đoạn phẳng, không phải cột đầu: lỗi đã bắt được và sửa).
+- [x] Cột bị xe che không tính là sơn; mặt nạ khung xe che đúng pixel đất.
+- [x] Làm mượt bỏ ngoại lai; biên phải = vạch trái − bề rộng làn; quá ít frame có sơn -> ±1.75 m; không thấy vạch kế tiếp -> bề rộng 3.5 m.
+- [x] `detect(..., lane)`: biên phải −2.1 m làm enter/end/start sớm hơn đúng như tính tay.
+
 ### taggers.meta_action
 
 - [ ] Quỹ đạo 10Hz chạy đều 10 m/s rồi phanh mạnh -> có tag `ego.long.*deceleration*` phủ khoảng phanh.
@@ -79,6 +87,7 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
 - [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
   - Kết quả 2026-11-09: **1 tag** (id 20, từ phải), không tag nhầm, có đủ file output. Mốc **chưa đạt**: start 4.97 / enter 7.03 / end 9.87 s, trễ 1.0–1.6 s so với mốc spike. Nguyên nhân: vùng làn pixel của spike chiếu xuống đất rộng 3.6 m ở 5.6 m và 5.75 m ở 31 m, biên phải ở −2.5..−3.2 m (luật mét: −1.75 m), nên spike coi là "vào làn" sớm hơn. Mốc spike không phải ground truth; cần mentor chốt định nghĩa thời điểm cut-in.
+  - Sau task 3.4 (biên làn từ vạch sơn: trái +1.14, phải −1.94, rộng 3.07 m): 1 tag, start 4.80 / enter 6.30 / end 8.77 s. **enter (+0.30) và end (+0.47) đạt ±0.5 s**; start +1.0 s (vùng "tiến lại gần" là ngưỡng tự đặt ở cả hai cách, không có định nghĩa chuẩn).
 
 ## Test Data
 

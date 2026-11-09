@@ -6,7 +6,7 @@ needs a table of metric tracks and is what the unit tests cover.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +15,7 @@ import yaml
 
 from ..data.calib import image_to_ground
 from ..data.clip import Clip
+from ..lane import LaneConfig, estimate_lane
 from ..schema import Tag
 
 OUTSIDE, NONE, INSIDE = 0, 1, 2
@@ -35,9 +36,12 @@ class CutInConfig:
     tracker: str = "bytetrack.yaml"
     conf: float = 0.25
     classes: tuple[str, ...] = ("car", "bus", "truck")
+    lane: LaneConfig = field(default_factory=LaneConfig)  # ego-lane borders from paint
 
     def __post_init__(self):
         self.classes = tuple(self.classes)
+        if isinstance(self.lane, dict):
+            self.lane = LaneConfig.from_dict(self.lane)
 
 
 def _runs(state: np.ndarray):
@@ -109,21 +113,36 @@ class CutInTagger:
         df = pd.DataFrame(rows, columns=cols)
         return add_ground_columns(df, clip.calib)
 
-    def __call__(self, clip: Clip) -> list[Tag]:
-        return self.detect(self.track(clip), clip.clip_id)
+    def lane(self, clip: Clip, tracks: pd.DataFrame) -> pd.DataFrame | None:
+        c = self.config
+        return estimate_lane(clip, tracks, c.lane, c.lane_half_width_m) if c.lane.enabled else None
 
-    def detect(self, tracks: pd.DataFrame, clip_id: str) -> list[Tag]:
-        """Tags from metric tracks (columns t, id, cls, conf, x_fwd, y_lat, y_lat_l, y_lat_r)."""
+    def __call__(self, clip: Clip) -> list[Tag]:
+        tracks = self.track(clip)
+        return self.detect(tracks, clip.clip_id, self.lane(clip, tracks))
+
+    def detect(self, tracks: pd.DataFrame, clip_id: str, lane: pd.DataFrame | None = None) -> list[Tag]:
+        """Tags from metric tracks (columns t, id, cls, conf, x_fwd, y_lat, y_lat_l, y_lat_r).
+
+        `lane` (t, left_m, right_m) gives the ego-lane borders over time; None -> +/- lane_half_width_m.
+        """
         tags = []
         if len(tracks) == 0:
             return tags
         for tid, tr in tracks.sort_values("t").groupby("id", sort=True):
-            tag = self._detect_track(tr, clip_id, tid)
+            tag = self._detect_track(tr, clip_id, tid, lane)
             if tag is not None:
                 tags.append(tag)
         return sorted(tags, key=lambda g: g.start_s)
 
-    def _detect_track(self, tr: pd.DataFrame, clip_id: str, tid) -> Tag | None:
+    def _borders(self, t: np.ndarray, lane: pd.DataFrame | None) -> tuple[np.ndarray, np.ndarray]:
+        if lane is None:
+            h = self.config.lane_half_width_m
+            return np.full_like(t, h), np.full_like(t, -h)
+        lt = lane["t"].to_numpy(float)
+        return np.interp(t, lt, lane["left_m"].to_numpy(float)), np.interp(t, lt, lane["right_m"].to_numpy(float))
+
+    def _detect_track(self, tr: pd.DataFrame, clip_id: str, tid, lane=None) -> Tag | None:
         c = self.config
         t = tr["t"].to_numpy(float)
         if len(t) < 2:
@@ -133,10 +152,11 @@ class CutInTagger:
         yl = _smooth(t, tr["y_lat_l"].to_numpy(float), c.smooth_s)
         yr = _smooth(t, tr["y_lat_r"].to_numpy(float), c.smooth_s)
         x = tr["x_fwd"].to_numpy(float)
+        left, right = self._borders(t, lane)
         with np.errstate(invalid="ignore"):
             ahead = (x >= c.min_fwd_m) & (x <= c.max_fwd_m)
-            inside = ahead & (np.abs(y) < c.lane_half_width_m)
-            fully = inside & (np.abs(yl) < c.lane_half_width_m) & (np.abs(yr) < c.lane_half_width_m)
+            inside = ahead & (y > right) & (y < left)
+            fully = inside & (yl > right) & (yl < left) & (yr > right) & (yr < left)
         state = np.where(inside, INSIDE, np.where(ahead, OUTSIDE, NONE))
 
         seen_out = False
@@ -145,17 +165,19 @@ class CutInTagger:
             if s_val == OUTSIDE and duration >= c.min_out_s:
                 seen_out = True
             elif s_val == INSIDE and seen_out and duration >= c.min_in_s:
-                return self._make_tag(tr, clip_id, tid, t, y, x, inside, fully, a, b)
+                return self._make_tag(tr, clip_id, tid, t, y, x, inside, fully, left, right, a, b)
         return None
 
-    def _make_tag(self, tr, clip_id, tid, t, y, x, inside, fully, j, k) -> Tag:
+    def _make_tag(self, tr, clip_id, tid, t, y, x, inside, fully, left, right, j, k) -> Tag:
         c = self.config
+        margin = c.approach_lat_m - c.lane_half_width_m
         s = j
-        while s > 0 and not inside[s - 1] and abs(y[s - 1]) < c.approach_lat_m:
+        while s > 0 and not inside[s - 1] and right[s - 1] - margin < y[s - 1] < left[s - 1] + margin:
             s -= 1
         full_idx = np.flatnonzero(fully[j:k])
         end = t[j + full_idx[0]] if len(full_idx) else t[k - 1]
-        before = y[j - 1] if j > 0 else y[j]
+        p = j - 1 if j > 0 else j
+        before = y[p] - (left[p] + right[p]) / 2
         return Tag(
             clip_id=clip_id,
             tag="cut_in",
@@ -170,6 +192,8 @@ class CutInTagger:
                 "enter_s": float(t[j]),
                 "fully_inside": bool(len(full_idx)),
                 "min_x_fwd_m": round(float(np.nanmin(x[s:k])), 2),
+                "lane_left_m": round(float(left[j]), 2),
+                "lane_right_m": round(float(right[j]), 2),
             },
         )
 
