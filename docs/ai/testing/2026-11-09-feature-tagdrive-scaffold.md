@@ -78,6 +78,7 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] `scripts/check_calib.py data/<clip> --camera CAM_P_F`: in `ground_z` hợp lý (âm, khoảng −0.2..−0.6 m nếu gốc hệ xe ở trục bánh), ảnh chiếu LiDAR khớp xe và mép đường khi xem bằng mắt.
 - [x] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
 - [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
+  - Kết quả 2026-11-09: **1 tag** (id 20, từ phải), không tag nhầm, có đủ file output. Mốc **chưa đạt**: start 4.97 / enter 7.03 / end 9.87 s, trễ 1.0–1.6 s so với mốc spike. Nguyên nhân: vùng làn pixel của spike chiếu xuống đất rộng 3.6 m ở 5.6 m và 5.75 m ở 31 m, biên phải ở −2.5..−3.2 m (luật mét: −1.75 m), nên spike coi là "vào làn" sớm hơn. Mốc spike không phải ground truth; cần mentor chốt định nghĩa thời điểm cut-in.
 
 ## Test Data
 

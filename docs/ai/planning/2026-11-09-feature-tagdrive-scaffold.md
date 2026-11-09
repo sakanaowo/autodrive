@@ -35,8 +35,9 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
 
 - [x] **3.1 `CutInConfig` + `from_yaml` + `CutInTagger.detect` (luật mét).** Viết lại luật từ `experiments/track_cutin.py` theo `x_fwd`, `y_lat`, làm mượt trung vị. Kiểm: 9 test luật trong testing doc. Phụ thuộc: 1.2.
 - [x] **3.2 `CutInTagger.track` + `__call__` + `viz`.** Import ultralytics lười; chiếu điểm giữa đáy + hai góc đáy; `lateral.png` vẽ `y_lat` với dải ±1.75 m. Kiểm: chạy thật ở 3.3. Phụ thuộc: 2.2, 3.1.
-- [ ] **3.3 CLI `scripts/run_cut_in.py` + `configs/cut_in.yaml`.** Ghi `tags.jsonl`, `tracks.csv`, bản sao config + `ground_z`, tùy chọn `annotated.mp4` + `lateral.png`.
+- [x] **3.3 CLI `scripts/run_cut_in.py` + `configs/cut_in.yaml`.** Ghi `tags.jsonl`, `tracks.csv`, bản sao config + `ground_z`, tùy chọn `annotated.mp4` + `lateral.png`.
   Kiểm: E2E clip thật (1 tag, ≈ 3.8/6.0/8.3 s ± 0.5, không tag nhầm). Nếu sai: ghi nhận và báo user, không chỉnh ngưỡng cho khớp riêng clip này. Phụ thuộc: 3.2.
+  Kết quả: 1 tag đúng xe, không tag nhầm; mốc trễ 1.0–1.6 s so với spike (do định nghĩa biên làn, chờ mentor chốt). Xem doc implementation.
 
 ### Phase 4: Meta-action
 

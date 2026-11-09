@@ -1,0 +1,15 @@
+# Cut-in tagger: physical thresholds, set once for every clip (not tuned per video).
+# Assumptions: flat road around the ego, lane ~3.5 m wide, ego near the lane center.
+lane_half_width_m: 1.75   # inside ego lane = |lateral offset| < 1.75 m
+min_fwd_m: 0.0
+max_fwd_m: 25.0           # ground projection gets unreliable near the horizon
+min_out_s: 0.8            # first in front of the ego but outside its lane
+min_in_s: 0.8             # then continuously inside (0.8 s = meta-action minimum, 8 ticks @10Hz)
+approach_lat_m: 3.5       # tag start = when |lateral offset| drops below one lane width
+smooth_s: 0.3             # rolling median on lateral offsets (box bottom jitters)
+
+# detection + tracking (ultralytics, [track] extra)
+model: experiments/yolo11s.pt
+tracker: bytetrack.yaml
+conf: 0.25
+classes: [car, bus, truck]
