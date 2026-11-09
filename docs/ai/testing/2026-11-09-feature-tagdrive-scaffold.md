@@ -61,6 +61,13 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [ ] Đi thẳng rồi rẽ trái (heading tăng dần) -> có tag `ego.lat.*left*`.
 - [ ] Tag có `start_s < end_s` và nằm trong `[t0, t_end]`.
 
+### taggers.cut_in.track + viz (model giả, không GPU)
+
+- [x] Box pixel của xe giả -> cột `x_fwd`, `y_lat`, `y_lat_l`, `y_lat_r` đúng (sai <= 2 cm).
+- [x] Chỉ hỏi model các lớp trong config (`classes` -> id COCO), `persist=True`, đúng tracker.
+- [x] `tagger(clip)` cho 1 tag cut-in từ model giả; frame không có track id bị bỏ qua.
+- [x] `plot_lateral` ghi được file ảnh.
+
 ## Integration Tests
 
 - [ ] `third_party` import được độc lập (không kéo trajdata).

@@ -13,6 +13,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from ..data.calib import image_to_ground
+from ..data.clip import Clip
 from ..schema import Tag
 
 OUTSIDE, NONE, INSIDE = 0, 1, 2
@@ -59,8 +61,10 @@ class CutInTagger:
     NAME = "cut_in_tracker"
     VERSION = "0.2.0"
 
-    def __init__(self, config: CutInConfig | None = None):
+    def __init__(self, config: CutInConfig | None = None, model=None):
+        """`model`: an object with the ultralytics YOLO `track` API; loaded lazily if None."""
         self.config = config or CutInConfig()
+        self.model = model
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> "CutInTagger":
@@ -74,6 +78,39 @@ class CutInTagger:
     @property
     def source(self) -> str:
         return f"{self.NAME}@{self.VERSION}"
+
+    def _fresh_model(self):
+        if self.model is not None:
+            return self.model
+        from ultralytics import YOLO  # [track] extra, AGPL-3.0
+
+        return YOLO(self.config.model)  # new instance per clip: tracker state starts empty
+
+    def track(self, clip: Clip) -> pd.DataFrame:
+        """Run detection + tracking on clip.front and project box bottoms onto the ground."""
+        c = self.config
+        model = self._fresh_model()
+        name_to_id = {n: i for i, n in model.names.items()}
+        missing = [n for n in c.classes if n not in name_to_id]
+        if missing:
+            raise ValueError(f"classes not known by the model: {missing}")
+        class_ids = [name_to_id[n] for n in c.classes]
+
+        rows = []
+        for frame, (t, img) in enumerate(clip.front):
+            res = model.track(img, persist=True, tracker=c.tracker, classes=class_ids, conf=c.conf, verbose=False)[0]
+            b = res.boxes
+            if b is None or b.id is None:
+                continue
+            xyxy, ids, cls, conf = (_np(v) for v in (b.xyxy, b.id, b.cls, b.conf))
+            for (x1, y1, x2, y2), i, k, p in zip(xyxy, ids, cls, conf):
+                rows.append((frame, t, int(i), model.names[int(k)], float(p), x1, y1, x2, y2))
+        cols = ["frame", "t", "id", "cls", "conf", "x1", "y1", "x2", "y2"]
+        df = pd.DataFrame(rows, columns=cols)
+        return add_ground_columns(df, clip.calib)
+
+    def __call__(self, clip: Clip) -> list[Tag]:
+        return self.detect(self.track(clip), clip.clip_id)
 
     def detect(self, tracks: pd.DataFrame, clip_id: str) -> list[Tag]:
         """Tags from metric tracks (columns t, id, cls, conf, x_fwd, y_lat, y_lat_l, y_lat_r)."""
@@ -135,3 +172,25 @@ class CutInTagger:
                 "min_x_fwd_m": round(float(np.nanmin(x[s:k])), 2),
             },
         )
+
+
+def _np(v) -> np.ndarray:
+    if hasattr(v, "cpu"):
+        v = v.cpu().numpy()
+    return np.asarray(v)
+
+
+def add_ground_columns(tracks: pd.DataFrame, calib) -> pd.DataFrame:
+    """x_fwd, y_lat from the box bottom center; y_lat_l, y_lat_r from the bottom corners."""
+    out = tracks.copy()
+    if len(out) == 0:
+        for col in ("x_fwd", "y_lat", "y_lat_l", "y_lat_r"):
+            out[col] = pd.Series(dtype=float)
+        return out
+    x1, x2, y2 = (out[k].to_numpy(float) for k in ("x1", "x2", "y2"))
+    mid = image_to_ground(calib, np.c_[(x1 + x2) / 2, y2])
+    left = image_to_ground(calib, np.c_[x1, y2])  # image left = vehicle +y
+    right = image_to_ground(calib, np.c_[x2, y2])
+    out["x_fwd"], out["y_lat"] = mid[:, 0], mid[:, 1]
+    out["y_lat_l"], out["y_lat_r"] = left[:, 1], right[:, 1]
+    return out

@@ -21,6 +21,7 @@ import numpy as np
 from tagdrive.data.calib import image_to_ground, load_lidar_extrinsic
 from tagdrive.data.lidar import project_to_image, read_laz, to_vehicle
 from tagdrive.data.loaders import image_folder
+from tagdrive.viz import draw_lane
 
 VEHICLE_CLASSES = {2: "car", 5: "bus", 7: "truck"}
 
@@ -40,14 +41,6 @@ def draw_lidar(img, uv, depth, max_depth=40.0):
     ).reshape(-1, 3)
     for (u, v), c in zip(uv.astype(int), colors):
         cv2.circle(img, (int(u), int(v)), 2, tuple(int(x) for x in c), -1)
-
-
-def draw_lane(img, calib, half_width, xs=np.arange(4.0, 30.0, 0.5)):
-    for y in (-half_width, half_width):
-        pts = np.c_[xs, np.full_like(xs, y), np.full_like(xs, calib.ground_z)]
-        uv, _, _ = project_to_image(calib, pts)
-        if len(uv) > 1:
-            cv2.polylines(img, [uv.astype(np.int32)], False, (0, 255, 0), 3)
 
 
 def main():
