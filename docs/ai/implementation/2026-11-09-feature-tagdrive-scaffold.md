@@ -31,6 +31,7 @@ python -m pytest -q
 
 - 1.1 Khung package: `pyproject.toml` (setuptools, src layout, version lấy từ `tagdrive.__version__`), extra `[track]` = ultralytics, `[lidar]` = laspy[lazrs], `[dev]` = pytest.
 - 1.2 `schema`: `Tag` dataclass (stdlib), `write_jsonl` / `read_jsonl` (một tag một dòng, `ensure_ascii=False`, bỏ dòng trống).
+- 1.3 `data`: `FrameSource` tách tên `<sec>-<nsec>` thành số nguyên rồi sort (không sort chuỗi), bỏ file khác mẫu; video thì `t = i / fps`. `EgoMotion` kiểm độ dài mảng trong `__post_init__`. `Clip.calib` khai báo kiểu qua `TYPE_CHECKING` (calib làm ở 2.1). Chạy thử trên CAM_P_F thật: 600 frame, 19.97 s, dt 29.5–36.9 ms (không đều, nên dùng timestamp thật).
 
 ### Patterns & Best Practices
 

@@ -21,10 +21,10 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 ### data
 
-- [ ] `FrameSource` trên thư mục ảnh giả (`<sec>-<nsec>.jpg` + một file `.txt` lạ): sort đúng theo timestamp, `timestamps()[0] == 0`, bỏ file không đúng mẫu, `t0_epoch` đúng.
-- [ ] `FrameSource` trên mp4 nhỏ sinh trong test: số frame và `timestamps()` = i / fps.
+- [x] `FrameSource` trên thư mục ảnh giả (`<sec>-<nsec>.jpg` + một file `.txt` lạ): sort đúng theo timestamp, `timestamps()[0] == 0`, bỏ file không đúng mẫu, `t0_epoch` đúng.
+- [x] `FrameSource` trên mp4 nhỏ sinh trong test: số frame và `timestamps()` = i / fps.
 - [ ] `image_folder.load` lấy `clip_id` từ tên thư mục clip, ngày từ tiền tố `YYYYMMDD`, `ego is None`.
-- [ ] `EgoMotion` báo lỗi khi các mảng khác độ dài.
+- [x] `EgoMotion` báo lỗi khi các mảng khác độ dài.
 
 ### data.calib (camera tổng hợp, không méo)
 

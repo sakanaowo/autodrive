@@ -1,0 +1,66 @@
+"""Frame sources: a video file or a folder of images named <sec>-<nsec>.jpg."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Iterator
+
+import cv2
+import numpy as np
+
+_STAMPED = re.compile(r"^(\d+)-(\d+)\.(jpg|jpeg|png)$", re.IGNORECASE)
+
+
+class FrameSource:
+    """Yields (t, BGR frame) with t in seconds from the first frame."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        if self.path.is_dir():
+            stamped = []
+            for p in self.path.iterdir():
+                m = _STAMPED.match(p.name)
+                if m:
+                    stamped.append((int(m.group(1)), int(m.group(2)), p))
+            if not stamped:
+                raise FileNotFoundError(f"no <sec>-<nsec> images in {self.path}")
+            stamped.sort()
+            self._files = [p for _, _, p in stamped]
+            epoch = np.array([s + ns * 1e-9 for s, ns, _ in stamped])
+            self.t0_epoch: float | None = float(epoch[0])
+            self._t = epoch - epoch[0]
+        else:
+            cap = cv2.VideoCapture(str(self.path))
+            if not cap.isOpened():
+                raise FileNotFoundError(f"cannot open video {self.path}")
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            cap.release()
+            self._files = None
+            self.t0_epoch = None
+            self._t = np.arange(n) / fps
+
+    def __len__(self) -> int:
+        return len(self._t)
+
+    def timestamps(self) -> np.ndarray:
+        return self._t.copy()
+
+    def __iter__(self) -> Iterator[tuple[float, np.ndarray]]:
+        if self._files is not None:
+            for t, p in zip(self._t, self._files):
+                img = cv2.imread(str(p))
+                if img is None:
+                    raise OSError(f"cannot read image {p}")
+                yield float(t), img
+            return
+        cap = cv2.VideoCapture(str(self.path))
+        try:
+            for t in self._t:
+                ok, img = cap.read()
+                if not ok:
+                    break
+                yield float(t), img
+        finally:
+            cap.release()
