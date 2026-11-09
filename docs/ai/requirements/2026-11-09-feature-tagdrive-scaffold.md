@@ -61,6 +61,7 @@ description: Scaffold package tagdrive, đóng gói CutInTagger, adapter meta-ac
 ## Questions & Open Items
 
 - Deferred (feature sau 15h): format data mentor, mapping camera trước, đồng bộ timestamp video với GPS/IMU.
-- Deferred (chờ mentor): định nghĩa cut-in (đường nhánh? cần ego phản ứng?), có tính xe máy không.
+- Quyết định của user 2026-11-09 (giả định, chưa hỏi mentor): xe từ đường nhánh vào làn ego tính là cut-in; tính cả xe máy; được dùng LiDAR và weights train trên CULane; làm với 1 clip hiện có.
+- Mốc start theo paper Alpamayo-R1 Tab. 3: lúc xe kia bắt đầu lệch về phía làn ego (hoặc bật xi-nhan, chưa phát hiện được). Paper không định nghĩa end; end giữ = lúc vào hẳn làn ego. Mức nguy hiểm đo bằng thuộc tính (khoảng cách nhỏ nhất, TTC), không phải mốc.
 - Accepted assumption: `confidence` của cut-in tạm là conf trung bình của YOLO trên đoạn, ghi rõ trong `source`.
 - Accepted assumption: chưa hỗ trợ video không có calibration (như `sample_data_1.mp4`).
