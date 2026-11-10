@@ -41,11 +41,13 @@ tagdrive/
 │   │   ├── frames.py         # FrameSource: mp4 hoặc thư mục ảnh <sec>-<nsec>.jpg
 │   │   ├── calib.py          # CameraCalib, load_camera_calib, image_to_ground
 │   │   ├── lidar.py          # read_laz, estimate_ground_z, project_to_image (kiểm calibration)
+│   │   ├── nav.py            # load_nav_ego: NAV CSV ~100Hz -> EgoMotion 10Hz (mét cục bộ)
 │   │   └── loaders/image_folder.py
 │   ├── lane.py               # LaneConfig, BevMapper, estimate_lane: biên làn ego từ ảnh nhìn từ trên xuống
 │   ├── taggers/
 │   │   ├── cut_in.py         # CutInConfig, CutInTagger
 │   │   └── meta_action.py    # EgoScenario, run_meta_action
+│   ├── evaluate.py           # load_labels (YAML), evaluate: ghép tag dự đoán với nhãn người, P/R, lệch mốc
 │   └── viz.py                # annotated video + biểu đồ lệch ngang theo thời gian
 ├── third_party/alpamayo_coc/ # copy từ NVlabs/alpamayo-coc-autolabeler@4dda809
 │   ├── NOTICE.md
@@ -53,7 +55,10 @@ tagdrive/
 ├── configs/cut_in.yaml       # ngưỡng vật lý, dùng chung mọi clip
 ├── scripts/
 │   ├── run_cut_in.py         # clip -> tags.jsonl
-│   └── check_calib.py        # chiếu LiDAR lên ảnh + ước lượng ground_z cho một clip
+│   ├── check_calib.py        # chiếu LiDAR lên ảnh + ước lượng ground_z cho một clip
+│   ├── run_meta_action.py    # NAV -> meta-action (bước 1 autolabeler) -> tags.jsonl, ego.csv, ego.png
+│   ├── make_label_video.py   # video thô có đồng hồ để gán nhãn bằng mắt + file mẫu nhãn
+│   └── eval_tags.py          # so outputs/<tagger>/<clip>/tags.jsonl với data/labels/<clip>.yaml
 ├── tests/
 └── experiments/              # giữ nguyên (gồm luật pixel cũ), không import vào package
 ```
@@ -71,7 +76,7 @@ class Tag:
     end_s: float
     confidence: float   # 0–1
     source: str         # "<tagger>@<version>", vd "cut_in_tracker@0.2.0"
-    attributes: dict    # cut_in: track_id, cls, side, enter_s, min_x_fwd_m; meta-action: raw caption
+    attributes: dict    # cut_in: track_id, cls, side, enter_s, start_observed, min_ttc_s, min_x_fwd_m, fully_inside, lane_*; meta-action: raw caption
 
 @dataclass
 class EgoMotion:        # 10Hz, mét cục bộ
@@ -104,7 +109,7 @@ class Clip:
 
 Hệ toạ độ xe: x tiến, y trái, z lên (kiểm từ extrinsics: camera F nhìn +x, L nhìn +y). Thời gian dùng timestamp thật của frame.
 
-`tracks` (DataFrame): `frame, t, id, cls, conf, x1, y1, x2, y2` + sau chiếu: `x_fwd, y_lat` (điểm giữa đáy), `y_lat_l, y_lat_r` (hai góc đáy).
+`tracks` (DataFrame): `frame, t, id, cls, conf, x1, y1, x2, y2` + sau chiếu: `x_fwd, y_lat` (điểm giữa đáy), `y_lat_l, y_lat_r` (hai góc đáy), `cut_bottom` (đáy chạm mép dưới ảnh -> vị trí = NaN, vd nắp capô ego).
 
 ## API Design
 
@@ -128,12 +133,15 @@ class CutInConfig:          # ngưỡng vật lý, đặt một lần
     min_fwd_m: float = 0.0
     min_out_s: float = 0.8            # ở ngoài làn ego trước đó (cùng mức tối thiểu 0.8 s của meta-action)
     min_in_s: float = 0.8             # ở trong làn ego liên tục
-    approach_lat_m: float = 3.5       # start = lúc lệch ngang bắt đầu < giá trị này
-    smooth_s: float = 0.3             # trung vị trượt theo thời gian trên y_lat*
+    start_lat_speed_mps: float = 0.2  # start = lúc bắt đầu dịch ngang về phía làn ego (paper Tab. 3)
+    smooth_s: float = 0.3             # trung vị trượt theo thời gian trên vị trí đáy khung
+    speed_smooth_s: float = 0.3       # cửa sổ ước lượng vận tốc ngang
+    ttc_smooth_s: float = 1.0         # cửa sổ ước lượng vận tốc tiếp cận (tính từ x thô)
+    min_closing_mps: float = 0.5      # tiếp cận chậm hơn -> không có TTC
     model: str = "yolo11s.pt"
     tracker: str = "bytetrack.yaml"
     conf: float = 0.25
-    classes: tuple[str, ...] = ("car", "bus", "truck")
+    classes: tuple[str, ...] = ("car", "bus", "truck")   # chưa tính xe máy
 
 @dataclass
 class LaneConfig:           # yaml: mục `lane:` trong configs/cut_in.yaml
@@ -171,14 +179,18 @@ CLI:
 - **taggers.cut_in**: `track` chạy YOLO + ByteTrack trên `clip.front`, chiếu điểm giữa đáy và hai góc đáy xuống đất. `detect` theo từng `id`:
   - `inside` = `min_fwd_m <= x_fwd <= max_fwd_m` và `|y_lat| < lane_half_width_m`; `fully` = cả hai góc đáy `|y_lat_*| < lane_half_width_m`.
   - Cut-in khi có >= `min_out_s` giây ở phía trước nhưng ngoài làn ego, rồi >= `min_in_s` giây trong làn liên tục.
-  - `enter_s` = frame đầu `inside`; `start_s` = lùi từ `enter_s` khi `|y_lat| < approach_lat_m`; `end_s` = frame đầu `fully`; `side` = dấu `y_lat` trước khi vào (y > 0 trái).
+  - `enter_s` = frame đầu `inside`; `end_s` = frame đầu `fully`; `side` = phía so với tâm làn trước khi vào (y > tâm: trái).
+  - `start_s` (theo paper Alpamayo-R1 Tab. 3: lúc xe kia bắt đầu lệch về phía làn ego): lùi từ `enter_s` chừng nào vận tốc ngang hướng vào tâm làn > `start_lat_speed_mps`. Nếu lùi tới frame đầu của track mà xe vẫn đang dịch vào thì `start_observed = False` (vd xe đi ra từ mép ảnh / đường nhánh). Paper không định nghĩa end.
+  - `min_ttc_s` = min(x_fwd / vận tốc tiếp cận) trên [start, hết đoạn trong làn], chỉ khi tiếp cận > `min_closing_mps`; `None` nếu xe không lại gần. `x_fwd` tính từ gốc hệ xe (gần mặt đường, chưa biết vị trí theo trục dọc), nên TTC hơi lớn hơn thật.
   - Làm mượt `y_lat` (trung vị trượt ~0.3 s) trước khi so ngưỡng, vì đáy khung rung theo frame.
 - **lane** (thêm 2026-11-09 sau E2E): ảnh CAM_P_F -> BEV (lưới mặt đất x 6–20 m, y ±6 m, chiếu bằng calibration, `cv2.remap`) -> che pixel nằm trong khung xe của `tracks` -> top-hat theo ngang (pixel sáng hơn trung bình 31 cột quanh nó) -> tỉ lệ hàng có sơn theo từng cột y -> đỉnh mạnh nhất trong `left_search_m` (vạch trái gần) và trong `[L + next_gap]` (vạch trái kế tiếp). Bề rộng làn = trung vị (L2 − L) trên cả clip; biên phải = L − bề rộng (bên phải thường là vỉa hè, không có vạch). Làm mượt L bằng trung vị trượt `smooth_s`; ít frame có vạch -> ±1.75 m.
   - Không dùng LiDAR cho biên làn (mentor nhấn mạnh tagging bằng video); vỉa hè từ LiDAR để dành nếu cần.
   - Giả định: ego không đổi làn trong clip ngắn (bề rộng làn lấy một giá trị cho cả clip).
-- **taggers.cut_in.detect với `lane`**: biên trái/phải nội suy theo `t` của từng track; `inside` = `right < y_lat < left`; `fully` = cả hai góc đáy trong `[right, left]`; vùng tiến lại gần = biên ± (`approach_lat_m` − `lane_half_width_m`).
-- **taggers.meta_action**: `EgoScenario` duck-type (`all_agents_names=["ego"]`, `agent_trajdata` gồm `agent_xyh (1,T,3)`, `agent_speed (1,T)`, `agent_speed_along_heading (1,T)`); gọi segment -> classify -> clean; đổi mỗi segment thành `Tag` `ego.long.<caption>` / `ego.lat.<caption>`.
+- **taggers.cut_in.detect với `lane`**: biên trái/phải nội suy theo `t` của từng track; `inside` = `right < y_lat < left`; `fully` = cả hai góc đáy trong `[right, left]`.
+- **data.nav** (2026-11-10): `Heading` của NAV là hướng la bàn (0 = Bắc, theo chiều kim đồng hồ; trùng hướng vận tốc `atan2(Ve, Vn)`), đổi sang góc toán học `90° − Heading` rồi unwrap; lat/lon -> mét (equirectangular quanh điểm đầu, x Đông, y Bắc); nội suy về 10Hz trên `[0, t_end]` tính từ frame ảnh đầu. Loader `image_folder` đọc ego nếu có `OTHERS/NAV`.
+- **taggers.meta_action**: mảng numpy có thêm `.detach().cpu().numpy()` để code gốc (viết cho torch tensor) chạy nguyên, không sửa third_party. `EgoScenario` duck-type (`all_agents_names=["ego"]`, `agent_trajdata` gồm `agent_xyh (1,T,3)`, `agent_speed (1,T)`, `agent_speed_along_heading (1,T)`); gọi segment -> classify -> clean; đổi mỗi segment thành `Tag` `ego.long.<caption>` / `ego.lat.<caption>`.
 - **third_party/alpamayo_coc**: copy nguyên `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py`; trích `clean_longitudinal_segments`, `clean_lateral_segments` (+ `_safe_float`, `_weighted_avg`) từ `data_structures/ego_meta_action.py` sang `meta_action/cleaning.py`. Ghi trong `NOTICE.md`.
+- **evaluate** (luồng đánh giá, thêm 2026-11-09): nhãn người là YAML mỗi clip (`tag`, `start_s`, `end_s`, tùy chọn `enter_s`, `cls`, `side`, `note`), đặt ở `data/labels/` (gitignored, không sync). Ghép: cùng clip + tag, tIoU >= 0.1, mỗi nhãn tối đa 1 dự đoán (tIoU cao nhất trước). Kết quả: TP/FP/FN, precision/recall, lệch start/enter/end (dự đoán − nhãn). Video gán nhãn không vẽ khung/làn để nhãn không bị kết quả tagger dẫn dắt.
 - **viz**: vẽ khung/ID (đỏ nếu bị tag) lên video; biểu đồ `y_lat` theo thời gian với dải ±`lane_half_width_m`.
 
 ## Design Decisions

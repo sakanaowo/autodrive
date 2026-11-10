@@ -42,10 +42,16 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
 - [x] **3.4 Biên làn từ BEV (`tagdrive.lane`) + `detect(..., lane)`.** Thêm sau E2E 3.3 (mốc trễ ~1 s do giả định ego ở giữa làn). Kiểm: test BEV (điểm đất -> đúng pixel BEV), profile sơn trên BEV giả, che khung xe, làm mượt + quay về mặc định, `detect` với biên lệch; E2E: enter/end trong ±0.5 s so với spike, vẫn 1 tag, không tag nhầm. Phụ thuộc: 3.3.
   Kết quả: 1 tag, enter +0.30 s, end +0.47 s (đạt); start +1.0 s (ngưỡng "tiến lại gần" tự đặt).
 
+- [x] **3.5 Quyết định user: start theo paper (vận tốc ngang), TTC; chỉ ô tô (xe máy chưa tính).** Kiểm: test start/TTC/lớp mặc định; E2E chỉ ô tô.
+- [x] **3.6 Luồng đánh giá (`tagdrive.evaluate`, `eval_tags.py`, `make_label_video.py`).** User gán nhãn clip mentor (2026-11-10): start 3.0, đầu xe chạm biên 4.77 (`touch_s`, khác định nghĩa `enter_s`), nhập hẳn 7.80.
+  Kết quả: TP 1 / FP 0 / FN 0, tIoU 0.61, d_start −2.10 s, d_end +0.97 s. Mới 1 nhãn dương tính, chưa phải precision/recall có ý nghĩa.
+
 ### Phase 4: Meta-action
 
-- [ ] **4.1 Copy third_party.** `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py` từ `alpamayo-coc-autolabeler@4dda809`; trích `clean_*_segments` + helper sang `meta_action/cleaning.py`; `NOTICE.md`. Kiểm: test import độc lập (không kéo trajdata). Phụ thuộc: 1.1.
-- [ ] **4.2 Adapter `run_meta_action`.** Kiểm: test phanh mạnh, rẽ trái, khoảng thời gian tag. Phụ thuộc: 1.2, 1.3, 4.1.
+- [x] **4.1 Copy third_party.** `processor/common.py`, `processor/{longitudinal,lateral}/*`, `utils/constant.py` từ `alpamayo-coc-autolabeler@4dda809`; trích `clean_*_segments` + helper sang `meta_action/cleaning.py`; `NOTICE.md`. Kiểm: test import độc lập (không kéo trajdata). Phụ thuộc: 1.1.
+- [x] **4.2 Adapter `run_meta_action`.** Kiểm: test phanh mạnh, rẽ trái, khoảng thời gian tag. Phụ thuộc: 1.2, 1.3, 4.1.
+- [x] **4.3 (thêm 2026-11-10) Quỹ đạo ego từ NAV + `scripts/run_meta_action.py`.** Kéo một phần feature `vf_clip` lên trước để chạy meta-action trên clip thật. Kiểm: test NAV (10Hz, hướng Bắc/Đông, unwrap, ngoài vùng phủ -> lỗi), loader có ego; E2E clip mentor.
+- [x] **3.7 (thêm 2026-11-10) Khung chạm mép dưới ảnh không có vị trí mặt đất** (nắp capô ego).
 
 ### Phase 5: Integration & Polish
 

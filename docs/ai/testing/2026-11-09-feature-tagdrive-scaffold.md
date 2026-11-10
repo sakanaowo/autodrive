@@ -53,6 +53,9 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Bảng tracks rỗng -> `[]`.
 - [x] `CutInConfig` đọc đúng từ YAML.
 - [x] Xe vào từ trái -> `side == "left"`; mỗi track xét riêng (track làn bên không bị tag).
+- [x] Mốc start = lúc bắt đầu dịch ngang (1.0 s trên quỹ đạo giả); xe xuất hiện khi đang dịch sẵn -> start = frame đầu, `start_observed = False`; trôi chậm 0.1 m/s không tính là start.
+- [x] `min_ttc_s` = x / vận tốc tiếp cận (xe lại gần 3 m/s); không lại gần -> `None` (test bắt được lỗi: trung vị trượt làm phẳng đuôi track, nên vận tốc phải tính từ x thô).
+- [x] Lớp mặc định chỉ car/bus/truck (xe máy chưa tính, user chốt 2026-11-09).
 - [x] Khung chớp mỗi 4 frame sau khi vào làn không làm mất tag (kiểm đột biến: tắt làm mượt thì test fail).
 
 ### lane (BEV, ảnh giả)
@@ -63,11 +66,24 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Làm mượt bỏ ngoại lai; biên phải = vạch trái − bề rộng làn; quá ít frame có sơn -> ±1.75 m; không thấy vạch kế tiếp -> bề rộng 3.5 m.
 - [x] `detect(..., lane)`: biên phải −2.1 m làm enter/end/start sớm hơn đúng như tính tay.
 
+### evaluate
+
+- [x] tIoU; khớp hoàn hảo; FP/FN khi không chồng lấn; một nhãn chỉ khớp một dự đoán (tIoU cao nhất); chồng lấn dưới ngưỡng không khớp; khác tag/clip không khớp.
+- [x] Lệch mốc = dự đoán − nhãn (start, end, enter nếu cả hai có); P/R = None khi không có gì để tính.
+- [x] Đọc nhãn YAML (thuộc tính phụ vào `attributes`, `source = "human"`); `end_s < start_s` báo lỗi.
+- [x] `eval_tags.py` chạy hết chuỗi với nhãn giả (scratchpad, không phải nhãn thật): 1 TP, 1 FP, 1 FN, in lệch mốc.
+- [ ] Đánh giá thật trên clip mentor: chờ user gán nhãn `data/labels/<clip>.yaml`.
+
 ### taggers.meta_action
 
-- [ ] Quỹ đạo 10Hz chạy đều 10 m/s rồi phanh mạnh -> có tag `ego.long.*deceleration*` phủ khoảng phanh.
-- [ ] Đi thẳng rồi rẽ trái (heading tăng dần) -> có tag `ego.lat.*left*`.
-- [ ] Tag có `start_s < end_s` và nằm trong `[t0, t_end]`.
+- [x] Quỹ đạo 10Hz chạy đều 10 m/s rồi phanh mạnh -> có tag `ego.long.strong_deceleration` phủ khoảng phanh (±0.5 s).
+- [x] Đi thẳng rồi rẽ trái (heading tăng dần) -> có tag `ego.lat.*left*` bắt đầu gần lúc rẽ.
+- [x] Tag có `start_s < end_s`, nằm trong `[t0, t_end]`, lệch theo `t0`; có cả hai kênh dọc/ngang; quỹ đạo không phải 10Hz -> lỗi.
+
+### data.nav
+
+- [x] NAV 100Hz -> EgoMotion 10Hz trên đúng cửa sổ; đi hướng Bắc -> tăng y, heading pi/2; hướng Đông -> heading 0; heading rung quanh hướng Bắc không nhảy 2pi; cửa sổ ngoài vùng phủ NAV -> lỗi.
+- [x] Loader `image_folder` đọc ego từ `OTHERS/NAV` theo đúng khoảng thời gian ảnh.
 
 ### taggers.cut_in.track + viz (model giả, không GPU)
 
@@ -75,11 +91,13 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Chỉ hỏi model các lớp trong config (`classes` -> id COCO), `persist=True`, đúng tracker.
 - [x] `tagger(clip)` cho 1 tag cut-in từ model giả; frame không có track id bị bỏ qua.
 - [x] `plot_lateral` ghi được file ảnh.
+- [x] Khung có đáy chạm mép dưới ảnh (vd nắp capô ego) không có vị trí mặt đất (NaN, `cut_bottom`).
 
 ## Integration Tests
 
-- [ ] `third_party` import được độc lập (không kéo trajdata).
-- [ ] `run_meta_action` chạy hết chuỗi segment -> classify -> clean không lỗi trên quỹ đạo giả.
+- [x] `third_party` import được độc lập (không kéo trajdata, torch).
+- [x] `run_meta_action` chạy hết chuỗi segment -> classify -> clean không lỗi trên quỹ đạo giả.
+- [x] E2E `run_meta_action.py` trên clip mentor: GentleDeceleration 0.0–6.5 s (5.5 -> 2.2 m/s), GentleAcceleration 6.5–10.5 s, MaintainSpeed 10.5–19.9 s; kênh ngang GoStraight, SteerRight 5.7–6.7 s (chỉ ~1.5°).
 
 ## End-to-End Tests (chạy tay trên PC)
 
@@ -88,6 +106,8 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
   - Kết quả 2026-11-09: **1 tag** (id 20, từ phải), không tag nhầm, có đủ file output. Mốc **chưa đạt**: start 4.97 / enter 7.03 / end 9.87 s, trễ 1.0–1.6 s so với mốc spike. Nguyên nhân: vùng làn pixel của spike chiếu xuống đất rộng 3.6 m ở 5.6 m và 5.75 m ở 31 m, biên phải ở −2.5..−3.2 m (luật mét: −1.75 m), nên spike coi là "vào làn" sớm hơn. Mốc spike không phải ground truth; cần mentor chốt định nghĩa thời điểm cut-in.
   - Sau task 3.4 (biên làn từ vạch sơn: trái +1.14, phải −1.94, rộng 3.07 m): 1 tag, start 4.80 / enter 6.30 / end 8.77 s. **enter (+0.30) và end (+0.47) đạt ±0.5 s**; start +1.0 s (vùng "tiến lại gần" là ngưỡng tự đặt ở cả hai cách, không có định nghĩa chuẩn).
+  - Sau khi thêm xe máy + start theo paper + TTC: 108 track, **2 tag**: SUV (id 64) start 0.90 (`start_observed = False`, đã dịch vào từ lúc xuất hiện ở mép phải) / enter 6.34 / end 8.80 s, min TTC 3.17 s; xe máy (id 131) vượt bên trái rồi lách vào giữa làn ego ở 10–20 m, start 4.20 / enter 4.70 / end 5.27 s, conf 0.56, không TTC (đang đi xa). Xem frame: cả hai là cut-in theo định nghĩa của user.
+  - User chốt chưa tính xe máy -> chạy lại chỉ car/bus/truck: **1 tag** SUV (id 20) start 0.90 (`start_observed = False`) / enter 6.30 / end 8.77 s, min TTC 3.17 s.
 
 ## Test Data
 
