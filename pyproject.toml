@@ -25,7 +25,8 @@ dev = ["pytest"]
 version = { attr = "tagdrive.__version__" }
 
 [tool.setuptools.packages.find]
-where = ["src"]
+# third_party/alpamayo_coc provides the vendored `meta_action` package (Apache-2.0, see its NOTICE.md)
+where = ["src", "third_party/alpamayo_coc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -40,3 +40,15 @@ def test_loader_estimates_ground_from_lidar_when_not_given(clip_dir):
 def test_loader_rejects_folder_without_date_prefix(tmp_path):
     with pytest.raises(ValueError, match="YYYYMMDD"):
         image_folder.load(tmp_path / "no_date_here", camera="CAM_P_F", ground_z=0.0)
+
+
+def test_loader_reads_ego_motion_from_nav_over_the_frames(clip_dir):
+    from test_nav import write_nav
+
+    nav = clip_dir / "OTHERS" / "NAV"
+    nav.mkdir(parents=True)
+    write_nav(nav / "1772503927-533456048.csv", start=1772503930.0, seconds=10.0)
+    clip = image_folder.load(clip_dir, camera="CAM_P_F", ground_z=0.0)
+    assert clip.ego is not None
+    assert clip.ego.t[0] == 0.0
+    assert clip.ego.t[-1] == pytest.approx(clip.front.timestamps()[-1], abs=0.1)
