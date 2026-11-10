@@ -5,14 +5,17 @@ min_fwd_m: 0.0
 max_fwd_m: 25.0           # ground projection gets unreliable near the horizon
 min_out_s: 0.8            # first in front of the ego but outside its lane
 min_in_s: 0.8             # then continuously inside (0.8 s = meta-action minimum, 8 ticks @10Hz)
-approach_lat_m: 3.5       # tag start = when |lateral offset| drops below one lane width
-smooth_s: 0.3             # rolling median on lateral offsets (box bottom jitters)
+start_lat_speed_mps: 0.2  # tag start = when it begins moving toward the ego lane (Alpamayo-R1 Tab. 3)
+smooth_s: 0.3             # rolling median on box-bottom positions (they jitter)
+speed_smooth_s: 0.3       # window of the lateral speed estimate
+ttc_smooth_s: 1.0         # window of the closing speed estimate (for min time-to-collision)
+min_closing_mps: 0.5      # slower closing -> no TTC
 
 # detection + tracking (ultralytics, [track] extra)
 model: experiments/yolo11s.pt
 tracker: bytetrack.yaml
 conf: 0.25
-classes: [car, bus, truck]
+classes: [car, bus, truck]   # motorcycles not counted for now (user decision 2026-11-09)
 
 # ego-lane borders from painted lines in a bird's-eye view of the camera (tagdrive.lane);
 # right border = near left line - lane width measured in the clip; no paint -> +/- lane_half_width_m

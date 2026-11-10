@@ -30,12 +30,15 @@ class CutInConfig:
     max_fwd_m: float = 25.0
     min_out_s: float = 0.8  # in front of the ego but outside its lane before entering
     min_in_s: float = 0.8  # then continuously inside (same 0.8 s minimum as meta-actions)
-    approach_lat_m: float = 3.5  # start = when |lateral offset| drops below this
-    smooth_s: float = 0.3  # rolling median on lateral offsets (box bottom jitters)
+    start_lat_speed_mps: float = 0.2  # start = when it begins moving toward the ego lane (paper, Tab. 3)
+    smooth_s: float = 0.3  # rolling median on box-bottom positions (they jitter)
+    speed_smooth_s: float = 0.3  # window of the lateral speed estimate
+    ttc_smooth_s: float = 1.0  # window of the closing speed estimate (longitudinal is noisier)
+    min_closing_mps: float = 0.5  # below this, no time-to-collision
     model: str = "yolo11s.pt"
     tracker: str = "bytetrack.yaml"
     conf: float = 0.25
-    classes: tuple[str, ...] = ("car", "bus", "truck")
+    classes: tuple[str, ...] = ("car", "bus", "truck")  # motorcycles not counted for now
     lane: LaneConfig = field(default_factory=LaneConfig)  # ego-lane borders from paint
 
     def __post_init__(self):
@@ -54,11 +57,20 @@ def _runs(state: np.ndarray):
     return [(int(state[a]), int(a), int(b)) for a, b in zip(starts, stops)]
 
 
-def _smooth(t: np.ndarray, values: np.ndarray, window_s: float) -> np.ndarray:
+def _rolling(t: np.ndarray, values: np.ndarray, window_s: float, how: str) -> np.ndarray:
     if window_s <= 0 or len(t) < 3:
         return values
     s = pd.Series(values, index=pd.to_timedelta(t, unit="s"))
-    return s.rolling(pd.Timedelta(seconds=window_s), center=True, min_periods=1).median().to_numpy()
+    return getattr(s.rolling(pd.Timedelta(seconds=window_s), center=True, min_periods=1), how)().to_numpy()
+
+
+def _smooth(t, values, window_s):
+    return _rolling(t, values, window_s, "median")
+
+
+def _speed(t, values, window_s):
+    """d(values)/dt averaged over a centered time window."""
+    return _rolling(t, np.gradient(values, t), window_s, "mean")
 
 
 class CutInTagger:
@@ -151,7 +163,8 @@ class CutInTagger:
         y = _smooth(t, tr["y_lat"].to_numpy(float), c.smooth_s)
         yl = _smooth(t, tr["y_lat_l"].to_numpy(float), c.smooth_s)
         yr = _smooth(t, tr["y_lat_r"].to_numpy(float), c.smooth_s)
-        x = tr["x_fwd"].to_numpy(float)
+        x_raw = tr["x_fwd"].to_numpy(float)
+        x = _smooth(t, x_raw, c.smooth_s)
         left, right = self._borders(t, lane)
         with np.errstate(invalid="ignore"):
             ahead = (x >= c.min_fwd_m) & (x <= c.max_fwd_m)
@@ -165,15 +178,21 @@ class CutInTagger:
             if s_val == OUTSIDE and duration >= c.min_out_s:
                 seen_out = True
             elif s_val == INSIDE and seen_out and duration >= c.min_in_s:
-                return self._make_tag(tr, clip_id, tid, t, y, x, inside, fully, left, right, a, b)
+                return self._make_tag(tr, clip_id, tid, t, y, x, x_raw, inside, fully, left, right, a, b)
         return None
 
-    def _make_tag(self, tr, clip_id, tid, t, y, x, inside, fully, left, right, j, k) -> Tag:
+    def _make_tag(self, tr, clip_id, tid, t, y, x, x_raw, inside, fully, left, right, j, k) -> Tag:
         c = self.config
-        margin = c.approach_lat_m - c.lane_half_width_m
+        # start: walk back from the entry while the vehicle keeps moving toward the ego lane
+        toward = -_speed(t, y, c.speed_smooth_s) * np.sign(y - (left + right) / 2)
         s = j
-        while s > 0 and not inside[s - 1] and right[s - 1] - margin < y[s - 1] < left[s - 1] + margin:
+        while s > 0 and not inside[s - 1] and toward[s - 1] > c.start_lat_speed_mps:
             s -= 1
+        with np.errstate(invalid="ignore", divide="ignore"):
+            # speed from raw positions: the median filter flattens the ends of a track
+            closing = -_speed(t, x_raw, c.ttc_smooth_s)
+            ttc = np.where(closing[s:k] > c.min_closing_mps, x[s:k] / closing[s:k], np.inf)
+        min_ttc = float(np.nanmin(ttc)) if np.isfinite(ttc).any() else None
         full_idx = np.flatnonzero(fully[j:k])
         end = t[j + full_idx[0]] if len(full_idx) else t[k - 1]
         p = j - 1 if j > 0 else j
@@ -190,6 +209,8 @@ class CutInTagger:
                 "cls": str(tr["cls"].iloc[j]),
                 "side": "left" if before > 0 else "right",
                 "enter_s": float(t[j]),
+                "start_observed": bool(s > 0),  # False: already moving toward the lane when first seen
+                "min_ttc_s": None if min_ttc is None else round(min_ttc, 2),
                 "fully_inside": bool(len(full_idx)),
                 "min_x_fwd_m": round(float(np.nanmin(x[s:k])), 2),
                 "lane_left_m": round(float(left[j]), 2),
@@ -204,12 +225,17 @@ def _np(v) -> np.ndarray:
     return np.asarray(v)
 
 
-def add_ground_columns(tracks: pd.DataFrame, calib) -> pd.DataFrame:
-    """x_fwd, y_lat from the box bottom center; y_lat_l, y_lat_r from the bottom corners."""
+def add_ground_columns(tracks: pd.DataFrame, calib, border_px: float = 2.0) -> pd.DataFrame:
+    """x_fwd, y_lat from the box bottom center; y_lat_l, y_lat_r from the bottom corners.
+
+    A box whose bottom touches the lower image border is cut by the image (or is the ego
+    hood): its bottom edge is not where the vehicle touches the road, so no ground position.
+    """
     out = tracks.copy()
     if len(out) == 0:
         for col in ("x_fwd", "y_lat", "y_lat_l", "y_lat_r"):
             out[col] = pd.Series(dtype=float)
+        out["cut_bottom"] = pd.Series(dtype=bool)
         return out
     x1, x2, y2 = (out[k].to_numpy(float) for k in ("x1", "x2", "y2"))
     mid = image_to_ground(calib, np.c_[(x1 + x2) / 2, y2])
@@ -217,4 +243,7 @@ def add_ground_columns(tracks: pd.DataFrame, calib) -> pd.DataFrame:
     right = image_to_ground(calib, np.c_[x2, y2])
     out["x_fwd"], out["y_lat"] = mid[:, 0], mid[:, 1]
     out["y_lat_l"], out["y_lat_r"] = left[:, 1], right[:, 1]
+    cut = y2 >= calib.image_size[1] - 1 - border_px
+    out["cut_bottom"] = cut
+    out.loc[cut, ["x_fwd", "y_lat", "y_lat_l", "y_lat_r"]] = np.nan
     return out

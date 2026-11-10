@@ -25,7 +25,7 @@ def ground_box(x, y):
 class FakeYolo:
     """Stands in for ultralytics.YOLO: replays one track of a car cutting in from the right."""
 
-    names = {0: "person", 2: "car", 5: "bus", 7: "truck"}
+    names = {0: "person", 2: "car", 3: "motorcycle", 5: "bus", 7: "truck"}
 
     def __init__(self, n):
         t = np.arange(n) / FPS
@@ -91,3 +91,14 @@ def test_lateral_plot_is_written(tmp_path, clip):
     out = tmp_path / "lateral.png"
     plot_lateral(tracks, tagger.detect(tracks, "clip"), tagger.config, out)
     assert out.stat().st_size > 0
+
+
+def test_box_cut_by_bottom_image_border_has_no_ground_position():
+    """e.g. the ego hood detected as a car: its bottom edge is not where a wheel touches the road."""
+    from tagdrive.taggers.cut_in import add_ground_columns
+
+    df = pd.DataFrame({"x1": [300.0, 800.0], "y1": [1480.0, 900.0], "x2": [1650.0, 1000.0], "y2": [1535.0, 1100.0]})
+    out = add_ground_columns(df, CALIB)
+    assert out.loc[0, ["x_fwd", "y_lat", "y_lat_l", "y_lat_r"]].isna().all()
+    assert out.loc[0, "cut_bottom"]
+    assert np.isfinite(out.loc[1, "x_fwd"]) and not out.loc[1, "cut_bottom"]

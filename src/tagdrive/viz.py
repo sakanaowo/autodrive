@@ -20,9 +20,12 @@ def draw_lane(img, calib, left: float, right: float, xs=np.arange(4.0, 30.0, 0.5
             cv2.polylines(img, [uv.astype(np.int32)], False, color, thickness)
 
 
+NEAR_LANE_M = 3.5  # plot only tracks that come within one lane width of the ego
+
+
 def _relevant_ids(tracks: pd.DataFrame, config) -> list:
     near = tracks[(tracks["x_fwd"] >= config.min_fwd_m) & (tracks["x_fwd"] <= config.max_fwd_m)
-                  & (tracks["y_lat"].abs() < config.approach_lat_m)]
+                  & (tracks["y_lat"].abs() < NEAR_LANE_M)]
     return sorted(near["id"].unique())
 
 
@@ -53,7 +56,7 @@ def plot_lateral(tracks: pd.DataFrame, tags, config, path: str | Path, lane: pd.
             ax.plot(tr["t"], y, lw=1, alpha=0.6, label=f"id {tid}")
     ax.set_xlabel("t (s)")
     ax.set_ylabel("lateral offset y (m, left +)")
-    ax.set_ylim(-config.approach_lat_m * 2, config.approach_lat_m * 2)
+    ax.set_ylim(-2 * NEAR_LANE_M, 2 * NEAR_LANE_M)
     ax.legend(loc="upper right", fontsize=7, ncol=2)
     ax.grid(alpha=0.3)
     fig.tight_layout()

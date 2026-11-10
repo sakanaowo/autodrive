@@ -70,7 +70,7 @@ def main():
         a = g.attributes
         print(f"  {g.tag} id {a['track_id']} ({a['cls']}, from {a['side']}): start {g.start_s:.2f}  "
               f"enter {a['enter_s']:.2f}  end {g.end_s:.2f}  conf {g.confidence:.2f}  min x {a['min_x_fwd_m']} m  "
-              f"lane [{a['lane_right_m']}, {a['lane_left_m']}]")
+              f"min TTC {a['min_ttc_s']} s  start seen {a['start_observed']}")
 
     if args.viz:
         from tagdrive.viz import plot_lateral, write_annotated
