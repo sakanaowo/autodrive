@@ -71,26 +71,51 @@ def _extrinsics_period(calib_dir: Path, date: str | Date) -> tuple[dict, dict]:
     raise ValueError(f"no extrinsics period covers {day.isoformat()}")
 
 
-def load_lidar_extrinsic(calib_dir, date: str | Date, sensor: str = "LIDAR_TOP") -> np.ndarray:
+def load_sensor_extrinsic(calib_dir, date: str | Date, sensor: str = "LIDAR_TOP") -> np.ndarray:
     """4x4 sensor -> vehicle (LiDAR convention of the VF files, opposite of the cameras)."""
     _, period = _extrinsics_period(Path(calib_dir), date)
     return np.array(period["extrinsics"][sensor], dtype=np.float64)
+
+
+def load_calibration_period(calib_dir, date: str | Date) -> dict:
+    """Intrinsics + the extrinsics period valid on `date`, as one JSON-ready dict."""
+    calib_dir = Path(calib_dir)
+    extr_file, period = _extrinsics_period(calib_dir, date)
+    return {
+        "vehicle": extr_file.get("vehicle"),
+        "period_id": period.get("id"),
+        "valid_from": period["valid_from"],
+        "valid_to": period["valid_to"],
+        "conventions": {
+            "vehicle_frame": "x forward, y left, z up (m)",
+            "camera_extrinsics": "4x4 vehicle -> camera, OpenCV camera axes",
+            "other_extrinsics": "4x4 sensor -> vehicle (LIDAR_*, IMU, NAV)",
+            "sensor_offset_ms": "copied as is, not applied to timestamps",
+        },
+        "sensor_offset_ms": extr_file.get("sensor_offset", {}),
+        "extrinsics": period["extrinsics"],
+        "intrinsics": json.loads(_one(calib_dir, "*_Intrinsics.json").read_text()),
+    }
+
+
+def camera_calib_from_period(calib: dict, camera: str, ground_z: float) -> CameraCalib:
+    """CameraCalib from a load_calibration_period dict (also stored as a prepared clip's calibration.json)."""
+    if not camera.startswith("CAM_P_"):
+        raise ValueError(f"{camera}: only pinhole cameras CAM_P_* are supported")
+    intr = calib["intrinsics"][camera]
+    return CameraCalib(
+        name=camera,
+        K=np.array(intr["camera_matrix"], dtype=np.float64),
+        dist=np.array(intr["distortion_coefficients"], dtype=np.float64),
+        T_cam_from_vehicle=np.array(calib["extrinsics"][camera], dtype=np.float64),
+        image_size=(int(intr["image_width"]), int(intr["image_height"])),
+        ground_z=float(ground_z),
+        time_offset_s=float(calib["sensor_offset_ms"].get(camera, 0.0)) / 1000.0,
+    )
 
 
 def load_camera_calib(calib_dir, camera: str, date: str | Date, ground_z: float) -> CameraCalib:
     """Load intrinsics + the extrinsics period valid on `date` ([valid_from, valid_to))."""
     if not camera.startswith("CAM_P_"):
         raise ValueError(f"{camera}: only pinhole cameras CAM_P_* are supported")
-    calib_dir = Path(calib_dir)
-    intr = json.loads(_one(calib_dir, "*_Intrinsics.json").read_text())[camera]
-    extr_file, period = _extrinsics_period(calib_dir, date)
-
-    return CameraCalib(
-        name=camera,
-        K=np.array(intr["camera_matrix"], dtype=np.float64),
-        dist=np.array(intr["distortion_coefficients"], dtype=np.float64),
-        T_cam_from_vehicle=np.array(period["extrinsics"][camera], dtype=np.float64),
-        image_size=(int(intr["image_width"]), int(intr["image_height"])),
-        ground_z=float(ground_z),
-        time_offset_s=float(extr_file.get("sensor_offset", {}).get(camera, 0.0)) / 1000.0,
-    )
+    return camera_calib_from_period(load_calibration_period(calib_dir, date), camera, ground_z)

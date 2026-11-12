@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..calib import load_camera_calib, load_lidar_extrinsic
+from ..calib import load_camera_calib, load_sensor_extrinsic
 from ..clip import Clip
 from ..frames import FrameSource
 from ..nav import load_nav_ego
@@ -38,7 +38,7 @@ def estimate_clip_ground_z(clip_dir, day: Date, n_frames: int = 10, sensor: str 
     files = sorted((clip_dir / "LIDAR" / sensor).glob("*.laz"))
     if not files:
         raise FileNotFoundError(f"no .laz in {clip_dir / 'LIDAR' / sensor}; pass ground_z explicitly")
-    T = load_lidar_extrinsic(clip_dir / "Calibration_params", day, sensor)
+    T = load_sensor_extrinsic(clip_dir / "Calibration_params", day, sensor)
     pick = np.unique(np.linspace(0, len(files) - 1, min(n_frames, len(files))).round().astype(int))
     return float(np.median([estimate_ground_z(to_vehicle(read_laz(files[i]), T)) for i in pick]))
 

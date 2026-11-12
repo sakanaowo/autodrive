@@ -65,3 +65,14 @@ def test_load_fails_when_no_period_covers_date(calib_dir):
 def test_load_rejects_non_pinhole_camera(calib_dir):
     with pytest.raises(ValueError, match="CAM_F_F"):
         load_camera_calib(calib_dir, "CAM_F_F", "2026-03-03", ground_z=0.0)
+
+
+def test_calibration_period_bundles_the_valid_period(tmp_path):
+    from tagdrive.data.calib import load_calibration_period
+
+    cal = load_calibration_period(write_calib_dir(tmp_path / "cal"), "2026-03-03")
+    assert cal["period_id"] == "new" and cal["valid_from"] == "2026-02-28"
+    assert cal["extrinsics"]["CAM_P_F"] == forward_extrinsic().tolist()
+    assert cal["intrinsics"]["CAM_P_F"]["image_width"] == 1920
+    assert cal["sensor_offset_ms"] == {"CAM_P_F": -33.33}
+    assert "vehicle -> camera" in cal["conventions"]["camera_extrinsics"]
