@@ -1,0 +1,129 @@
+import json
+import shutil
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from helpers import frame_level, make_raw_clip
+from tagdrive.prep.config import PrepConfig
+from tagdrive.prep.convert import convert_clip
+from tagdrive.prep.sample import InvalidSample, PreparedClip, load_sample, to_t0_frame, valid_t0s
+
+SHORT = dict(num_history_steps=16, num_future_steps=20, time_step=0.1, num_frames=4)  # 2 s future
+
+
+# to_t0_frame
+
+
+def test_t0_pose_becomes_origin_and_identity():
+    xyz = np.array([[5.0, 5.0, 1.0], [6.0, 5.0, 1.0], [7.0, 5.0, 1.0]])
+    rot = Rotation.from_euler("z", [[90.0]] * 3, degrees=True)
+    loc_xyz, loc_rot = to_t0_frame(xyz, rot, i0=1)
+    np.testing.assert_allclose(loc_xyz[1], 0.0, atol=1e-12)
+    np.testing.assert_allclose(loc_rot[1], np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(loc_xyz[2], [0.0, -1.0, 0.0], atol=1e-12)  # world +x is the right side
+
+
+def test_constant_turn_matches_circle():
+    r, w = 20.0, np.radians(10.0)  # left turn, 10 deg/s
+    t = np.arange(0, 3.01, 0.1)
+    yaw = w * t
+    xyz = np.c_[r * np.sin(yaw), r * (1 - np.cos(yaw)), np.zeros_like(t)]
+    rot = Rotation.from_euler("z", yaw[:, None])
+    loc_xyz, loc_rot = to_t0_frame(xyz, rot, i0=10)
+    dy = yaw[-1] - yaw[10]
+    np.testing.assert_allclose(loc_xyz[-1], [r * np.sin(dy), r * (1 - np.cos(dy)), 0.0], atol=1e-9)
+    assert Rotation.from_matrix(loc_rot[-1]).as_euler("zyx")[0] == pytest.approx(dy)
+
+
+# loader on a converted synthetic clip (driving east at 10 m/s)
+
+
+@pytest.fixture(scope="module")
+def clip(tmp_path_factory):
+    root = tmp_path_factory.mktemp("prep")
+    raw = make_raw_clip(root / "raw", drop={"CAM_P_L": {45}})
+    return convert_clip(raw, root / "processed", PrepConfig())
+
+
+def test_sample_shapes_and_keys(clip):
+    s = load_sample(clip, 2_000_000, cameras=["CAM_P_F", "CAM_P_L"], **SHORT)
+    assert s["image_frames"].shape == (2, 4, 3, 48, 64) and s["image_frames"].dtype == np.uint8
+    assert s["camera_names"] == ["CAM_P_F", "CAM_P_L"]
+    assert s["ego_history_xyz"].shape == (16, 3) and s["ego_history_rot"].shape == (16, 3, 3)
+    assert s["ego_future_xyz"].shape == (20, 3) and s["ego_future_rot"].shape == (20, 3, 3)
+    assert s["relative_timestamps"].shape == (2, 4) and s["absolute_timestamps"].shape == (2, 4)
+    assert s["t0_us"] == 2_000_000 and s["clip_id"] == clip.name
+
+
+def test_trajectory_in_t0_frame(clip):
+    s = load_sample(clip, 2_000_000, cameras=["CAM_P_F"], **SHORT)
+    np.testing.assert_allclose(s["ego_history_xyz"][-1], 0.0, atol=1e-6)
+    np.testing.assert_allclose(s["ego_history_rot"][-1], np.eye(3), atol=1e-6)
+    steps = np.arange(1, 21) * 0.1
+    np.testing.assert_allclose(s["ego_future_xyz"][:, 0], 10.0 * steps, rtol=3e-3)  # forward
+    np.testing.assert_allclose(s["ego_future_xyz"][:, 1:], 0.0, atol=0.02)
+    np.testing.assert_allclose(s["ego_history_xyz"][0, 0], -1.5 * 10.0, rtol=3e-3)
+
+
+def test_images_are_the_frames_nearest_to_requested_times(clip):
+    s = load_sample(clip, 2_000_000, cameras=["CAM_P_F"], **SHORT)
+    expected_idx = [51, 54, 57, 60]  # 1.7, 1.8, 1.9, 2.0 s at 30 Hz
+    np.testing.assert_allclose(s["relative_timestamps"][0], [-300_000, -200_000, -100_000, 0], atol=17_000)
+    levels = s["image_frames"][0].mean(axis=(1, 2, 3))
+    np.testing.assert_allclose(levels, [frame_level(i) for i in expected_idx], atol=1.5)
+
+
+def test_moved_raw_clip_gives_a_clear_error(clip, tmp_path):
+    moved = tmp_path / clip.name
+    shutil.copytree(clip, moved)
+    meta = json.loads((moved / "meta.json").read_text())
+    meta["source_dir"] = str(tmp_path / "gone")
+    (moved / "meta.json").write_text(json.dumps(meta))
+    with pytest.raises(FileNotFoundError, match="source_dir"):
+        load_sample(moved, 2_000_000, cameras=["CAM_P_F"], **SHORT)
+
+
+def test_window_limits(clip):
+    with pytest.raises(InvalidSample, match="camera"):
+        load_sample(clip, 200_000, cameras=["CAM_P_F"], **SHORT)  # first image before the first frame
+    with pytest.raises(InvalidSample, match="egomotion"):
+        load_sample(clip, 2_000_000, cameras=["CAM_P_F"])  # 6.4 s future > NAV end (6 s)
+
+
+def test_camera_gap_only_rejects_the_affected_camera_and_image_window(clip):
+    t_gap = 1_500_000  # frame 45 of CAM_P_L dropped
+    with pytest.raises(InvalidSample, match="camera_gap"):
+        load_sample(clip, t_gap + 100_000, cameras=["CAM_P_L"], **SHORT)
+    load_sample(clip, t_gap + 100_000, cameras=["CAM_P_F"], **SHORT)
+    load_sample(clip, t_gap - 400_000, cameras=["CAM_P_L"], **SHORT)  # gap lies after t0: images unaffected
+
+
+def test_nav_interval_rejects_the_whole_trajectory_window(clip, tmp_path):
+    bad = tmp_path / clip.name
+    shutil.copytree(clip, bad)
+    q = json.loads((bad / "quality.json").read_text())
+    q["intervals"].append({"kind": "nav_poor", "start_us": 3_500_000, "end_us": 3_600_000})
+    (bad / "quality.json").write_text(json.dumps(q))
+    with pytest.raises(InvalidSample, match="nav_poor"):
+        load_sample(bad, 2_000_000, cameras=["CAM_P_F"], **SHORT)  # inside the 2 s future
+
+
+def test_valid_t0s_agree_with_load_sample(clip):
+    pc = PreparedClip(clip)
+    t0s = pc.valid_t0s(cameras=["CAM_P_L"], **SHORT)
+    assert len(t0s) > 0
+    for t0 in range(0, 3_000_001, 100_000):
+        ok = t0 in set(t0s.tolist())
+        try:
+            pc.sample(t0, cameras=["CAM_P_L"], **SHORT)
+            assert ok, t0
+        except InvalidSample:
+            assert not ok, t0
+
+
+def test_default_cameras_are_all(clip):
+    s = load_sample(clip, 2_000_000, **SHORT)
+    assert s["camera_names"] == ["CAM_P_F", "CAM_P_L"]
+    assert len(valid_t0s(clip, **SHORT)) > 0
