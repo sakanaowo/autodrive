@@ -18,7 +18,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from tagdrive.data.calib import image_to_ground, load_lidar_extrinsic
+from tagdrive.data.calib import image_to_ground, load_sensor_extrinsic
 from tagdrive.data.lidar import project_to_image, read_laz, to_vehicle
 from tagdrive.data.loaders import image_folder
 from tagdrive.viz import draw_lane
@@ -61,7 +61,7 @@ def main():
     print(f"ground_z {calib.ground_z:.3f} m ({'given' if args.ground_z is not None else 'LiDAR'})")
 
     files, stamps = lidar_files(args.clip_dir)
-    T_lidar = load_lidar_extrinsic(args.clip_dir / "Calibration_params", image_folder.clip_date(args.clip_dir))
+    T_lidar = load_sensor_extrinsic(args.clip_dir / "Calibration_params", image_folder.clip_date(args.clip_dir))
     out = args.out / clip.clip_id
     out.mkdir(parents=True, exist_ok=True)
     model = None

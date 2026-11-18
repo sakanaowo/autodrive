@@ -1,0 +1,8 @@
+# Converter: raw VF clip -> standard clip (tagdrive.prep).
+# Quality checks -> quality.json; the loader rejects t0 whose window touches a flagged interval.
+# NAV *_std units on VF6_01: position in m, attitude in degrees.
+camera_gap_factor: 1.5      # frame interval > 1.5 x median (jitter 29.5-36.9 ms stays below)
+pos_std_max_m: 0.1          # RTK fix is ~0.02 m
+heading_std_max_deg: 0.5
+speed_diff_max_mps: 0.5     # egomotion speed vs VEHICLE_INFO speed
+speed_mismatch_min_s: 1.0

@@ -19,6 +19,8 @@ dependencies = [
 # ultralytics la AGPL-3.0: chi cai khi can chay detection + tracking
 track = ["ultralytics"]
 lidar = ["laspy[lazrs]"]
+# raw clip -> standard clip and train samples (tagdrive.prep)
+prep = ["scipy", "pyarrow"]
 dev = ["pytest"]
 
 [tool.setuptools.dynamic]

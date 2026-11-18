@@ -18,9 +18,14 @@ from .clip import EgoMotion
 EARTH_R = 6378137.0
 
 
-def _epoch(ts: pd.Series) -> np.ndarray:
+def epoch_ns(ts: pd.Series) -> np.ndarray:
+    """"<sec>-<nsec>" timestamps -> int64 nanoseconds since epoch."""
     parts = ts.astype(str).str.split("-", expand=True).astype("int64")
-    return parts[0].to_numpy() + parts[1].to_numpy() * 1e-9
+    return parts[0].to_numpy() * 1_000_000_000 + parts[1].to_numpy()
+
+
+def _epoch(ts: pd.Series) -> np.ndarray:
+    return epoch_ns(ts) * 1e-9
 
 
 def load_nav_ego(nav_csv: str | Path, t0_epoch: float, t_end: float, rate_hz: float = 10.0) -> EgoMotion:

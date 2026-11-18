@@ -12,22 +12,27 @@ import numpy as np
 _STAMPED = re.compile(r"^(\d+)-(\d+)\.(jpg|jpeg|png)$", re.IGNORECASE)
 
 
+def stamped_images(folder: str | Path) -> list[tuple[int, Path]]:
+    """(epoch ns, path) of every <sec>-<nsec> image in folder, oldest first; other files ignored."""
+    stamped = []
+    for p in Path(folder).iterdir():
+        m = _STAMPED.match(p.name)
+        if m:
+            stamped.append((int(m.group(1)) * 1_000_000_000 + int(m.group(2)), p))
+    if not stamped:
+        raise FileNotFoundError(f"no <sec>-<nsec> images in {folder}")
+    return sorted(stamped)
+
+
 class FrameSource:
     """Yields (t, BGR frame) with t in seconds from the first frame."""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
         if self.path.is_dir():
-            stamped = []
-            for p in self.path.iterdir():
-                m = _STAMPED.match(p.name)
-                if m:
-                    stamped.append((int(m.group(1)), int(m.group(2)), p))
-            if not stamped:
-                raise FileNotFoundError(f"no <sec>-<nsec> images in {self.path}")
-            stamped.sort()
-            self._files = [p for _, _, p in stamped]
-            epoch = np.array([s + ns * 1e-9 for s, ns, _ in stamped])
+            stamped = stamped_images(self.path)
+            self._files = [p for _, p in stamped]
+            epoch = np.array([ns for ns, _ in stamped]) * 1e-9
             self.t0_epoch: float | None = float(epoch[0])
             self._t = epoch - epoch[0]
         else:

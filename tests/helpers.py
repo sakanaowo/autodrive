@@ -4,11 +4,19 @@ import json
 
 import cv2
 import numpy as np
+import pandas as pd
 
 K = np.array([[1842.5, 0.0, 953.8], [0.0, 1842.3, 780.7], [0.0, 0.0, 1.0]])
 DIST_CAM_P_F = np.array([-0.494617, 0.254457, -0.002633, -0.001096, -0.078763])
 CENTER = np.array([1.0, 0.0, 1.8])  # vehicle frame: x forward, y left, z up
 LIDAR_POS = np.array([0.9, 0.0, 1.9])
+
+# NAV extrinsic of VF6_01 (sensor -> vehicle): NAV axes right-forward-up, 0.579 m above the origin
+T_VEHICLE_NAV = np.array(
+    [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.579], [0.0, 0.0, 0.0, 1.0]]
+)
+
+NAV_T_ORIGIN_NS = 1_772_503_935_000_000_000
 
 
 def forward_extrinsic(center=CENTER):
@@ -53,7 +61,8 @@ def write_calib_dir(d):
             {"id": "old", "valid_from": "2026-01-01", "valid_to": "2026-02-28",
              "extrinsics": {"CAM_P_F": (np.eye(4) * 2).tolist(), "LIDAR_TOP": (np.eye(4) * 2).tolist()}},
             {"id": "new", "valid_from": "2026-02-28", "valid_to": "2026-03-20",
-             "extrinsics": {"CAM_P_F": forward_extrinsic().tolist(), "LIDAR_TOP": lidar_extrinsic().tolist()}},
+             "extrinsics": {"CAM_P_F": forward_extrinsic().tolist(), "LIDAR_TOP": lidar_extrinsic().tolist(),
+                            "NAV": T_VEHICLE_NAV.tolist()}},
         ],
     }
     (d / "VF6_01_Intrinsics.json").write_text(json.dumps(intr))
@@ -84,3 +93,71 @@ def write_laz(path, pts_sensor):
 
 def write_jpg(path, value=0, size=(8, 8)):
     cv2.imwrite(str(path), np.full((size[1], size[0], 3), value, np.uint8))
+
+
+def write_nav(path, heading_deg=90.0, speed=10.0, seconds=6.0, hz=100.0, start_s=-2.0,
+              latency_s=0.028, jitter_s=0.0, seed=0):
+    """Full-column NAV log of a level drive at constant compass heading.
+
+    GPSWeek/GPSTime tick exactly at `hz`; Timestamp (host clock, UTC) = GPS time - 18 leap s
+    + logging latency + optional uniform jitter.
+    """
+    t = start_s + np.arange(int(seconds * hz)) / hz
+    d = speed * (t - t[0])
+    north, east = d * np.cos(np.radians(heading_deg)), d * np.sin(np.radians(heading_deg))
+    lat = 21.0 + np.degrees(north / 6_335_000.0)
+    lon = 105.8 + np.degrees(east / (6_378_137.0 * np.cos(np.radians(21.0))))
+    gps_s = NAV_T_ORIGIN_NS * 1e-9 + t + 18.0 - 315_964_800.0
+    week = np.floor(gps_s / 604_800.0)
+    jitter = np.random.default_rng(seed).uniform(-jitter_s, jitter_s, len(t))
+    ns = NAV_T_ORIGIN_NS + np.round((t + latency_s + jitter) * 1e9).astype(np.int64)
+    n = len(t)
+    pd.DataFrame(
+        {
+            "Timestamp": [f"{v // 1_000_000_000}-{v % 1_000_000_000:09d}" for v in ns],
+            "GPSWeek": week.astype(int), "GPSTime": np.round(gps_s - week * 604_800.0, 3),
+            "Latitude": lat, "Longitude": lon, "Altitude": np.full(n, -19.0),
+            "Heading": np.full(n, heading_deg), "Pitch": 0.0, "Roll": 0.0,
+            "Ve": speed * np.sin(np.radians(heading_deg)), "Vn": speed * np.cos(np.radians(heading_deg)),
+            "Vu": 0.0,
+            "Latitude_std": 0.02, "Longitude_std": 0.03, "Heading_std": 0.1,
+        }
+    ).to_csv(path, index=False)
+    return path
+
+
+def frame_level(i: int) -> int:
+    """Gray level of synthetic camera frame i (distinct for i < 100)."""
+    return 20 + 2 * (i % 100)
+
+
+def frame_level_image(i: int) -> np.ndarray:
+    return np.full((48, 64, 3), frame_level(i), np.uint8)
+
+
+CLIP_ID = "20260303_0900_TEST"
+
+
+def _stamp(ns: int) -> str:
+    return f"{ns // 1_000_000_000}-{ns % 1_000_000_000:09d}"
+
+
+def make_raw_clip(root, cams=("CAM_P_F", "CAM_P_L"), seconds=3.0, drop=None, speed_kmh=36.0, nav_end_s=6.0):
+    """Raw VF clip: 30 Hz cameras from t = 0 (frame i has gray level frame_level(i)), NAV and VEHICLE_INFO from -2 s to nav_end_s, driving east at 10 m/s."""
+    raw = root / CLIP_ID
+    write_calib_dir(raw / "Calibration_params")
+    drop = drop or {}
+    for cam in cams:
+        d = raw / "CAMERA" / cam
+        d.mkdir(parents=True)
+        for i in range(int(seconds * 30)):
+            if i not in drop.get(cam, ()):
+                cv2.imwrite(str(d / f"{_stamp(NAV_T_ORIGIN_NS + int(i * 1e9 / 30))}.jpg"), frame_level_image(i))
+    (raw / "OTHERS" / "NAV").mkdir(parents=True)
+    write_nav(raw / "OTHERS" / "NAV" / "nav.csv", heading_deg=90.0, speed=10.0, seconds=nav_end_s + 2.0, start_s=-2.0)
+    (raw / "OTHERS" / "VEHICLE_INFO").mkdir(parents=True)
+    t = NAV_T_ORIGIN_NS + (np.arange(-2.0, nav_end_s, 0.02) * 1e9).astype(np.int64)
+    pd.DataFrame({"Timestamp": [_stamp(v) for v in t], "vehicle_speed": speed_kmh}).to_csv(
+        raw / "OTHERS" / "VEHICLE_INFO" / "vi.csv", index=False
+    )
+    return raw

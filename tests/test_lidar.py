@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from helpers import K, LIDAR_POS, forward_extrinsic, ground_scene, lidar_extrinsic, project, write_calib_dir, write_laz
-from tagdrive.data.calib import CameraCalib, load_lidar_extrinsic
+from tagdrive.data.calib import CameraCalib, load_sensor_extrinsic
 from tagdrive.data.lidar import estimate_ground_z, project_to_image, read_laz, to_vehicle
 
 
@@ -37,4 +37,4 @@ def test_projection_matches_opencv_and_drops_points_behind_or_outside():
 
 def test_lidar_extrinsic_follows_date(tmp_path):
     d = write_calib_dir(tmp_path / "Calibration_params")
-    np.testing.assert_allclose(load_lidar_extrinsic(d, "2026-03-03"), lidar_extrinsic())
+    np.testing.assert_allclose(load_sensor_extrinsic(d, "2026-03-03"), lidar_extrinsic())
