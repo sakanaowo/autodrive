@@ -75,7 +75,14 @@ def test_vehicle_pose_from_nav_pose():
 # interpolate
 
 
-def test_interpolate_position_linear_and_rotation_slerp():
+def test_interpolate_position_cubic_spline_like_physical_ai_av():
+    t = np.arange(5) * 1_000_000
+    xyz = np.c_[(t / 1e6) ** 2, np.zeros(5), np.zeros(5)]  # constant acceleration: x = t^2
+    q_xyz, _ = interpolate(t, xyz, Rotation.identity(5), np.array([500_000, 2_500_000]))
+    np.testing.assert_allclose(q_xyz[:, 0], [0.25, 6.25], atol=1e-9)  # linear would give 0.5, 6.5
+
+
+def test_interpolate_two_points_linear_and_rotation_slerp():
     t = np.array([0, 1_000_000])
     xyz = np.array([[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]])
     rot = Rotation.from_euler("z", [[0.0], [90.0]], degrees=True)

@@ -37,7 +37,7 @@ description: Test converter và loader mẫu train cho data VF
 
 - [x] Quỹ đạo thẳng đều: `ego_history_xyz[-1]` = (0, 0, 0), `ego_history_rot[-1]` = I, tương lai nằm trên trục +x với khoảng cách = v·t.
 - [x] Quỹ đạo quay đều: hướng tương lai khớp góc quay giải tích.
-- [x] Shape và khoá khớp bảng trong design; `relative_timestamps` gần t0 − 0.3, −0.2, −0.1, 0 s (sai không quá nửa chu kỳ frame).
+- [x] Shape và khoá khớp bảng trong design; ảnh là frame mới nhất không sau t0 − 0.3, −0.2, −0.1, 0 s; `relative_timestamps` là giây từ `camera_tmin` (2026-11-17).
 - [x] t0 sát đầu/cuối, hoặc cửa sổ chạm khoảng lỗi, ném `InvalidSample`.
 - [x] `camera_gap` chỉ loại t0 khi chạm cửa sổ ảnh của camera được yêu cầu; khoảng hở nằm sau t0 không loại (lệch design có chủ ý, xem implementation doc).
 - [x] `nav_poor` trong cửa sổ quỹ đạo tương lai loại t0.
@@ -60,7 +60,7 @@ description: Test converter và loader mẫu train cho data VF
 
 Chạy tay trên VF6_01 (`scripts/prep_clip.py`, `scripts/check_sample.py`):
 - [x] Số dòng chỉ mục mỗi camera = số JPG, thời điểm khớp tên file (8/8 camera).
-- [x] Ảnh `load_sample` trả về tại t0 giống hệt từng byte JPG gốc gần nhất.
+- [x] Ảnh `load_sample` trả về tại t0 giống hệt từng byte JPG gốc mới nhất không sau t0 (trước 2026-11-17: gần nhất).
 - [x] Tốc độ từ egomotion lệch VEHICLE_INFO < 0.3 m/s ở ≥ 95% thời gian (100%, task 1.3).
 - [x] Trục x hệ xe trùng hướng vận tốc khi xe đi thẳng (sai < 1°): kiểm chứng quy ước góc và chiều extrinsic NAV (trung vị 0.00°, task 1.3).
 - [x] Dấu yaw rate, pitch, roll khớp VEHICLE_INFO và gia tốc NAV (task 1.3).

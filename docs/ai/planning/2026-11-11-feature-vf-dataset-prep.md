@@ -12,6 +12,16 @@ description: Thứ tự task cho converter clip VF -> clip chuẩn và loader m�
 - 2026-11-12: **tiếp tục** (user). Mentor chưa họp, buổi họp dời sang thứ Sáu 13/11 với chủ đề pipeline tiền xử lý data cho mẫu train và cách áp dụng trên project. Làm hết Phase 2–5 hôm nay; ảnh kiểm tra của task 4.2 dùng làm hình minh hoạ cho buổi họp.
 - 2026-11-12 (chiều): user bỏ hẳn việc nén ảnh thành video (lý do ở requirements, mục quyết định). Task 2.1 làm lại thành chỉ mục JPG; 3.2 hết bị chặn.
 
+- 2026-11-17: đối chiếu với `physical_ai_av` (chọn frame ≤ mốc, cubic spline + slerp, khoá thời gian như `alpamayo2`); 125 test qua. Chưa commit.
+
+## Việc để sau (ghi 2026-11-18, không chặn feature này)
+
+- [ ] `scripts/run_meta_action.py` và `experiments/coc_vf_probe.py` vẫn đọc NAV thô theo cột `Timestamp` (nhiễu ±10 ms) qua `tagdrive.data.nav`, chưa dùng egomotion của `tagdrive.prep` (theo `GPSTime`).
+- [ ] `experiments/coc_vf_probe.py` chọn ảnh gần nhất (`front.nearest`), chưa theo quy tắc "frame mới nhất không sau mốc" như loader.
+- [ ] Mẫu chưa có `camera_indices` (cần bảng ứng 8 camera VF với số camera của Alpamayo 2, làm ở feature ghép B + C).
+- [ ] Clip `20260228_1251_VF6_01` chưa convert được vì thư mục clip không có calibration; chờ mentor xác nhận cùng xe để dùng lại calibration của clip 03/03.
+- [ ] Doc planning của `tagdrive-scaffold` chưa tick milestone dù code đã xong trên `dev`.
+
 ## Milestones
 
 - [x] M1: Egomotion 3D đúng quy ước, kiểm trên VF6_01 (task 1.1–1.3). **Điểm dừng**: chiều extrinsic NAV và quy ước góc phải được test E2E xác nhận trước khi đi tiếp.

@@ -128,15 +128,21 @@ def load_sample(clip_dir: Path, t0_us: int, cameras: list[str] | None = None,
 | `camera_names` | list[str] (thay cho `camera_indices` của NVIDIA vì bộ camera khác) |
 | `ego_history_xyz`, `ego_history_rot` | (num_history_steps, 3), (num_history_steps, 3, 3) |
 | `ego_future_xyz`, `ego_future_rot` | (num_future_steps, 3), (num_future_steps, 3, 3) |
-| `relative_timestamps`, `absolute_timestamps` | (N_cam, num_frames): thời điểm thật của frame được chọn, µs |
+| `absolute_timestamps` | (N_cam, num_frames) int64: thời điểm thật của frame được chọn, µs theo mốc clip |
+| `relative_timestamps` | (N_cam, num_frames) float32: giây tính từ `camera_tmin` (như `alpamayo2`) |
+| `camera_tmin` | int: frame sớm nhất trong mẫu, µs |
+| `ego_t0_relative`, `ego_t0_frame_idx` | float (giây từ `camera_tmin`), int (= num_frames − 1) |
+| `ego_history_tvals`, `ego_future_tvals` | (num_history_steps,), (num_future_steps,) float32, giây so với t0 |
 | `t0_us`, `clip_id` | |
+
+Không có chiều batch `(1, 1, T, ...)` như bản NVIDIA: đây là mẫu của dataset, batch do collate thêm.
 
 `load_sample` ném `InvalidSample` khi:
 - cửa sổ [t0 − 1.5 s, t0 + 6.4 s] ra ngoài egomotion;
 - ảnh đầu tiên (t0 − 0.3 s) trước frame đầu của camera;
 - cửa sổ chạm khoảng lỗi trong `quality.json`: `nav_poor`, `speed_mismatch` xét cả cửa sổ quỹ đạo; `camera_gap` chỉ xét cửa sổ ảnh [t0 − 0.3 s, t0] của camera được yêu cầu (sửa khi triển khai: mẫu không dùng ảnh sau t0).
 
-Triển khai thêm class `PreparedClip(clip_dir)` (đọc clip một lần, có `check`, `valid_t0s`, `sample`, `read_image`); `load_sample` và `valid_t0s` gọi qua class này. Ảnh mỗi mốc là JPG có thời điểm gần nhất; không đọc được file thì ném `FileNotFoundError` (gợi ý chạy lại converter).
+Triển khai thêm class `PreparedClip(clip_dir)` (đọc clip một lần, có `check`, `valid_t0s`, `sample`, `read_image`); `load_sample` và `valid_t0s` gọi qua class này. Ảnh mỗi mốc là JPG mới nhất có thời điểm không sau mốc đó (như `VideoReader` của `physical_ai_av`); quỹ đạo nội suy cubic spline cho vị trí, slerp cho hướng (như `Interpolator` của `physical_ai_av`). Không đọc được file thì ném `FileNotFoundError` (gợi ý chạy lại converter).
 
 ## Component Breakdown
 

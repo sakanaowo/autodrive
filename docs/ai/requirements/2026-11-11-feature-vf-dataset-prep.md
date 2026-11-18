@@ -47,7 +47,7 @@ description: Lập chỉ mục clip thô của VF (ảnh, egomotion, calibration
 
 Đo trên clip VF6_01:
 - [x] Chỉ mục mỗi camera có đúng số dòng bằng số ảnh JPG; thời điểm khớp tên file JPG.
-- [x] Ảnh `load_sample` trả về giống hệt file JPG gốc có thời điểm gần nhất.
+- [x] Ảnh `load_sample` trả về giống hệt file JPG gốc mới nhất có thời điểm không sau mốc yêu cầu (như `physical_ai_av`, đổi 2026-11-17).
 - [x] Tốc độ tính từ egomotion lệch tốc độ VEHICLE_INFO dưới 0.3 m/s ở ít nhất 95% thời gian.
 - [x] Quỹ đạo tương lai từ `load_sample`, chiếu lên `CAM_P_F` tại vài t0, nằm trên làn xe thực sự đi (kiểm tra bằng mắt).
 - [x] `load_sample` chạy được ở mọi t0 trong `valid_t0s`; các t0 bị loại khớp với `quality.json`.

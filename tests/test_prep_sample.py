@@ -54,6 +54,12 @@ def test_sample_shapes_and_keys(clip):
     assert s["ego_history_xyz"].shape == (16, 3) and s["ego_history_rot"].shape == (16, 3, 3)
     assert s["ego_future_xyz"].shape == (20, 3) and s["ego_future_rot"].shape == (20, 3, 3)
     assert s["relative_timestamps"].shape == (2, 4) and s["absolute_timestamps"].shape == (2, 4)
+    assert s["relative_timestamps"].dtype == np.float32
+    assert s["camera_tmin"] == s["absolute_timestamps"].min()
+    np.testing.assert_allclose(s["ego_history_tvals"], np.arange(-15, 1) * 0.1, atol=1e-6)
+    np.testing.assert_allclose(s["ego_future_tvals"], np.arange(1, 21) * 0.1, atol=1e-6)
+    assert s["ego_t0_frame_idx"] == 3
+    assert s["ego_t0_relative"] == pytest.approx((2_000_000 - s["camera_tmin"]) * 1e-6)
     assert s["t0_us"] == 2_000_000 and s["clip_id"] == clip.name
 
 
@@ -67,10 +73,15 @@ def test_trajectory_in_t0_frame(clip):
     np.testing.assert_allclose(s["ego_history_xyz"][0, 0], -1.5 * 10.0, rtol=3e-3)
 
 
-def test_images_are_the_frames_nearest_to_requested_times(clip):
-    s = load_sample(clip, 2_000_000, cameras=["CAM_P_F"], **SHORT)
-    expected_idx = [51, 54, 57, 60]  # 1.7, 1.8, 1.9, 2.0 s at 30 Hz
-    np.testing.assert_allclose(s["relative_timestamps"][0], [-300_000, -200_000, -100_000, 0], atol=17_000)
+def test_images_are_the_latest_frames_at_or_before_requested_times(clip):
+    # requested 1.725 ... 2.025 s; frames every 1/30 s, so frame 51 sits at 1.700 s and frame 52 at 1.733 s:
+    # the nearest frame would be 52 (in the future of the request), physical_ai_av takes 51
+    t0 = 2_025_000
+    s = load_sample(clip, t0, cameras=["CAM_P_F"], **SHORT)
+    expected_idx = [51, 54, 57, 60]
+    np.testing.assert_array_equal(s["absolute_timestamps"][0], [round(i * 1e6 / 30) for i in expected_idx])
+    assert (s["absolute_timestamps"][0] <= t0 + 100_000 * np.arange(-3, 1)).all()
+    np.testing.assert_allclose(s["relative_timestamps"][0], [0.0, 0.1, 0.2, 0.3], atol=1e-4)  # s from camera_tmin
     levels = s["image_frames"][0].mean(axis=(1, 2, 3))
     np.testing.assert_allclose(levels, [frame_level(i) for i in expected_idx], atol=1.5)
 

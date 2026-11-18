@@ -3,8 +3,12 @@
 Times are clip microseconds (t_us, 0 = first camera frame). A sample at t0 holds:
 - num_history_steps poses ending at t0 and num_future_steps poses after it, `time_step` apart,
   in the vehicle frame at t0 (x forward, y left, z up);
-- num_frames images per camera at t0 - (num_frames - 1) * time_step ... t0: the raw JPG whose real
-  frame time is nearest (cameras record at ~30 Hz; only these frames are read).
+- num_frames images per camera at t0 - (num_frames - 1) * time_step ... t0: the latest raw JPG at or
+  before each time, as physical_ai_av's VideoReader picks frames (cameras record at ~30 Hz; only
+  these frames are read).
+
+Time keys follow load_physical_aiavdataset: absolute_timestamps are frame times (clip us),
+relative_timestamps are seconds from camera_tmin (the earliest selected frame). No batch dimensions.
 
 A t0 is rejected (InvalidSample) when the trajectory window leaves the egomotion, an image time
 falls outside a camera's frames, or a flagged quality interval touches the window: NAV and speed
@@ -111,21 +115,27 @@ class PreparedClip:
         frames, abs_t = [], []
         for cam in cameras:
             ft = self.frame_t[cam]
-            idx = np.abs(ft[None, :] - img[:, None]).argmin(axis=1)
+            idx = np.searchsorted(ft, img, side="right") - 1
             frames.append(np.stack([self.read_image(cam, int(i)) for i in idx]).transpose(0, 3, 1, 2))
             abs_t.append(ft[idx])
         abs_t = np.array(abs_t, dtype=np.int64)
+        camera_tmin = int(abs_t.min())
 
         h = num_history_steps
         return {
             "image_frames": np.stack(frames),
             "camera_names": list(cameras),
+            "ego_t0_relative": (t0_us - camera_tmin) * 1e-6,
+            "ego_t0_frame_idx": num_frames - 1,
+            "ego_history_tvals": np.arange(-num_history_steps + 1, 1, dtype=np.float32) * np.float32(time_step),
             "ego_history_xyz": loc_xyz[:h],
             "ego_history_rot": loc_rot[:h],
+            "ego_future_tvals": np.arange(1, num_future_steps + 1, dtype=np.float32) * np.float32(time_step),
             "ego_future_xyz": loc_xyz[h:],
             "ego_future_rot": loc_rot[h:],
-            "relative_timestamps": abs_t - t0_us,
+            "relative_timestamps": ((abs_t - camera_tmin) * 1e-6).astype(np.float32),
             "absolute_timestamps": abs_t,
+            "camera_tmin": camera_tmin,
             "t0_us": int(t0_us),
             "clip_id": self.meta["clip_id"],
         }

@@ -94,9 +94,9 @@ def check(pc: PreparedClip, calib, t0_us: int, camera: str, out_dir: Path) -> fl
 
     frames = s["image_frames"][0]
     fig, axes = plt.subplots(1, len(frames), figsize=(4 * len(frames), 3.4))
-    for ax, img, rel in zip(axes, frames, s["relative_timestamps"][0]):
+    for ax, img, ts in zip(axes, frames, s["absolute_timestamps"][0]):
         ax.imshow(img.transpose(1, 2, 0))
-        ax.set_title(f"t0 {rel / 1e6:+.3f} s")
+        ax.set_title(f"t0 {(ts - t0_us) / 1e6:+.3f} s")
         ax.axis("off")
     fig.tight_layout()
     fig.savefig(out_dir / f"frames_{t0_s:.1f}s.png", dpi=90, bbox_inches="tight")

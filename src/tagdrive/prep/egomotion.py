@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation, Slerp
 
 from tagdrive.data.nav import epoch_ns
@@ -76,14 +77,15 @@ def apply_mount(xyz: np.ndarray, rot: Rotation, T_vehicle_sensor: np.ndarray) ->
 
 
 def interpolate(t_us: np.ndarray, xyz: np.ndarray, rot: Rotation, t_query_us: np.ndarray):
-    """Pose at query times: linear position, slerp orientation. Raises outside [t_us[0], t_us[-1]]."""
+    """Pose at query times as physical_ai_av interpolates egomotion: cubic spline position, slerp
+    orientation, times relative to the first sample. Raises outside [t_us[0], t_us[-1]]."""
     t_query_us = np.asarray(t_query_us)
     if t_query_us.min() < t_us[0] or t_query_us.max() > t_us[-1]:
         raise ValueError(
             f"query [{t_query_us.min()}, {t_query_us.max()}] us outside egomotion [{t_us[0]}, {t_us[-1]}] us"
         )
-    q_xyz = np.stack([np.interp(t_query_us, t_us, xyz[:, i]) for i in range(3)], axis=-1)
-    return q_xyz, Slerp(t_us, rot)(t_query_us)
+    rel, q_rel = t_us - t_us[0], t_query_us - t_us[0]
+    return CubicSpline(rel, xyz, extrapolate=False)(q_rel), Slerp(rel, rot)(q_rel)
 
 
 def nav_time_ns(d: pd.DataFrame) -> tuple[np.ndarray, float]:

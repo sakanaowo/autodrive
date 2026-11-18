@@ -114,7 +114,7 @@ JPG gốc đã nén và có nhiễu cảm biến, H.264 phải tốn bit giữ c
 
 - API thêm class `PreparedClip` (đọc meta, egomotion, quality, timestamps một lần; `check`, `valid_t0s`, `sample`); `load_sample` / `valid_t0s` là hàm bọc mỏng như design.
 - **Lệch design (chủ ý):** `camera_gap` chỉ xét trong cửa sổ ảnh [t0 − 0.3 s, t0] của camera được yêu cầu, không xét cả cửa sổ quỹ đạo. Khoảng hở camera sau t0 không ảnh hưởng mẫu vì mẫu không dùng ảnh tương lai. `nav_poor` và `speed_mismatch` xét toàn bộ [t0 − 1.5 s, t0 + 6.4 s].
-- `absolute_timestamps` là thời điểm thật của frame được chọn (µs theo mốc clip); `relative_timestamps` = `absolute_timestamps − t0`.
+- `absolute_timestamps` là thời điểm thật của frame được chọn (µs theo mốc clip); `relative_timestamps` = `absolute_timestamps − t0` (đã đổi ngày 2026-11-17, xem bên dưới).
 - `InvalidSample` nêu lý do (egomotion, camera, hoặc loại khoảng lỗi).
 
 ### Task 4.2 (2026-11-12): loader trên VF6_01
@@ -153,3 +153,12 @@ JPG gốc đã nén và có nhiễu cảm biến, H.264 phải tốn bit giữ c
 ## Security Notes
 
 - Đầu ra chỉ ghi vào `VF/data/processed/`; không có network.
+
+### Đối chiếu với `physical_ai_av` 0.2.3 (2026-11-17)
+
+Đọc lại devkit `physical_ai_av` (đã cài trong env `tagdrive`) và `load_physical_aiavdataset`, sửa loader cho cùng hành vi:
+
+- **Chọn frame:** frame mới nhất có thời điểm ≤ mốc yêu cầu (`searchsorted(side="right") - 1`, như `VideoReader`), thay cho frame gần nhất. Cách cũ có thể lấy frame sau t0 (rò rỉ tương lai). Trên VF6_01: 55% frame đổi (3384/6176 ở 193 t0, 8 camera); frame cũ nằm sau mốc tối đa 2.4 ms, frame mới lùi về frame trước đó (~31 ms).
+- **Nội suy:** vị trí dùng cubic spline (không ngoại suy), hướng dùng slerp, thời gian tính từ mẫu đầu (như `Interpolator`). Trên VF6_01 quỹ đạo trong hệ t0 lệch bản linear tối đa 2.28 mm.
+- **Khoá thời gian:** `relative_timestamps` là giây (float32) từ `camera_tmin`, như `alpamayo2`. Thêm `camera_tmin`, `ego_t0_relative`, `ego_t0_frame_idx`, `ego_history_tvals`, `ego_future_tvals`. Vẫn không thêm chiều batch.
+- **Không đổi định dạng file của converter:** model (`load_physical_aiavdataset` và `traj_to_action`) chỉ đọc pose; `ax/ay/az/curvature` của egomotion PAI không có ai dùng trong luồng đang bắt chước (action space tự tính gia tốc và độ cong từ quỹ đạo).
