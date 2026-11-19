@@ -161,3 +161,33 @@ def make_raw_clip(root, cams=("CAM_P_F", "CAM_P_L"), seconds=3.0, drop=None, spe
         raw / "OTHERS" / "VEHICLE_INFO" / "vi.csv", index=False
     )
     return raw
+
+
+# --- fake OpenAI SDK (responses.create), no network ------------------------------------------------
+
+class FakeOpenAI:
+    """Returns the given output texts in order (a str, or a dict with status/text/refusal/reason)."""
+
+    def __init__(self, outputs):
+        from types import SimpleNamespace
+
+        self._ns = SimpleNamespace
+        self.outputs = list(outputs)
+        self.calls = []
+        self.responses = SimpleNamespace(create=self._create)
+
+    def _create(self, **kwargs):
+        ns = self._ns
+        self.calls.append(kwargs)
+        out = self.outputs.pop(0)
+        out = {"text": out} if isinstance(out, str) else out
+        if out.get("raise"):
+            raise out["raise"]
+        content = [ns(type="refusal", refusal=out["refusal"])] if out.get("refusal") else \
+            [ns(type="output_text", text=out.get("text", ""))]
+        usage = ns(input_tokens=1000, output_tokens=200, input_tokens_details=ns(cached_tokens=0),
+                   output_tokens_details=ns(reasoning_tokens=150))
+        return ns(id=f"resp_{len(self.calls)}", model="gpt-6.1-terra-test", status=out.get("status", "completed"),
+                  incomplete_details=ns(reason=out.get("reason")) if out.get("reason") else None, error=None,
+                  output=[ns(type="message", content=content)],
+                  output_text="".join(c.text for c in content if c.type == "output_text"), usage=usage)
