@@ -1,0 +1,110 @@
+"""Compare predicted tags with human labels: precision / recall and timing errors.
+
+Labels: one YAML file per clip
+
+    clip_id: <clip>
+    labels:
+      - {tag: cut_in, start_s: 0.9, enter_s: 6.0, end_s: 8.5, cls: car, side: right, note: ...}
+
+A prediction matches a label of the same clip and tag when their time ranges overlap with
+temporal IoU >= min_tiou; each label matches at most one prediction (best overlap first).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from .schema import Tag
+
+_LABEL_KEYS = {"tag", "start_s", "end_s"}
+
+
+def temporal_iou(a0: float, a1: float, b0: float, b1: float) -> float:
+    inter = max(0.0, min(a1, b1) - max(a0, b0))
+    union = max(a1, b1) - min(a0, b0)
+    return inter / union if union > 0 else 0.0
+
+
+def load_labels(path: str | Path) -> list[Tag]:
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    clip_id = raw["clip_id"]
+    labels = []
+    for i, item in enumerate(raw.get("labels") or []):
+        missing = _LABEL_KEYS - set(item)
+        if missing:
+            raise ValueError(f"{path} label {i}: missing {sorted(missing)}")
+        if item["end_s"] < item["start_s"]:
+            raise ValueError(f"{path} label {i}: end_s < start_s")
+        attrs = {k: v for k, v in item.items() if k not in _LABEL_KEYS}
+        labels.append(Tag(clip_id, item["tag"], float(item["start_s"]), float(item["end_s"]), 1.0, "human", attrs))
+    return labels
+
+
+@dataclass
+class Match:
+    pred: Tag
+    label: Tag
+    tiou: float
+
+    @property
+    def d_start(self) -> float:
+        return self.pred.start_s - self.label.start_s
+
+    @property
+    def d_end(self) -> float:
+        return self.pred.end_s - self.label.end_s
+
+    @property
+    def d_enter(self) -> float | None:
+        p, g = self.pred.attributes.get("enter_s"), self.label.attributes.get("enter_s")
+        return None if p is None or g is None else p - g
+
+
+@dataclass
+class EvalResult:
+    matches: list[Match] = field(default_factory=list)
+    false_positives: list[Tag] = field(default_factory=list)
+    false_negatives: list[Tag] = field(default_factory=list)
+
+    @property
+    def tp(self) -> int:
+        return len(self.matches)
+
+    @property
+    def fp(self) -> int:
+        return len(self.false_positives)
+
+    @property
+    def fn(self) -> int:
+        return len(self.false_negatives)
+
+    @property
+    def precision(self) -> float | None:
+        return self.tp / (self.tp + self.fp) if self.tp + self.fp else None
+
+    @property
+    def recall(self) -> float | None:
+        return self.tp / (self.tp + self.fn) if self.tp + self.fn else None
+
+
+def evaluate(preds: list[Tag], labels: list[Tag], min_tiou: float = 0.1) -> EvalResult:
+    pairs = []
+    for i, p in enumerate(preds):
+        for j, g in enumerate(labels):
+            if p.clip_id == g.clip_id and p.tag == g.tag:
+                iou = temporal_iou(p.start_s, p.end_s, g.start_s, g.end_s)
+                if iou >= min_tiou:
+                    pairs.append((iou, i, j))
+    used_p, used_g, res = set(), set(), EvalResult()
+    for iou, i, j in sorted(pairs, key=lambda x: -x[0]):
+        if i in used_p or j in used_g:
+            continue
+        used_p.add(i)
+        used_g.add(j)
+        res.matches.append(Match(preds[i], labels[j], iou))
+    res.false_positives = [p for i, p in enumerate(preds) if i not in used_p]
+    res.false_negatives = [g for j, g in enumerate(labels) if j not in used_g]
+    return res
