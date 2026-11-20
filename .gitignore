@@ -227,3 +227,7 @@ experiments/outputs/
 # Data mentor va output chay pipeline
 /data/
 /outputs/
+
+# web UI (tagdrive.server frontend)
+web/node_modules/
+web/*.tsbuildinfo
