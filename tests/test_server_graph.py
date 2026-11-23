@@ -96,3 +96,11 @@ def test_steps_with_a_picture_explain_how():
 def test_graph_dict_io_items_have_text_and_ref():
     a2c = next(n for n in graph_dict()["nodes"] if n["id"] == "a_to_c")
     assert a2c["steps"][0]["outputs"][1] == {"text": "tags.jsonl: tag cut-in (bắt đầu, kết thúc)", "ref": "tags"}
+
+
+def test_every_process_step_says_why():
+    from tagdrive.server.graph import WHY
+
+    keys = {f"{n.id}.{s.no}" for n in NODES for s in n.steps}
+    assert set(WHY) == keys  # one line per step, no stale keys
+    assert all(len(v) < 160 for v in WHY.values())

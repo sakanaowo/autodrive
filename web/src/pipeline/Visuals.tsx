@@ -311,7 +311,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
           <Fig title="Mỗi cảm biến có tần số riêng; trục chung lấy frame camera sớm nhất làm 0 s" note={SENSOR_LEGEND} ar={AR.sensors}>
             <SensorChart sensors={ctx.sensors} t={t} />
           </Fig>
-          <Fig title="Ra: meta.json" size="fill">
+          <Fig title="Output: meta.json" size="fill">
             <FieldsView fields={ctx.fields} keys={["meta"]} />
           </Fig>
         </div>
@@ -320,7 +320,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!ctx.cameras) return <Loading />;
       return (
         <div className="figs">
-          <Fig title="Ra: với một thời điểm, chỉ mục cho biết frame nào của từng camera" note="kéo con trỏ ở dải thời gian để đổi thời điểm" ar={AR.camgrid}>
+          <Fig title="Output: với một thời điểm, chỉ mục cho biết frame nào của từng camera" note="kéo con trỏ ở dải thời gian để đổi thời điểm" ar={AR.camgrid}>
             <CameraGrid clip={clip} cameras={ctx.cameras} t={t} />
           </Fig>
           <Fig title={ATTR} size="fill">
@@ -346,17 +346,17 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       return (
         <div className="figs">
           {ctx.nav.available && (
-            <Fig title="Vào: NAV thô (lat/lon, cả file)" note="đoạn đậm: lúc camera ghi" ar={AR.square} maxW={420}>
+            <Fig title="Input: NAV thô (lat/lon, cả file)" note="đoạn đậm: lúc camera ghi" ar={AR.square} maxW={420}>
               <PathPlot xs={ctx.nav.east} ys={ctx.nav.north} ts={ctx.nav.t} t={t} span={ctx.sensors.camera_span} />
             </Fig>
           )}
-          <Fig title="Vào: dòng NAV tại con trỏ" note={nav ? `${nav.rows.length} cột; tô vàng: ${NAV_USED.length} cột prep đọc` : undefined} size="fill">
+          <Fig title="Input: dòng NAV tại con trỏ" note={nav ? `${nav.rows.length} cột; tô vàng: ${NAV_USED.length} cột prep đọc` : undefined} size="fill">
             {nav ? <FieldTable sec={nav} mark={NAV_USED} /> : <Loading />}
           </Fig>
-          <Fig title="Ra: egomotion trên trục của clip" note="mét, gốc tại vị trí đầu" ar={AR.square} maxW={420}>
+          <Fig title="Output: egomotion trên trục của clip" note="mét, gốc tại vị trí đầu" ar={AR.square} maxW={420}>
             <PathPlot xs={tl.ego.x} ys={tl.ego.y} ts={tl.ego.t} t={t} />
           </Fig>
-          <Fig title="Ra: dòng egomotion tại con trỏ" note="dòng nghiêng: tính thêm, không có trong file" size="fill">
+          <Fig title="Output: dòng egomotion tại con trỏ" note="dòng nghiêng: tính thêm, không có trong file" size="fill">
             {ego ? <FieldTable sec={ego} /> : <Loading />}
           </Fig>
           <Fig title="Hướng xe so với đầu clip" note="độ, quay trái là dương" size="wide">
@@ -369,7 +369,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!tl || !ctx.cameras) return <Loading />;
       return (
         <div className="figs">
-          <Fig title="Ra: các đoạn lỗi" note="đỏ: mất frame / định vị kém / tốc độ lệch; mẫu lái và keyframe chạm đoạn lỗi sẽ bị loại" ar={AR.quality}>
+          <Fig title="Output: các đoạn lỗi" note="đỏ: mất frame / định vị kém / tốc độ lệch; mẫu lái và keyframe chạm đoạn lỗi sẽ bị loại" ar={AR.quality}>
             <QualityChart tl={tl} cameras={Object.keys(ctx.cameras.frame_t)} t={t} onSeek={ctx.onSeek} />
           </Fig>
           <Fig title={ATTR} size="fill">
@@ -383,18 +383,18 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       const hot = cutInIds(tl);
       return (
         <div className="figs">
-          <Fig title="Vào: ảnh CAM_P_F; ra: box từng xe" note="số sau tên là khoảng cách ngang tới tâm làn ego (+ trái, − phải)" ar={AR.frame}>
+          <Fig title="Input: ảnh CAM_P_F; output: box từng xe" note="số sau tên là khoảng cách ngang tới tâm làn ego (+ trái, − phải)" ar={AR.frame}>
             <FrameView clip={clip} frameT={tl.frame_t} t={t} tracks={ctx.tracks.tracks} hot={hot} />
           </Fig>
-          <Fig title="Ra: các xe ở frame này (tracks.csv)" note={hot.size ? "dòng xanh: xe bị gắn tag cut-in" : undefined} size="fill">
+          <Fig title="Output: các xe ở frame này (tracks.csv)" note={hot.size ? "dòng xanh: xe bị gắn tag cut-in" : undefined} size="fill">
             <CarsTable tl={tl} tracks={ctx.tracks} t={t} />
             <p className="fill-sub">
-              <b>Ra: tag cut-in (tags.jsonl)</b> bấm một dòng để tới lúc bắt đầu
+              <b>Output: tag cut-in (tags.jsonl)</b> bấm một dòng để tới lúc bắt đầu
             </p>
             <TagsTable tl={tl} onSeek={ctx.onSeek} />
           </Fig>
           <Fig
-            title="Ra: khoảng cách ngang từng xe theo thời gian"
+            title="Output: khoảng cách ngang từng xe theo thời gian"
             note={hot.size ? "đường xanh đậm: xe bị gắn tag cut-in; dải vàng: làn ego theo vạch sơn" : "dải vàng: làn ego theo vạch sơn; không xe nào đi vào dải này nên không có tag cut-in"}
             size="wide"
           >
@@ -409,13 +409,13 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       const lat = tl.meta_action.filter((m) => m.tag.startsWith("ego.lat."));
       return (
         <div className="figs">
-          <Fig title="Vào: tốc độ → ra: đoạn hành vi dọc" note="cắt đoạn khi gia tốc vượt ±0.1 hoặc ±1.25 m/s²" size="wide">
+          <Fig title="Input: tốc độ → output: đoạn hành vi dọc" note="cắt đoạn khi gia tốc vượt ±0.1 hoặc ±1.25 m/s²" size="wide">
             <SeriesPlot ts={tl.speed.t} vs={tl.speed.v} t={t} onSeek={ctx.onSeek} unit="m/s" lanes={[{ label: "hành vi dọc", bands: metaBands(long) }]} />
           </Fig>
-          <Fig title="Vào: hướng xe → ra: đoạn hành vi ngang" note="cắt đoạn khi tốc độ đổi hướng vượt ngưỡng" size="wide">
+          <Fig title="Input: hướng xe → output: đoạn hành vi ngang" note="cắt đoạn khi tốc độ đổi hướng vượt ngưỡng" size="wide">
             <SeriesPlot ts={tl.ego.t} vs={tl.ego.heading_deg} t={t} onSeek={ctx.onSeek} unit="độ" lanes={[{ label: "hành vi ngang", bands: metaBands(lat) }]} />
           </Fig>
-          <Fig title="Ra: các đoạn" note="dòng xanh: đoạn chứa con trỏ; bấm một dòng để tới đầu đoạn" size="wide">
+          <Fig title="Output: các đoạn" note="dòng xanh: đoạn chứa con trỏ; bấm một dòng để tới đầu đoạn" size="wide">
             <SegmentsTable tl={tl} t={t} onSeek={ctx.onSeek} />
           </Fig>
         </div>
@@ -434,7 +434,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       return (
         <div className="figs">
           <Fig
-            title="Vào: đầu mỗi đoạn và mỗi cut-in → ra: keyframe"
+            title="Input: đầu mỗi đoạn và mỗi cut-in → output: keyframe"
             note={`vạch xanh: dùng; vạch đứt: bị loại; phần mờ: ngoài vùng hợp lệ ${tl.window[0].toFixed(1)}–${tl.window[1].toFixed(1)} s (cần 2 s trước, 6 s sau)`}
             size="wide"
           >
@@ -451,7 +451,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
               ]}
             />
           </Fig>
-          <Fig title={`Ra: các mốc (${tl.keyframes_source === "run" ? "keyframes.json của lần chạy" : "tính lại, chưa có lần chạy"})`} note="bấm một dòng để đưa con trỏ tới mốc" size="wide">
+          <Fig title={`Output: các mốc (${tl.keyframes_source === "run" ? "keyframes.json của lần chạy" : "tính lại, chưa có lần chạy"})`} note="bấm một dòng để đưa con trỏ tới mốc" size="wide">
             <KeyframesTable tl={tl} onSeek={ctx.onSeek} />
           </Fig>
         </div>
@@ -461,7 +461,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!ctx.t0s || !tl) return <Loading />;
       return (
         <div className="figs">
-          <Fig title="Vào: t0 cách nhau 0.1 s; ra: t0 hợp lệ hoặc lý do bị loại" note={`${t0Counts(ctx.t0s)}. Quỹ đạo chỉ cần nằm trong egomotion (có trước cả lúc camera ghi), còn 4 ảnh phải nằm trong lúc camera ghi; kéo con trỏ để xem cửa sổ từng t0`} size="wide">
+          <Fig title="Input: t0 cách nhau 0.1 s; output: t0 hợp lệ hoặc lý do bị loại" note={`${t0Counts(ctx.t0s)}. Quỹ đạo chỉ cần nằm trong egomotion (có trước cả lúc camera ghi), còn 4 ảnh phải nằm trong lúc camera ghi; kéo con trỏ để xem cửa sổ từng t0`} size="wide">
             <T0Strip r={ctx.t0s} tl={tl} t={t} onSeek={ctx.onSeek} />
           </Fig>
         </div>
@@ -471,7 +471,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
         <OnSample ctx={ctx}>
           {(s) => (
             <div className="figs">
-              <Fig title="Ra: 80 mốc quỹ đạo và 4 mốc ảnh quanh t0" note={`${t0Note(s)}; hàng trên cùng: các dòng egomotion thật (~100 dòng/giây)`} size="wide">
+              <Fig title="Output: 80 mốc quỹ đạo và 4 mốc ảnh quanh t0" note={`${t0Note(s)}; hàng trên cùng: các dòng egomotion thật (~100 dòng/giây)`} size="wide">
                 <TimeTicks from={s.t0_us / 1e6 - 1.7} to={s.t0_us / 1e6 + 6.6} t0={s.t0_us / 1e6} rows={sampleRows(s)} />
               </Fig>
             </div>
@@ -499,14 +499,14 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
           {(s) => (
             <div className="figs">
               {tl && (
-                <Fig title="Vào: vị trí ENU (bắc ↑)" note="đoạn đậm: cửa sổ quỹ đạo của t0" ar={AR.square} maxW={400}>
+                <Fig title="Input: vị trí ENU (bắc ↑)" note="đoạn đậm: cửa sổ quỹ đạo của t0" ar={AR.square} maxW={400}>
                   <PathPlot xs={tl.ego.x} ys={tl.ego.y} ts={tl.ego.t} t={s.t0_us / 1e6} span={[s.t0_us / 1e6 - 1.5, s.t0_us / 1e6 + 6.4]} />
                 </Fig>
               )}
-              <Fig title="Ra: hệ xe lúc t0 (mũi xe ↑)" note={t0Note(s)} ar={AR.square} maxW={400}>
+              <Fig title="Output: hệ xe lúc t0 (mũi xe ↑)" note={t0Note(s)} ar={AR.square} maxW={400}>
                 <TrajPlot s={s} />
               </Fig>
-              <Fig title="Ra: vài mốc của quỹ đạo" note="dòng xanh: t0, gốc (0, 0)" size="fill">
+              <Fig title="Output: vài mốc của quỹ đạo" note="dòng xanh: t0, gốc (0, 0)" size="fill">
                 <PoseTable s={s} />
               </Fig>
             </div>
@@ -519,7 +519,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
           {(s) => (
             <div className="figs">
               <Fig
-                title="Ra: 8 camera × 4 ảnh, mỗi ảnh là frame mới nhất không sau mốc"
+                title="Output: 8 camera × 4 ảnh, mỗi ảnh là frame mới nhất không sau mốc"
                 note={`${t0Note(s)}; số dưới ảnh: frame và độ lệch so với mốc (đỏ khi lệch hơn 1 frame); camera_tmin ${(s.camera_tmin / 1e6).toFixed(3)} s, ego_t0_relative ${s.ego_t0_relative.toFixed(3)} s`}
                 size="wide"
               >
@@ -534,7 +534,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
         <OnSample ctx={ctx}>
           {(s) => (
             <div className="figs">
-              <Fig title="Ra: một mẫu B, cùng khoá với load_physical_aiavdataset của Alpamayo 2" note={`${t0Note(s)}; image_frames đọc từ JPG lúc tạo mẫu nên không hiện giá trị`} size="wide">
+              <Fig title="Output: một mẫu B, cùng khoá với load_physical_aiavdataset của Alpamayo 2" note={`${t0Note(s)}; image_frames đọc từ JPG lúc tạo mẫu nên không hiện giá trị`} size="wide">
                 <KeysTable s={s} />
               </Fig>
             </div>
@@ -546,10 +546,10 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
         <OnKeyframe ctx={ctx}>
           {(d, tl) => (
             <div className="figs">
-              <Fig title="Ra: 16 ảnh VLM thấy, 2 ảnh mỗi giây" note="dưới mỗi ảnh: meta-action và tốc độ dọc mà prompt ghi cho ảnh đó; viền vàng: keyframe; viền xanh: ảnh tại con trỏ" size="wide">
+              <Fig title="Output: 16 ảnh VLM thấy, 2 ảnh mỗi giây" note="dưới mỗi ảnh: meta-action và tốc độ dọc mà prompt ghi cho ảnh đó; viền vàng: keyframe; viền xanh: ảnh tại con trỏ" size="wide">
                 <Window16 clip={clip} frames={d.label?.frames ?? []} kf={d.t_us} t={t} tl={tl} onSeek={ctx.onSeek} lateral={Boolean(d.label?.extra.feed_lateral_meta_action)} prompt={d.label?.prompt} />
               </Fig>
-              <Fig title="Ra: 8 tin nhắn gửi VLM" note="bấm một dòng để xem nguyên văn; tin nhắn ảnh chỉ ghi tên file" size="wide">
+              <Fig title="Output: 8 tin nhắn gửi VLM" note="bấm một dòng để xem nguyên văn; tin nhắn ảnh chỉ ghi tên file" size="wide">
                 {d.label ? <PromptView prompt={d.label.prompt} /> : <p className="muted">Keyframe này chưa có nhãn.</p>}
               </Fig>
             </div>
@@ -564,18 +564,18 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
               <Fig title="Ảnh CAM_P_F tại con trỏ" note="bấm Xem lại 8 s ở bước Người duyệt để phát cả cửa sổ" ar={AR.frame} maxW={760}>
                 <FrameView clip={clip} frameT={tl.frame_t} t={t} />
               </Fig>
-              <Fig title="Ra: câu CoC (cot_<t>.yaml)" size="fill">
+              <Fig title="Output: câu CoC (cot_<t>.yaml)" size="fill">
                 <CocCard detail={d} />
                 {d.label && (
                   <>
                     <p className="fill-sub">
-                      <b>Vào: 8 tin nhắn VLM đọc</b> bấm một dòng để xem nguyên văn
+                      <b>Input: 8 tin nhắn VLM đọc</b> bấm một dòng để xem nguyên văn
                     </p>
                     <PromptView prompt={d.label.prompt} />
                   </>
                 )}
               </Fig>
-              <Fig title="Vào: 16 ảnh đã gửi" note="bấm ảnh để dời con trỏ" size="wide">
+              <Fig title="Input: 16 ảnh đã gửi" note="bấm ảnh để dời con trỏ" size="wide">
                 <Window16 clip={clip} frames={d.label?.frames ?? []} kf={d.t_us} t={t} tl={tl} onSeek={ctx.onSeek} compact />
               </Fig>
             </div>
@@ -587,7 +587,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
         <OnKeyframe ctx={ctx}>
           {(d) => (
             <div className="figs">
-              <Fig title="Ra: 3 lượt VLM tự chấm câu CoC" note={`câu: "${d.label?.coc ?? ""}"`} size="wide">
+              <Fig title="Output: 3 lượt VLM tự chấm câu CoC" note={`câu: "${d.label?.coc ?? ""}"`} size="wide">
                 <StagesView clip={clip} detail={d} onSeek={ctx.onSeek} />
               </Fig>
             </div>
@@ -647,7 +647,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!ctx.run) return <p className="muted">Clip này chưa có lần chạy VLM nào.</p>;
       return (
         <div className="figs">
-          <Fig title="Ra: nhãn của clip, ghép theo keyframe" note="L1–L3: điểm thấp nhất mỗi lượt (đỏ: dưới 0.70; rê chuột để đọc giải thích); bấm một dòng để chọn keyframe cho bước 2–3" size="wide">
+          <Fig title="Output: nhãn của clip, ghép theo keyframe" note="L1–L3: điểm thấp nhất mỗi lượt (đỏ: dưới 0.70; rê chuột để đọc giải thích); bấm một dòng để chọn keyframe cho bước 2–3" size="wide">
             {ctx.labels ? <LabelsTable items={ctx.labels.items} kf={ctx.kf} onPick={ctx.onKf} /> : <Loading />}
           </Fig>
         </div>
@@ -665,10 +665,10 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
             </p>
           ) : (
             <div className="figs">
-              <Fig title="Ra: quỹ đạo của mẫu" note={`t0 = keyframe ${(ctx.sampleKf.t0_us / 1e6).toFixed(2)} s; giống hệt mẫu B lấy tại t0 này`} ar={AR.square} maxW={420}>
+              <Fig title="Output: quỹ đạo của mẫu" note={`t0 = keyframe ${(ctx.sampleKf.t0_us / 1e6).toFixed(2)} s; giống hệt mẫu B lấy tại t0 này`} ar={AR.square} maxW={420}>
                 <TrajPlot s={ctx.sampleKf} />
               </Fig>
-              <Fig title="Ra: 8 camera × 4 ảnh" note="mẫu C chỉ ghi chỉ số frame và đường dẫn JPG, không chép ảnh" size="fill">
+              <Fig title="Output: 8 camera × 4 ảnh" note="mẫu C chỉ ghi chỉ số frame và đường dẫn JPG, không chép ảnh" size="fill">
                 <SampleImages clip={clip} s={ctx.sampleKf} onSeek={ctx.onSeek} />
               </Fig>
             </div>
@@ -680,14 +680,14 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
         <OnSampleC ctx={ctx}>
           {(s) => (
             <div className="figs">
-              <Fig title="Ra: phần lý do của mẫu C" note="cot là câu của VLM, không bị thay; kết quả duyệt nằm ở human_review" size="fill">
+              <Fig title="Output: phần lý do của mẫu C" note="cot là câu của VLM, không bị thay; kết quả duyệt nằm ở human_review" size="fill">
                 <SampleCCard s={s} />
               </Fig>
-              <Fig title="Vào: quỹ đạo của mẫu B" note="action tính từ quỹ đạo này" ar={AR.square} maxW={360}>
+              <Fig title="Input: quỹ đạo của mẫu B" note="action tính từ quỹ đạo này" ar={AR.square} maxW={360}>
                 <TrajPlot s={s} />
               </Fig>
               <ActionFigs s={s} ctx={ctx} />
-              <Fig title="Ra: các mảng trong .npz" size="wide">
+              <Fig title="Output: các mảng trong .npz" size="wide">
                 <ArraysTable s={s} />
               </Fig>
             </div>
@@ -697,7 +697,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
     case null:
       return null;
     default:
-      return <p className="muted pending">Hình của bước này đang làm (lượt sau): xem tạm phần Vào / Ra ở trên.</p>;
+      return <p className="muted pending">Hình của bước này đang làm (lượt sau): xem tạm phần Input / Output ở trên.</p>;
   }
 }
 

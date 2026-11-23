@@ -39,6 +39,7 @@ export type Step = {
   todo: boolean;
   added: boolean;
   how: How | null;
+  why: string | null; // purpose of the step, one line
 };
 
 export type NodeKind = "data" | "process" | "todo";

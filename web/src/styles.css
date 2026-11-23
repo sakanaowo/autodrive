@@ -2134,3 +2134,15 @@ main {
 .iosrc:hover {
   text-decoration: underline;
 }
+/* purpose line above the step card */
+.stepcard .why {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--joint-2);
+  font-size: 14px;
+}
+.stepcard .why b {
+  margin-right: 6px;
+  font: 600 13px var(--cond);
+  color: var(--asphalt-2);
+}

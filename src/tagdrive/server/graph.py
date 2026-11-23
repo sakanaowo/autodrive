@@ -361,7 +361,7 @@ A_TO_C = (
               "src/tagdrive/coc/prompts/stage1_evidence.py, stage2_behavior.py, stage3_causal.py"))),
     Step("6", "Người duyệt", "Người xem ảnh, tracker, câu và điểm rồi ghi đúng / sai / chưa chắc.",
          (Io("ảnh", "front"), Io("tracker", "tracks"), Io("câu CoC", "coc"), Io("điểm 3 lượt", "validation")),
-         (Io("review.yaml", "review"),), ("b_to_c.3",), "review", added=True,
+         (Io("review.yaml", "review"),), ("b_to_c.1", "b_to_c.3"), "review", added=True,
          how=How((
              "Chọn một keyframe; bấm Xem lại 8 s để phát cửa sổ VLM đã thấy, kèm box của tracker.",
              "Đọc câu CoC và điểm 3 lượt, rồi chọn Đúng / Sai / Chưa chắc (phím 1 / 2 / 3). Ghi chú và câu sửa là "
@@ -373,12 +373,13 @@ A_TO_C = (
 )
 
 B_TO_C = (
-    Step("1", "Đọc nhãn", "Ghép câu CoC với điểm 3 lượt theo (clip, keyframe); chưa lọc theo điểm.",
-         (Io("cot_*.yaml", "coc"), Io("coc_eval_stage1..3.json", "validation")),
-         (Io("danh sách (clip, keyframe, câu, điểm)", "labels"),), ("b_to_c.2",), "labels",
+    Step("1", "Đọc nhãn", "Ghép câu CoC, điểm 3 lượt và kết quả người duyệt theo (clip, keyframe); chưa lọc theo điểm.",
+         (Io("cot_*.yaml", "coc"), Io("coc_eval_stage1..3.json", "validation"), Io("review.yaml", "review")),
+         (Io("danh sách (clip, keyframe, câu, điểm, kết quả duyệt)", "labels"),), ("b_to_c.2",), "labels",
          how=How((
              "Với mỗi keyframe có nhãn trong lần chạy: đọc câu CoC từ `cot_<t_us>.yaml`.",
              "Lấy kết quả 3 lượt kiểm tra cùng khoá `<clip>_<t_us>` trong `coc_eval_stage1..3.json`.",
+             "Lấy kết quả người duyệt của keyframe trong `review.yaml` (nếu đã duyệt).",
              "Chưa bỏ câu nào theo điểm: điểm và kết quả duyệt đi kèm mẫu để bên train tự lọc.",
          ), (), ("src/tagdrive/coc/pipeline.py: run_clip", "src/tagdrive/server/results.py: labels"))),
     Step("2", "Mẫu lái tại keyframe", "Chạy lại A → B với t0 = keyframe.",
@@ -459,12 +460,41 @@ def resolve(ref: str) -> tuple[Node, Step | None]:
     return n, next(s for s in n.steps if s.no == no)
 
 
+# Why each step exists, one line, shown above the step card ("Mục đích"); key "<node>.<step>"
+WHY = {
+    "prep.1": "Mỗi cảm biến ghi theo đồng hồ riêng; cần một trục thời gian chung để ghép ảnh, NAV, LiDAR đúng lúc.",
+    "prep.2": "Để tìm nhanh ảnh của một camera tại một thời điểm, mà không phải chép hay nén lại ảnh.",
+    "prep.3": "Để biết camera, LiDAR, NAV đặt ở đâu trên xe, nhờ đó đổi được giữa ảnh, mặt đường và toạ độ xe.",
+    "prep.4": "Quỹ đạo xe (vị trí theo mét + hướng) là thứ model học dự đoán; NAV thô chỉ có lat/lon, góc, giờ GPS.",
+    "prep.5": "Để các bước sau tránh lấy mẫu ở chỗ dữ liệu hỏng (mất ảnh, định vị kém).",
+    "a_to_b.1": "Mỗi t0 có thể thành một mẫu train; quét dày để lấy được nhiều mẫu từ một clip.",
+    "a_to_b.2": "Bỏ những t0 thiếu dữ liệu hoặc chạm chỗ hỏng, để không sinh mẫu thiếu hay sai.",
+    "a_to_b.3": "Cố định các thời điểm cần quỹ đạo và ảnh, đúng cấu hình của Alpamayo 2 (1.5 s trước, 6.4 s sau).",
+    "a_to_b.4": "NAV ghi ~100 lần/giây, không trùng mốc 0.1 s; cần vị trí và hướng đúng tại từng mốc.",
+    "a_to_b.5": "Model học trong hệ toạ độ của chính xe (phía trước, bên trái), không phụ thuộc xe đang ở đâu trên bản đồ.",
+    "a_to_b.6": "Cho model thấy cảnh xung quanh ngay trước t0, mà không lộ ảnh của tương lai.",
+    "a_to_b.7": "Ảnh lệch mốc vài chục ms; ghi thời điểm thật để khớp ảnh với quỹ đạo.",
+    "a_to_b.8": "Để mẫu dùng được ngay với code nạp dữ liệu của Alpamayo, không phải sửa.",
+    "a_to_c.0": "Chỉ clip có quyết định lái rõ ràng (vd có xe cắt vào) mới có nguyên nhân để giải thích; clip nhàm chán bỏ qua.",
+    "a_to_c.1": "Biết xe mình làm gì và lúc nào (tăng tốc, phanh, rẽ), để tìm các thời điểm xe ra quyết định.",
+    "a_to_c.2": "Chọn đúng khoảnh khắc ra quyết định để hỏi VLM \"vì sao\"; mỗi keyframe sau này thành một mẫu C.",
+    "a_to_c.3": "VLM cần thấy trước và sau quyết định, kèm số liệu của xe, mới giải thích đúng được.",
+    "a_to_c.4": "Viết câu giải thích (CoC) tự động thay cho người viết tay.",
+    "a_to_c.5": "VLM có thể bịa; VLM tự chấm lại để có thêm tín hiệu cho người duyệt (không thay người duyệt).",
+    "a_to_c.6": "Máy không biết câu đúng hay sai; người xác nhận để dữ liệu train đáng tin.",
+    "b_to_c.1": "Gom mọi thông tin của một nhãn (câu, điểm, nguồn) vào một chỗ trước khi ghép với mẫu lái.",
+    "b_to_c.2": "Câu CoC giải thích đúng khoảnh khắc keyframe, nên mẫu lái phải lấy đúng tại đó.",
+    "b_to_c.3": "Tạo mẫu đủ ba phần cho bên train: thấy gì (ảnh, quỹ đạo), vì sao (CoC), làm gì (action).",
+    "b_to_c.4": "Model VLA học từ hội thoại đã tách token; bên train làm khi có tokenizer của model.",
+}
+
+
 def graph_dict() -> dict:
     """JSON-ready graph: nodes with their inputs/outputs (from edges) and steps."""
     nodes = []
     for n in NODES:
         d = asdict(n)
-        d["steps"] = [asdict(s) for s in n.steps]
+        d["steps"] = [{**asdict(s), "why": WHY.get(f"{n.id}.{s.no}")} for s in n.steps]
         d["inputs"] = [e.source for e in EDGES if e.target == n.id]
         d["outputs"] = [e.target for e in EDGES if e.source == n.id]
         nodes.append(d)

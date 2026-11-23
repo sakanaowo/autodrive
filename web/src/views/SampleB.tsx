@@ -1,29 +1,47 @@
 // A -> B on one clip: which t0 give a driving sample, the times a sample is built from, its trajectory in
 // the vehicle frame at t0, its 8 x 4 images, and its keys.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, frameUrl, type SampleB, type SampleKey, type T0s, type Timeline as TL } from "../api";
 import { SeriesPlot, type Band } from "./Plots";
 
 type ValidB = Extract<SampleB, { valid: true }>;
 
-/** Sample at t0, refetched when the cursor stops moving. */
+const SAMPLE_GAP_MS = 200; // at most 5 sample fetches per second, also while the player moves the cursor
+
+/**
+ * Sample at t0. Throttled, not debounced: while the cursor keeps moving (player) a fetch still goes out every
+ * SAMPLE_GAP_MS for the latest t0, and the last sample stays until the next one arrives. Late answers to
+ * older requests are dropped.
+ */
 export function useSampleB(clip: string, t0_us: number | null): SampleB | null {
-  const [data, setData] = useState<SampleB | null>(null);
+  const [data, setData] = useState<{ clip: string; s: SampleB } | null>(null);
+  const want = useRef(t0_us);
+  want.current = t0_us;
+  const timer = useRef<number | null>(null);
+  const last = useRef(0);
+  const seq = useRef(0);
   useEffect(() => {
-    if (t0_us === null) return;
-    let alive = true;
-    const timer = setTimeout(() => {
+    if (t0_us === null || timer.current !== null) return; // a scheduled fetch will take the latest t0
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      last.current = performance.now();
+      const t = want.current;
+      if (t === null) return;
+      const id = ++seq.current;
       api
-        .sampleB(clip, t0_us)
-        .then((d) => alive && setData(d))
-        .catch(() => alive && setData(null));
-    }, 120);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
+        .sampleB(clip, t)
+        .then((s) => id === seq.current && setData({ clip, s }))
+        .catch(() => id === seq.current && setData(null));
+    }, Math.max(0, SAMPLE_GAP_MS - (performance.now() - last.current)));
   }, [clip, t0_us]);
-  return data;
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+      timer.current = null;
+    },
+    [clip],
+  );
+  return data && data.clip === clip ? data.s : null;
 }
 
 /** t0 = cursor on the 0.1 s grid. */

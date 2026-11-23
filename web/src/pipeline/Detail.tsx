@@ -84,9 +84,14 @@ function StepCard({ graph, node, step, ctx, run, onSelect, onNote }: CardProps) 
   const t = ctx.t.toFixed(2);
   return (
     <div className={`stepcard${step.todo ? " todo" : ""}`}>
+      {step.why && (
+        <p className="why">
+          <b>Mục đích</b> {step.why}
+        </p>
+      )}
       <div className="io4">
         <div className="io-col">
-          <h4>Vào</h4>
+          <h4>Input</h4>
           <IoList items={step.inputs} side="in" pop={pop} toggle={toggle} graph={graph} here={node.id} onSelect={onSelect} from={(io) => producer(graph, `${node.id}.${step.no}`, io)} />
         </div>
         <div className="io-arrow" aria-hidden="true">
@@ -103,7 +108,7 @@ function StepCard({ graph, node, step, ctx, run, onSelect, onNote }: CardProps) 
           →
         </div>
         <div className="io-col">
-          <h4>Ra</h4>
+          <h4>Output</h4>
           <IoList items={step.outputs} side="out" pop={pop} toggle={toggle} graph={graph} onSelect={onSelect} />
           {step.todo && <p className="io-stat">bên train làm</p>}
         </div>

@@ -170,7 +170,8 @@ export function PipelinePage({ clip, run, node, step, t, kf, onSelect, onSeek, o
     onSaved,
     play: startPlay,
     t0s: t0s.data,
-    sampleB: sampleB && sampleB.t0_us === t0Of(cur) ? sampleB : null,
+    // the last sample stays while the next one loads (player): it names its own t0
+    sampleB,
     labels: labels.data,
     sampleKf: sampleKf && sampleKf.t0_us === kfSel ? sampleKf : null,
     sampleC: sampleC.data && sampleC.data.clip_id === clip ? sampleC.data : null,
