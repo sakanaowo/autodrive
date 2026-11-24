@@ -31,7 +31,13 @@ from .egomotion import interpolate
 
 
 class InvalidSample(ValueError):
-    pass
+    """Why a t0 gives no sample. `kind`: trajectory_window, image_window, or the quality interval kind
+    (camera_gap, nav_poor, speed_mismatch); `camera` for image_window and camera_gap."""
+
+    def __init__(self, msg: str, kind: str | None = None, camera: str | None = None):
+        super().__init__(msg)
+        self.kind = kind
+        self.camera = camera
 
 
 def to_t0_frame(xyz: np.ndarray, rot: Rotation, i0: int) -> tuple[np.ndarray, np.ndarray]:
@@ -79,17 +85,18 @@ class PreparedClip:
         """Raise InvalidSample with the reason when t0 cannot give a sample."""
         hist, fut, img = self._times(t0_us, num_history_steps, num_future_steps, time_step, num_frames)
         if hist[0] < self.ego_t[0] or fut[-1] > self.ego_t[-1]:
-            raise InvalidSample(f"t0 {t0_us} us: trajectory window outside egomotion")
+            raise InvalidSample(f"t0 {t0_us} us: trajectory window outside egomotion", "trajectory_window")
         for cam in cameras:
             ft = self.frame_t[cam]
             if img[0] < ft[0] or img[-1] > ft[-1]:
-                raise InvalidSample(f"t0 {t0_us} us: image window outside {cam} camera frames")
+                raise InvalidSample(f"t0 {t0_us} us: image window outside {cam} camera frames", "image_window", cam)
         motion = [iv for iv in self.intervals if "camera" not in iv]
         gaps = [iv for iv in self.intervals if "camera" in iv]
         for ivs, start, end, cams in [(motion, hist[0], fut[-1], []), (gaps, img[0], img[-1], cameras)]:
             hit = [iv for iv in ivs if quality.overlaps([iv], start, end, cams)]
             if hit:
-                raise InvalidSample(f"t0 {t0_us} us: window touches {hit[0]['kind']} {hit[0]}")
+                raise InvalidSample(f"t0 {t0_us} us: window touches {hit[0]['kind']} {hit[0]}", hit[0]["kind"],
+                                    hit[0].get("camera"))
 
     def valid_t0s(self, step_us: int = 100_000, cameras: list[str] | None = None, **window) -> np.ndarray:
         cameras = cameras or self.cameras

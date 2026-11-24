@@ -46,6 +46,18 @@ python scripts/run_coc_pipeline.py ../data/processed/<clip> [...] --out ../data/
 
 Cut-in tags come from `outputs/cut_in/<clip_id>/tags.jsonl` (`scripts/run_cut_in.py`). Prompts (copied, editable): `src/tagdrive/coc/prompts/`. Sample format and what the training side still has to do: `docs/training_handoff.md`. Design and results: `docs/ai/*/2026-11-18-feature-vf-coc-pipeline.md`.
 
+## Web UI (`tagdrive.server` + `web/`)
+
+Local web app that draws the real data of every pipeline step on one clip (raw sensors, standard clip, A → B driving samples, A → C keyframes / VLM labels / validation, B → C samples), lets a person review each CoC label (writes `<run>/review.yaml`), rebuilds the C samples offline, and shows a results page per run (verdicts, API cost, VLM self-scores against verdicts, VLM / cut-in tracker disagreements). Never calls OpenAI; listens on 127.0.0.1 only.
+
+```bash
+pip install -e ".[ui,prep,coc]"
+cd web && npm ci && npm run build && cd ..   # once, and after changing web/src
+python scripts/serve_ui.py                   # http://127.0.0.1:8000, data paths in configs/ui.yaml
+```
+
+Frontend development: `npm run dev` in `web/` (http://127.0.0.1:5173, `/api` proxied to port 8000). Restart `serve_ui.py` after changing Python code. Design, decisions and test results: `docs/ai/*/2026-11-19-feature-review-ui.md`.
+
 ## Taggers
 
 - `scripts/run_cut_in.py`: cut-in tags from one camera (detection + tracking + rules in metres).
