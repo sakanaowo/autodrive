@@ -132,6 +132,8 @@ function ActionFigs({ s, ctx }: { s: SampleC; ctx: Ctx }) {
 }
 
 /** "193 hợp lệ, 3 thiếu ảnh CAM_P_B, ..." */
+const span = ([a, b]: number[]) => `${a.toFixed(1)} → ${b.toFixed(1)} s`;
+
 function t0Counts(r: T0s): string {
   const by = new Map<string, number>();
   r.status.forEach((s, i) => {
@@ -461,7 +463,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!ctx.t0s || !tl) return <Loading />;
       return (
         <div className="figs">
-          <Fig title="Input: t0 cách nhau 0.1 s; output: t0 hợp lệ hoặc lý do bị loại" note={`${t0Counts(ctx.t0s)}. Quỹ đạo chỉ cần nằm trong egomotion (có trước cả lúc camera ghi), còn 4 ảnh phải nằm trong lúc camera ghi; kéo con trỏ để xem cửa sổ từng t0`} size="wide">
+          <Fig title="Input: t0 cách nhau 0.1 s; output: t0 hợp lệ hoặc lý do bị loại" note={`${t0Counts(ctx.t0s)}. Bỏ t0 khi (1) cửa sổ quỹ đạo ra ngoài egomotion (${span(ctx.t0s.ego_span_s)}), (2) cửa sổ ảnh ra ngoài lúc camera ghi (${span(ctx.t0s.camera_span_s)}), hoặc (3) một cửa sổ chạm đoạn lỗi. Cửa sổ làm t0 bị loại tô đỏ; kéo con trỏ để xem từng t0`} size="wide">
             <T0Strip r={ctx.t0s} tl={tl} t={t} onSeek={ctx.onSeek} />
           </Fig>
         </div>

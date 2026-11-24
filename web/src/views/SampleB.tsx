@@ -90,38 +90,67 @@ function runs(r: T0s, keep: (s: string) => boolean): Band[] {
   return out;
 }
 
-/** Valid / rejected t0 over the clip, the flagged intervals, and the windows of the t0 at the cursor. */
+/** Rule a rejection breaks, numbered as in the sampling note: 1 trajectory window, 2 image window, 3 flagged interval. */
+export function reasonRule(kind: string | null): number | null {
+  if (kind === "trajectory_window") return 1;
+  if (kind === "image_window") return 2;
+  if (kind === "camera_gap" || kind === "nav_poor" || kind === "speed_mismatch") return 3;
+  return null;
+}
+
+const FAIL = "#d0534a";
+
+/** Window [a, b] as bands; with `inside`, the part outside it is red, otherwise all of it is red when `fail`. */
+function windowBands(a: number, b: number, label: string, color: string, fail: boolean, inside?: [number, number]): Band[] {
+  if (!fail) return [{ start_s: a, end_s: b, label, color }];
+  if (!inside) return [{ start_s: a, end_s: b, label, color: FAIL }];
+  const [lo, hi] = inside;
+  const out: Band[] = [];
+  if (a < lo) out.push({ start_s: a, end_s: Math.min(b, lo), label: "ngoài", color: FAIL });
+  if (b > lo && a < hi) out.push({ start_s: Math.max(a, lo), end_s: Math.min(b, hi), label, color });
+  if (b > hi) out.push({ start_s: Math.max(a, hi), end_s: b, label: "ngoài", color: FAIL });
+  return out;
+}
+
+/**
+ * Valid / rejected t0 over the clip, then the two windows of the t0 at the cursor and the flagged intervals
+ * they must not touch. The window that rejects the t0 is red (only its outside part for rules 1 and 2).
+ */
 export function T0Strip({ r, tl, t, onSeek }: { r: T0s; tl: TL; t: number; onSeek: (t: number) => void }) {
   const t0 = t0Of(t) / 1e6;
   const step = r.step_us / 1e6;
   const end = r.t0_us[r.t0_us.length - 1] / 1e6 + step;
   const i = r.t0_us.indexOf(t0Of(t));
-  const ok = i >= 0 && r.status[i] === "ok";
+  const status = r.status[i] ?? null;
+  const ok = i >= 0 && status === "ok";
+  const rule = ok ? null : reasonRule(status);
   const quality: Band[] = tl.quality.map((q) => ({ start_s: q.start_s, end_s: q.end_s, label: reasonName(q.kind, q.camera), color: REASON_COLOR[q.kind] ?? "#c4433a" }));
+  const imageFail = rule === 2 || status === "camera_gap";
+  const trajFail = rule === 1 || (rule === 3 && !imageFail);
   // axis: from the earliest history any t0 can have (inside egomotion) to the last t0
-  const [e0, e1] = r.ego_span_s;
-  const [c0, c1] = r.camera_span_s;
-  const from = Math.max(e0, r.t0_us[0] / 1e6 - 1.5 - 0.1);
+  const from = Math.max(r.ego_span_s[0], r.t0_us[0] / 1e6 - 1.5 - 0.1);
+  const why = ok ? "hợp lệ" : `bị loại (${rule ?? "?"}): ${reasonName(status, r.camera[i] ?? null)}`;
   return (
     <SeriesPlot
       ts={[from, end]}
       t={t}
       onSeek={onSeek}
-      marks={[{ t: t0, ok, label: `t0 ${t0.toFixed(1)} s ${ok ? "hợp lệ" : `bị loại: ${reasonName(r.status[i] ?? null, r.camera[i] ?? null)}`}` }]}
+      marks={[{ t: t0, ok, label: `t0 ${t0.toFixed(1)} s ${why}` }]}
       lanes={[
-        { label: "egomotion có", bands: [{ start_s: e0, end_s: e1, label: `quỹ đạo lấy được (NAV, từ ${e0.toFixed(1)} s)`, color: "#c9d3e8" }] },
-        { label: "ảnh có", bands: [{ start_s: c0, end_s: c1, label: "camera ghi", color: "#f1dc9a" }] },
         { label: "t0 hợp lệ", bands: runs(r, (s) => s === "ok") },
         { label: "t0 bị loại", bands: runs(r, (s) => s !== "ok") },
-        { label: "đoạn lỗi", bands: quality },
         {
-          label: "quỹ đạo của t0",
+          label: "cửa sổ quỹ đạo",
           bands: [
-            { start_s: t0 - 1.5, end_s: t0, label: "quá khứ", color: "#86a4e3" },
-            { start_s: t0, end_s: t0 + 6.4, label: "tương lai 6.4 s", color: "#7dbf95" },
+            ...windowBands(t0 - 1.5, t0, "quá khứ 1.5 s", "#86a4e3", trajFail, rule === 1 ? r.ego_span_s : undefined),
+            ...windowBands(t0, t0 + 6.4, "tương lai 6.4 s", "#7dbf95", trajFail, rule === 1 ? r.ego_span_s : undefined),
           ],
         },
-        { label: "ảnh của t0", bands: [{ start_s: t0 - 0.3, end_s: t0 + 0.02, label: "4 ảnh", color: "#e5b21a" }] },
+        {
+          label: "cửa sổ ảnh",
+          bands: windowBands(t0 - 0.3, t0 + 0.02, "4 ảnh", "#e5b21a", imageFail, rule === 2 ? r.camera_span_s : undefined),
+        },
+        { label: "đoạn lỗi", bands: quality },
       ]}
     />
   );

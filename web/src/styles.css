@@ -881,6 +881,9 @@ main {
   font: 600 11.5px var(--cond);
   fill: var(--data);
 }
+.plot .mk:not(.ok) text {
+  fill: var(--asphalt-3);
+}
 .laneband {
   fill: #f2dc8a;
   opacity: 0.55;
