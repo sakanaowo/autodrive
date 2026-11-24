@@ -1,0 +1,25 @@
+# CoC labeling pipeline (tagdrive.coc). The API key is read from OPENAI_API_KEY only.
+model: gpt-6.1-terra
+reasoning_effort: medium     # tune on the cut-in keyframe first (planning task 6.3)
+max_output_tokens: 25000     # includes reasoning tokens; OpenAI suggests reserving >= 25k
+image_detail: high           # original 1920x1536 JPG, ~3000 tokens per image
+max_retries: 5
+timeout_s: 600
+camera: CAM_P_F
+# autolabeler window: 2 s before the keyframe, 6 s after, one frame every 0.5 s (16 frames)
+history_s: 2.0
+future_s: 6.0
+step_s: 0.5
+# repo leaves lateral meta-actions out of the prompt (only longitudinal; lane needs an HD map).
+# Project choice 2026-11-19: feed them, since VF has no lane group either.
+feed_lateral_meta_action: true
+# merge keyframes starting < 0.5 s after the first of a group (03/03: 6.55 s and 6.70 s gave the same sentence)
+merge_keyframes_s: 0.5
+# USD per 1M tokens (developers.openai.com pricing, checked 2026-11-18).
+# cached_input omitted -> billed at the input price in the estimate. Real cost comes from usage.
+prices:
+  gpt-6.1-terra: {input: 1.0, output: 5.0}
+  gpt-6.2-sol: {input: 2.0, output: 10.0}
+  gpt-6-luna: {input: 0.10, output: 0.50}
+  gpt-6.2-astra: {input: 8.0, output: 40.0}
+  gpt-5.5: {input: 5.0, output: 30.0}

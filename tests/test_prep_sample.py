@@ -138,3 +138,35 @@ def test_default_cameras_are_all(clip):
     s = load_sample(clip, 2_000_000, **SHORT)
     assert s["camera_names"] == ["CAM_P_F", "CAM_P_L"]
     assert len(valid_t0s(clip, **SHORT)) > 0
+
+
+def test_image_index_and_files_point_to_the_loaded_frames(clip):
+    t0 = 2_025_000
+    s = load_sample(clip, t0, cameras=["CAM_P_F", "CAM_P_L"], **SHORT)
+    assert s["image_frame_idx"].shape == (2, 4) and s["image_frame_idx"].dtype == np.int64
+    np.testing.assert_array_equal(s["image_frame_idx"][0], [51, 54, 57, 60])
+    pc = PreparedClip(clip)
+    for c, cam in enumerate(s["camera_names"]):
+        for k in range(4):
+            rel = s["image_files"][c][k]
+            assert rel == f"CAMERA/{cam}/{pc.frame_name[cam][s['image_frame_idx'][c, k]]}"
+            assert (pc.source / rel).is_file()
+    np.testing.assert_array_equal(s["image_frames"][0, 3], pc.read_image("CAM_P_F", 60).transpose(2, 0, 1))
+
+
+def test_without_images_skips_pixels_only(clip):
+    full = load_sample(clip, 2_000_000, cameras=["CAM_P_F"], **SHORT)
+    lite = load_sample(clip, 2_000_000, cameras=["CAM_P_F"], with_images=False, **SHORT)
+    assert "image_frames" not in lite
+    assert set(full) - set(lite) == {"image_frames"}
+    for k, v in lite.items():
+        if isinstance(v, np.ndarray):
+            np.testing.assert_array_equal(v, full[k])
+        else:
+            assert v == full[k], k
+
+
+def test_without_images_does_not_read_jpgs(clip, monkeypatch):
+    pc = PreparedClip(clip)
+    monkeypatch.setattr(pc, "read_image", lambda *a: pytest.fail("read_image called"))
+    pc.sample(2_000_000, cameras=["CAM_P_F"], with_images=False, **SHORT)

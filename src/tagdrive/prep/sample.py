@@ -51,6 +51,7 @@ class PreparedClip:
         self.ego_t = ego["t_us"].to_numpy()
         self.ego_xyz = ego[["x", "y", "z"]].to_numpy()
         self.ego_rot = Rotation.from_quat(ego[["qx", "qy", "qz", "qw"]].to_numpy())
+        self.ego_v = ego[["vx", "vy", "vz"]].to_numpy()  # ENU velocity (m/s)
         self.cameras: list[str] = self.meta["cameras"]
         self.source = Path(self.meta["source_dir"])
         stamps = {cam: pd.read_parquet(self.dir / "camera" / f"{cam}.timestamps.parquet") for cam in self.cameras}
@@ -102,7 +103,10 @@ class PreparedClip:
         return np.array(valid, dtype=np.int64)
 
     def sample(self, t0_us: int, cameras: list[str] | None = None, num_history_steps: int = 16,
-               num_future_steps: int = 64, time_step: float = 0.1, num_frames: int = 4) -> dict[str, Any]:
+               num_future_steps: int = 64, time_step: float = 0.1, num_frames: int = 4,
+               with_images: bool = True) -> dict[str, Any]:
+        """Sample at t0. `image_frame_idx` / `image_files` (relative to `source_dir`) always come with it;
+        `with_images=False` skips reading the JPGs and leaves out `image_frames`."""
         cameras = cameras or self.cameras
         window = dict(num_history_steps=num_history_steps, num_future_steps=num_future_steps,
                       time_step=time_step, num_frames=num_frames)
@@ -112,19 +116,25 @@ class PreparedClip:
         xyz, rot = interpolate(self.ego_t, self.ego_xyz, self.ego_rot, np.concatenate([hist, fut]))
         loc_xyz, loc_rot = to_t0_frame(xyz, rot, i0=num_history_steps - 1)
 
-        frames, abs_t = [], []
+        frames, abs_t, frame_idx = [], [], []
         for cam in cameras:
             ft = self.frame_t[cam]
             idx = np.searchsorted(ft, img, side="right") - 1
-            frames.append(np.stack([self.read_image(cam, int(i)) for i in idx]).transpose(0, 3, 1, 2))
+            if with_images:
+                frames.append(np.stack([self.read_image(cam, int(i)) for i in idx]).transpose(0, 3, 1, 2))
             abs_t.append(ft[idx])
+            frame_idx.append(idx)
         abs_t = np.array(abs_t, dtype=np.int64)
+        frame_idx = np.array(frame_idx, dtype=np.int64)
+        files = [[f"CAMERA/{cam}/{self.frame_name[cam][int(i)]}" for i in row] for cam, row in zip(cameras, frame_idx)]
         camera_tmin = int(abs_t.min())
 
         h = num_history_steps
-        return {
-            "image_frames": np.stack(frames),
+        out = {
+            "image_frames": np.stack(frames) if with_images else None,
             "camera_names": list(cameras),
+            "image_frame_idx": frame_idx,
+            "image_files": files,
             "ego_t0_relative": (t0_us - camera_tmin) * 1e-6,
             "ego_t0_frame_idx": num_frames - 1,
             "ego_history_tvals": np.arange(-num_history_steps + 1, 1, dtype=np.float32) * np.float32(time_step),
@@ -139,6 +149,9 @@ class PreparedClip:
             "t0_us": int(t0_us),
             "clip_id": self.meta["clip_id"],
         }
+        if not with_images:
+            del out["image_frames"]
+        return out
 
 
 def load_sample(clip_dir: str | Path, t0_us: int, cameras: list[str] | None = None, **window) -> dict[str, Any]:
