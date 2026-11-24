@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
-NOTES = "04 - Notes/Dataset"
+NOTES = "04 - Notes/Dataset - deprecated"
 
 # quick views the UI knows how to draw (web/src/pipeline/Preview.tsx)
 PREVIEWS = frozenset({
@@ -416,7 +416,7 @@ NODES: tuple[Node, ...] = (
          "quỹ đạo xe và danh sách đoạn lỗi.", (220, 0), _note("Chuẩn hóa dữ liệu"), steps=PREP),
     Node("clip", "data", "A. Clip chuẩn",
          "Clip đã chuẩn hoá. Mọi quy trình phía sau chỉ đọc từ đây, không đọc clip thô.",
-         (440, 0), _note("A. Clip chuẩn"), "clip"),
+         (440, 0), _note("A. Dữ liệu đã chuẩn hóa"), "clip"),
     Node("a_to_b", "process", "Quy trình A → B",
          "Cắt clip thành nhiều mẫu lái. Mỗi mẫu lấy tại một thời điểm t0: 4 ảnh ngay trước t0 "
          "và quỹ đạo quanh t0, tính theo toạ độ của xe.", (660, 130), _note("Quy trình A -> B"), steps=A_TO_B),
