@@ -26,6 +26,7 @@ from tagdrive.data.calib import camera_calib_from_period
 from tagdrive.data.lidar import project_to_image
 from tagdrive.train.collate import Phase1Collator
 from tagdrive.train.conversation import VF_CAMERAS
+from tagdrive.train.export import resolve
 from tagdrive.train.tokens import TrajTokenizer
 
 PAST, FUTURE, DECODED = "tab:blue", "tab:orange", "tab:green"
@@ -118,7 +119,7 @@ def draw_answer(record, collator, batch, tok: TrajTokenizer, arrays, meta, out: 
     # front camera at t0 with the paths on the road
     ax = fig.add_subplot(gs[1, 0])
     clip = meta["clips"][record["clip_id"]]
-    calib = camera_calib_from_period(json.loads((Path(clip["prepared_dir"]) / "calibration.json").read_text()),
+    calib = camera_calib_from_period(json.loads((resolve(collator.dir, clip["prepared_dir"]) / "calibration.json").read_text()),
                                      "CAM_P_F", 0.0)
     ax.imshow(Image.open(collator.image_roots[record["clip_id"]] / record["images"]["CAM_P_F"][-1]).convert("RGB"))
     for xyz, color, ls, label in [(fx, FUTURE, "-", "future, real (answer)"),

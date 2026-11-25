@@ -1,7 +1,8 @@
 """Phase 1, stage 1 smoke run: QLoRA on Qwen3-VL-8B to predict the 128 future trajectory tokens of a few samples.
 
 Proves the loop runs and the model learns (it is meant to memorise these samples, not to drive). Writes to
-`--out`: `samples.txt` (the sample ids), `loss.csv` (one row per step), `adapter/` (LoRA + new token rows).
+`--out`: `samples.txt` (the sample ids), `loss.csv` (one row per step; `sample` is the line in samples.txt,
+from 0), `adapter/` (LoRA + new token rows). `--dataset` may be a pack from scripts/pack_phase1.py.
 
 Usage: python scripts/train_phase1_stage1.py [--num-samples 16] [--steps 160] [--out ../data/runs/phase1_smoke/stage1]
 """
@@ -18,6 +19,7 @@ import numpy as np
 import torch
 
 from tagdrive.train.collate import Phase1Collator
+from tagdrive.train.export import evenly_spaced
 from tagdrive.train.vlm import load_vlm, save_adapter, to_device, trajectory_loss
 
 
@@ -41,8 +43,7 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
 
     collator = Phase1Collator.from_pretrained(args.dataset, args.processor, args.cameras)
-    picks = np.linspace(0, len(collator.records) - 1, args.num_samples).round().astype(int)
-    records = [collator.records[i] for i in picks]
+    records = evenly_spaced(collator.records, args.num_samples)
     (out / "samples.txt").write_text("".join(f"{r['id']}\n" for r in records))
 
     start = time.time()
@@ -81,9 +82,9 @@ def main() -> None:
             opt.zero_grad(set_to_none=True)
             dt = time.time() - t
             epoch = (step - 1) // len(batches) + 1
-            log.writerow([step, epoch, int(picks[i]), f"{loss.item():.4f}", f"{acc.item():.4f}", f"{dt:.1f}"])
+            log.writerow([step, epoch, i, f"{loss.item():.4f}", f"{acc.item():.4f}", f"{dt:.1f}"])
             f.flush()
-            print(f"step {step:4d}  epoch {epoch:3d}  sample {picks[i]:3d}  loss {loss.item():7.3f}  "
+            print(f"step {step:4d}  epoch {epoch:3d}  sample {i:3d}  loss {loss.item():7.3f}  "
                   f"acc {acc.item():.3f}  {dt:.1f} s  peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB")
 
     save_adapter(model, out / "adapter")

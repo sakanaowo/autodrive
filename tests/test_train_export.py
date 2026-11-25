@@ -8,7 +8,7 @@ from helpers import make_raw_clip
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
 from tagdrive.train.conversation import build_messages, image_items, ordered_cameras
-from tagdrive.train.export import export_phase1, read_samples
+from tagdrive.train.export import evenly_spaced, export_phase1, pack_phase1, read_samples, resolve
 from tagdrive.train.tokens import TrajTokenizer
 
 pytest.importorskip("alpamayo2_super")
@@ -160,3 +160,40 @@ def test_tokens_match_arrays(dataset, tok):
     a = np.load(out / r["arrays"])
     assert tok.encode_future(a["ego_history_xyz"], a["ego_history_rot"], a["ego_future_xyz"],
                              a["ego_future_rot"]).tolist() == r["future_tokens"]
+
+
+# pack
+
+
+def test_evenly_spaced_keeps_ends():
+    records = [{"id": i} for i in range(10)]
+    assert [r["id"] for r in evenly_spaced(records, 4)] == [0, 3, 6, 9]
+    assert len(evenly_spaced(records, 50)) == 10
+
+
+def test_pack_is_self_contained(dataset, tmp_path):
+    import shutil
+
+    out, _, _ = dataset
+    _, records = read_samples(out)
+    ids = [records[0]["id"], records[-1]["id"]]
+    pack = tmp_path / "pack"
+    pack_phase1(out, pack, ids)
+
+    moved = tmp_path / "elsewhere"
+    shutil.move(pack, moved)
+    meta, packed = read_samples(moved)
+    assert [r["id"] for r in packed] == ids and meta["num_samples"] == 2
+    (cid, clip), = meta["clips"].items()
+    assert clip["source_dir"] == f"clips/{cid}" and clip["num_samples"] == 2
+    root = resolve(moved, clip["source_dir"])
+    assert all((root / p).exists() for r in packed for v in r["images"].values() for p in v)
+    assert (resolve(moved, clip["prepared_dir"]) / "calibration.json").exists()
+    np.testing.assert_array_equal(np.load(moved / packed[0]["arrays"])["action"],
+                                  np.load(out / records[0]["arrays"])["action"])
+
+
+def test_pack_rejects_unknown_ids(dataset, tmp_path):
+    out, _, _ = dataset
+    with pytest.raises(KeyError):
+        pack_phase1(out, tmp_path / "pack", ["nope/0"])

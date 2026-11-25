@@ -6,11 +6,15 @@
 
 Images are not copied: paths are relative to the clip's raw folder (`dataset.json` clips.<id>.source_dir).
 Tokens are tokenizer bins without vocabulary offsets; the collate (tagdrive.train.collate) adds them.
+
+`pack_phase1` copies some samples into a self-contained folder (images and calibration under `clips/<clip_id>/`),
+with clip folders relative to the dataset folder, so it can move to another machine as is.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -103,3 +107,49 @@ def read_samples(dataset_dir: str | Path) -> tuple[dict[str, Any], list[dict[str
     with open(d / "samples.jsonl") as f:
         records = [json.loads(line) for line in f if line.strip()]
     return meta, records
+
+
+def resolve(dataset_dir: str | Path, path: str | Path) -> Path:
+    """A clip folder of `dataset.json`: relative paths start at the dataset folder, absolute ones stay."""
+    return Path(dataset_dir) / path
+
+
+def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
+    """`n` records spread evenly over the list, first and last included."""
+    idx = np.linspace(0, len(records) - 1, min(n, len(records))).round().astype(int)
+    return [records[i] for i in idx]
+
+
+def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) -> dict[str, Any]:
+    """Copy the samples `ids` with their arrays, JPGs and calibration. Returns the new dataset.json content."""
+    src = Path(dataset_dir)
+    out = Path(out_dir)
+    meta, records = read_samples(src)
+    by_id = {r["id"]: r for r in records}
+    missing = [i for i in ids if i not in by_id]
+    if missing:
+        raise KeyError(f"not in {src}: {missing}")
+    picked = [by_id[i] for i in ids]
+
+    clips = {}
+    for r in picked:
+        cid = r["clip_id"]
+        clip_out = out / "clips" / cid
+        if cid not in clips:
+            clip = meta["clips"][cid]
+            clip_out.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(resolve(src, clip["prepared_dir"]) / "calibration.json", clip_out)
+            clips[cid] = {**clip, "source_dir": f"clips/{cid}", "prepared_dir": f"clips/{cid}", "num_samples": 0}
+        clips[cid]["num_samples"] += 1
+        source = resolve(src, meta["clips"][cid]["source_dir"])
+        for rel in (p for paths in r["images"].values() for p in paths):
+            (clip_out / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / rel, clip_out / rel)
+        (out / r["arrays"]).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src / r["arrays"], out / r["arrays"])
+
+    with open(out / "samples.jsonl", "w") as f:
+        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in picked)
+    packed = {**meta, "num_samples": len(picked), "clips": clips, "packed_from": str(src.resolve())}
+    (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False))
+    return packed

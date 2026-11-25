@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from .conversation import build_messages
-from .export import read_samples
+from .export import read_samples, resolve
 
 TRAJ_ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_future_xyz", "ego_future_rot", "action")
 
@@ -62,9 +62,9 @@ class Phase1Collator:
         self.tokenizer = processor.tokenizer
         self.ids = traj_ids(self.tokenizer, self.hist_vocab)
         self.cameras = cameras
-        roots = {cid: c["source_dir"] for cid, c in self.meta["clips"].items()}
-        roots.update({k: str(v) for k, v in (image_roots or {}).items()})
-        self.image_roots = {k: Path(v) for k, v in roots.items()}
+        roots = {cid: resolve(self.dir, c["source_dir"]) for cid, c in self.meta["clips"].items()}
+        roots.update({k: Path(v) for k, v in (image_roots or {}).items()})
+        self.image_roots = roots
 
     @classmethod
     def from_pretrained(cls, dataset_dir: str | Path, vlm_path: str, cameras: list[str] | None = None,
