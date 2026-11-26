@@ -43,6 +43,8 @@ class CocConfig:
     feed_lateral_meta_action: bool = False
     # keyframes starting < this after a group's first keyframe are merged (repo keeps all; user 2026-11-19)
     merge_keyframes_s: float = 0.5
+    # False: the repo prompt (one sentence). True: structured CoC sample of the paper (decision, components, trace)
+    structured: bool = False
     prices: dict[str, Price] = field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     @classmethod

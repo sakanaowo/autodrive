@@ -12,7 +12,7 @@ from . import prompts as P
 from .config import CocConfig
 from .keyframes import Keyframe
 from .openai_client import Image, ResponsesClient, Usage
-from .schemas import CoCOutput
+from .schemas import CoCOutput, StructuredCoCOutput
 from .vlm_input import coc_messages
 
 
@@ -43,11 +43,11 @@ def label_keyframe(client: ResponsesClient, clip: PreparedClip, kf: Keyframe, me
                    cfg: CocConfig) -> dict:
     """One CoC call. API errors (incomplete, refusal, parse) propagate: nothing is written for them."""
     messages, frames = coc_messages(clip, kf, meta_tags, cfg)
-    r = client.parse(messages, CoCOutput)
+    r = client.parse(messages, StructuredCoCOutput if cfg.structured else CoCOutput)
     return {
         "event_start_frame": int(round(kf.t_us / 100_000)),
         "event_start_timestamp": int(kf.t_us),
-        "coc_prompt_version": P.coc.PROMPT_VERSION,
+        "coc_prompt_version": P.coc_prompt(cfg.structured).PROMPT_VERSION,
         "final_content": r.parsed.model_dump(),
         "prompt": prompt_log(messages, frames),
         "model_usage": usage_record(r.usage),

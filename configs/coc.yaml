@@ -15,6 +15,9 @@ step_s: 0.5
 feed_lateral_meta_action: true
 # merge keyframes starting < 0.5 s after the first of a group (03/03: 6.55 s and 6.70 s gave the same sentence)
 merge_keyframes_s: 0.5
+# structured CoC sample (paper 4.1): driving decision (Tab. 1) + critical components (Tab. 2) + composed trace.
+# false = repo prompt and schema (one sentence). Project choice 2026-11-26.
+structured: true
 # USD per 1M tokens (developers.openai.com pricing, checked 2026-11-18).
 # cached_input omitted -> billed at the input price in the estimate. Real cost comes from usage.
 prices:
