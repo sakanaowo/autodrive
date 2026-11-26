@@ -6,6 +6,10 @@ frame_label = frame_num, token_layout = camera_ts):
           "output the future trajectory."
   assistant: future trajectory placeholders
 
+With a CoC sentence (phase 2) the prompt asks for the reasoning first ("output the chain-of-thought reasoning of
+the driving process, then output the future trajectory.") and the assistant writes
+<|cot_start|>sentence<|cot_end|> before the future placeholders (alpamayo2 `construct_cot`).
+
 The trajectory parts and prompt come from alpamayo2 `build_conversation`; the image part is written here because
 alpamayo2 names cameras by its own 7-camera ring. Image items hold paths relative to the clip's raw folder.
 """
@@ -47,16 +51,18 @@ def image_items(images: dict[str, list[str]], cameras: list[str] | None = None) 
 
 
 def build_messages(images: dict[str, list[str]], num_history_tokens: int, num_future_tokens: int,
-                   cameras: list[str] | None = None) -> list[dict[str, Any]]:
-    """Training conversation (assistant turn filled with future placeholders) for the given cameras."""
+                   cameras: list[str] | None = None, cot: str | None = None) -> list[dict[str, Any]]:
+    """Training conversation (assistant turn filled with future placeholders) for the given cameras.
+    `cot`: the CoC sentence of a phase 2 sample, written by the assistant before the trajectory."""
     from alpamayo2_super.chat_template.conversation import build_conversation
 
+    answer = ["cot", "traj_future"] if cot is not None else ["traj_future"]
     system, user, assistant = build_conversation(
-        data={},
+        data={"cot": cot} if cot is not None else {},
         num_tokens_per_history_traj=num_history_tokens,
         num_tokens_per_future_traj=num_future_tokens,
-        components_order=["traj_history", "prompt", "traj_future"],
-        components_prompt=["traj_future"],
+        components_order=["traj_history", "prompt", *answer],
+        components_prompt=answer,
         generation_mode=False,
     )
     user["content"] = image_items(images, cameras) + user["content"]

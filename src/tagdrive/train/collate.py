@@ -1,9 +1,10 @@
-"""Collate phase 1 samples (tagdrive.train.export) into a Qwen3-VL training batch, at train time.
+"""Collate phase 1 / phase 2 samples (tagdrive.train.export, tagdrive.train.phase2) into a Qwen3-VL training batch.
 
 Per batch: rebuild the messages for the chosen cameras, read the JPGs, apply the model's chat template, run the
 processor (it resizes images to min/max_pixels), put the trajectory tokens into the placeholders (as alpamayo2
-`fuse_traj_tokens`), and set labels to -100 everywhere except the future trajectory: its 128 tokens plus the
-<|traj_future_start|> / <|traj_future_end|> markers (alpamayo2 `traj_mask`).
+`fuse_traj_tokens`), and set labels to -100 everywhere except what the assistant writes: the future trajectory
+(128 tokens plus the <|traj_future_start|> / <|traj_future_end|> markers, alpamayo2 `traj_mask`) and, for a phase 2
+sample, the CoC sentence from <|cot_start|> to <|cot_end|> (paper Eq. 9: loss on reasoning and trajectory).
 
 The text tokenizer is the VLM's own plus alpamayo2's tokens (`build_alpamayo2_super_tokenizer`): <i0>..<i3999> and
 the <|...|> markers. The model must `resize_token_embeddings(len(collator.tokenizer))` before training.
@@ -44,6 +45,17 @@ def traj_ids(tokenizer, history_vocab_size: int) -> dict[str, int]:
     return ids
 
 
+def cot_ids(tokenizer) -> dict[str, int]:
+    """Ids of <|cot_start|> / <|cot_end|> (alpamayo2 SPECIAL_TOKENS) that frame a phase 2 CoC sentence."""
+    from alpamayo2_super.models.utils import SPECIAL_TOKENS
+
+    ids = {k: tokenizer.convert_tokens_to_ids(SPECIAL_TOKENS[k]) for k in ("cot_start", "cot_end")}
+    unk = tokenizer.unk_token_id
+    if any(v is None or (unk is not None and v == unk) for v in ids.values()):
+        raise ValueError(f"tokenizer lacks CoC tokens: {ids}")
+    return ids
+
+
 class Phase1Collator:
     """`collator(records)` -> dict of tensors: the processor outputs (input_ids, attention_mask, pixel_values,
     image_grid_thw) with trajectory tokens filled in, `labels`, and the trajectory arrays (B, ...) for the
@@ -61,6 +73,7 @@ class Phase1Collator:
         self.processor = processor
         self.tokenizer = processor.tokenizer
         self.ids = traj_ids(self.tokenizer, self.hist_vocab)
+        self.cot_ids = cot_ids(self.tokenizer)
         self.cameras = cameras
         roots = {cid: resolve(self.dir, c["source_dir"]) for cid, c in self.meta["clips"].items()}
         roots.update({k: Path(v) for k, v in (image_roots or {}).items()})
@@ -87,7 +100,7 @@ class Phase1Collator:
             raise KeyError(f"{record['id']} has no images for {missing}")
         root = self.image_roots[record["clip_id"]]
         images = {cam: [str(root / p) for p in record["images"][cam]] for cam in cams}
-        return build_messages(images, self.num_hist, self.num_fut, cams)
+        return build_messages(images, self.num_hist, self.num_fut, cams, cot=record.get("cot"))
 
     def __call__(self, records: list[dict[str, Any]]) -> dict[str, Any]:
         import torch
@@ -121,7 +134,11 @@ class Phase1Collator:
         f0 = self.ids["future_id0"]
         keep = ((input_ids >= f0) & (input_ids < f0 + self.fut_vocab)) | \
             (input_ids == self.ids["future_start"]) | (input_ids == self.ids["future_end"])
-        return torch.where(keep, input_ids, torch.full_like(input_ids, IGNORE_INDEX))
+        # CoC sentence: every token from <|cot_start|> to <|cot_end|>, both included (phase 2 only)
+        is_start = (input_ids == self.cot_ids["cot_start"]).long()
+        is_end = (input_ids == self.cot_ids["cot_end"]).long()
+        in_cot = is_start.cumsum(1) > (is_end.cumsum(1) - is_end)
+        return torch.where(keep | in_cot, input_ids, torch.full_like(input_ids, IGNORE_INDEX))
 
     @staticmethod
     def _fill(input_ids, new_ids, pad_id):

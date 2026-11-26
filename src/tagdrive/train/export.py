@@ -31,8 +31,9 @@ ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_history_tvals", "ego_fu
               "ego_future_tvals", "relative_timestamps", "absolute_timestamps", "image_frame_idx")
 
 
-def build_record(clip: PreparedClip, t0_us: int, cameras: list[str], tok: TrajTokenizer):
-    """(jsonl record, npz arrays) of one t0. Raises InvalidSample when the t0 gives no sample."""
+def build_record(clip: PreparedClip, t0_us: int, cameras: list[str], tok: TrajTokenizer, cot: str | None = None):
+    """(jsonl record, npz arrays) of one t0. Raises InvalidSample when the t0 gives no sample.
+    `cot`: CoC sentence of a phase 2 sample (in the record and in the assistant turn)."""
     b = clip.sample(int(t0_us), cameras, with_images=False)
     hist = tok.encode_history(b["ego_history_xyz"], b["ego_history_rot"])
     fut = tok.encode_future(b["ego_history_xyz"], b["ego_history_rot"], b["ego_future_xyz"], b["ego_future_rot"])
@@ -56,8 +57,10 @@ def build_record(clip: PreparedClip, t0_us: int, cameras: list[str], tok: TrajTo
             "future_z_drop_m": round(float(abs(b["ego_future_xyz"][-1, 2])), 4),
             "saturated_tokens": tok.saturated(hist, tok.history.vocab_size) + tok.saturated(fut, tok.future.vocab_size),
         },
-        "messages": build_messages(images, tok.num_history_tokens, tok.num_future_tokens),
+        "messages": build_messages(images, tok.num_history_tokens, tok.num_future_tokens, cot=cot),
     }
+    if cot is not None:
+        record["cot"] = cot
     arrays = {k: np.asarray(b[k]) for k in ARRAY_KEYS}
     arrays["action"] = traj_actions(b["ego_history_xyz"], b["ego_history_rot"], b["ego_future_xyz"], b["ego_future_rot"])
     return record, arrays
