@@ -110,3 +110,27 @@ def trajectory_loss(peft_model, batch: dict) -> tuple[torch.Tensor, torch.Tensor
     logits = model.lm_head(hidden[mask]).float()
     acc = (logits.argmax(-1) == targets[mask]).float().mean()
     return F.cross_entropy(logits, targets[mask]), acc
+
+
+def phase2_loss(peft_model, batch: dict, ids: dict[str, int], future_vocab: int) -> dict[str, torch.Tensor]:
+    """Phase 2 loss as alpamayo2 `forward`: next-token cross entropy over the trajectory targets (128 future bins
+    + start/end) plus, as a separate mean, over the other labelled targets (the CoC sentence and its markers).
+    Returns `loss` (their sum) and each part with its accuracy."""
+    model = peft_model.get_base_model()
+    out = model.model(**{k: batch[k] for k in MODEL_INPUTS if k in batch}, use_cache=False)
+    hidden = out.last_hidden_state[:, :-1]
+    targets = batch["labels"][:, 1:]
+    mask = targets != IGNORE_INDEX
+    logits = model.lm_head(hidden[mask]).float()
+    tgt = targets[mask]
+    f0 = ids["future_id0"]
+    is_traj = ((tgt >= f0) & (tgt < f0 + future_vocab)) | (tgt == ids["future_start"]) | (tgt == ids["future_end"])
+    result = {}
+    for name, part in (("traj", is_traj), ("cot", ~is_traj)):
+        if part.any():
+            result[f"{name}_loss"] = F.cross_entropy(logits[part], tgt[part])
+            result[f"{name}_acc"] = (logits[part].argmax(-1) == tgt[part]).float().mean()
+        else:
+            result[f"{name}_loss"] = result[f"{name}_acc"] = logits.new_zeros(())
+    result["loss"] = result["traj_loss"] + result["cot_loss"]
+    return result

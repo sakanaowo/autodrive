@@ -107,14 +107,16 @@ class Prefix:
     """The frozen VLM's KV cache over the sequence up to and including <|traj_future_start|>.
 
     This is where alpamayo2 inference hands over to the expert, so the expert never sees the future tokens.
+    With `inclusive=False` the cache stops just before `stop_id` (phase 2: before <|cot_start|>, where the
+    assistant's answer begins).
     """
 
-    def __init__(self, peft_model, batch: dict, future_start_id: int):
+    def __init__(self, peft_model, batch: dict, stop_id: int, inclusive: bool = True):
         ids = batch["input_ids"]
-        starts = (ids == future_start_id).int().argmax(dim=1)
-        if not (ids[torch.arange(len(ids)), starts] == future_start_id).all() or (starts != starts[0]).any():
-            raise ValueError("every row needs <|traj_future_start|> at the same position")
-        self.length = int(starts[0]) + 1
+        starts = (ids == stop_id).int().argmax(dim=1)
+        if not (ids[torch.arange(len(ids)), starts] == stop_id).all() or (starts != starts[0]).any():
+            raise ValueError(f"every row needs token {stop_id} at the same position")
+        self.length = int(starts[0]) + int(inclusive)
         inputs = {k: batch[k] for k in MODEL_INPUTS if k in batch}
         for k in ("input_ids", "attention_mask", "mm_token_type_ids"):
             if k in inputs:
@@ -148,3 +150,37 @@ def greedy_future_tokens(peft_model, prefix: Prefix, future_id0: int, vocab: int
     finally:
         prefix.rewind()
     return torch.stack(bins, dim=1)
+
+
+@torch.no_grad()
+def generate_answer(peft_model, batch: dict, ids: dict[str, int], cot_start: int, future_vocab: int,
+                    num_future: int, max_text: int = 64) -> dict:
+    """What the VLM writes as the assistant (one sample, greedy), as alpamayo2 inference: free text from
+    <|cot_start|> on until it writes <|traj_future_start|> (or `max_text` tokens), then `num_future` bins, each the
+    argmax over the future bins. Returns the text token ids (from <|cot_start|>), whether <|traj_future_start|> came
+    by itself (False: added after `max_text`) and the future bins (num_future,)."""
+    vlm = peft_model.get_base_model()
+    prefix = Prefix(peft_model, batch, cot_start, inclusive=False)
+    hidden, text = prefix.last_hidden, []
+    try:
+        for _ in range(max_text):
+            nxt = int(vlm.lm_head(hidden).argmax(-1)[0])
+            if nxt == ids["future_start"]:
+                break
+            text.append(nxt)
+            out = vlm.model(input_ids=torch.tensor([[nxt]], device=hidden.device), past_key_values=prefix.cache,
+                            use_cache=True)
+            hidden = out.last_hidden_state[:, -1]
+        natural = len(text) < max_text
+        out = vlm.model(input_ids=torch.tensor([[ids["future_start"]]], device=hidden.device),
+                        past_key_values=prefix.cache, use_cache=True)
+        hidden, bins = out.last_hidden_state[:, -1], []
+        f0 = ids["future_id0"]
+        for _ in range(num_future):
+            bins.append(int(vlm.lm_head(hidden)[:, f0:f0 + future_vocab].argmax(-1)[0]))
+            out = vlm.model(input_ids=torch.tensor([[bins[-1] + f0]], device=hidden.device),
+                            past_key_values=prefix.cache, use_cache=True)
+            hidden = out.last_hidden_state[:, -1]
+    finally:
+        prefix.rewind()
+    return {"text_ids": text, "natural_future_start": natural, "bins": bins}
