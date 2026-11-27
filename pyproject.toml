@@ -24,6 +24,8 @@ prep = ["scipy", "pyarrow"]
 # CoC labeling via the OpenAI Responses API; traj_to_action also needs alpamayo2_super
 # (pip install -e ../alpamayo2, Apache-2.0)
 coc = ["openai>=2", "pydantic>=2", "torch", "python-dotenv>=1.0"]
+# train-ready samples + collate (tagdrive.train); also needs alpamayo2_super (pip install -e ../alpamayo2)
+train = ["torch", "transformers", "hydra-core", "pillow", "einops"]
 dev = ["pytest"]
 
 [tool.setuptools.dynamic]

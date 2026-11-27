@@ -24,6 +24,7 @@ from tagdrive.coc.config import CocConfig
 from tagdrive.coc.openai_client import DEFAULT_ENV_FILE, MissingApiKey, ResponsesClient, load_env_file
 from tagdrive.coc.pipeline import run_clip
 from tagdrive.coc.review import load_review, review_template
+from tagdrive.coc.schemas import coc_sentence, structured_part
 from tagdrive.prep.sample import PreparedClip
 
 
@@ -32,7 +33,7 @@ def init_review(out: Path, reviewer: str | None) -> int:
     for y in sorted(out.glob("*/cot_*.yaml")):
         r = yaml.safe_load(y.read_text(encoding="utf-8"))
         labels.append((y.parent.name, int(r["event_start_timestamp"]),
-                       r["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"]))
+                       coc_sentence(r["final_content"]), structured_part(r["final_content"])))
     path = out / "review.yaml"
     existing = load_review(path)
     if path.exists():

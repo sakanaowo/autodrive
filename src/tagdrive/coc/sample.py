@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from ..prep.sample import PreparedClip
+from .schemas import coc_sentence, structured_part
 
 ACTION_SPACE = {
     "name": "unicycle_accel_curvature",
@@ -62,7 +63,9 @@ def build_c_sample(clip: PreparedClip, label: dict, evals: dict[int, dict | None
         ego_t0_relative=float(b["ego_t0_relative"]),
         ego_t0_frame_idx=int(b["ego_t0_frame_idx"]),
         source_dir=str(clip.source),
-        cot=label["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"],
+        cot=coc_sentence(label["final_content"]),
+        # driving decision + critical components of a structured label (paper 4.1); None for a repo label
+        structured=structured_part(label["final_content"]),
         keyframe=({"sources": keyframe.sources, "clamped_from_us": keyframe.clamped_from_us} if keyframe is not None
                   else {"sources": extra.get("keyframe_sources"), "clamped_from_us": extra.get("clamped_from_us")}),
         validation={f"stage{s}": _scores(evals.get(s)) for s in (1, 2, 3)},

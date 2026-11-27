@@ -25,6 +25,7 @@ from .label import label_keyframe, label_path, usage_record, write_label
 from .review import load_review, review_for
 from .openai_client import CallError, ResponsesClient, estimate_input_tokens
 from .sample import build_c_sample, write_c_sample
+from .schemas import coc_sentence
 from .validate import STAGES, append_jsonl, finalize_json, validate_stage
 from .vlm_input import coc_messages
 
@@ -134,7 +135,7 @@ def run_clip(clip_dir, out_dir, cut_in_tags_path, client: ResponsesClient | None
             summary.labeled += 1
             log("coc", kf.t_us, record["model_usage"], record["extra"]["response_id"], record["extra"]["seconds"])
 
-        coc = record["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"]
+        coc = coc_sentence(record["final_content"])
         frames = record["extra"]["frames"]
         evals = {}
         for s, spec in STAGES.items():
@@ -166,7 +167,7 @@ def run_clip(clip_dir, out_dir, cut_in_tags_path, client: ResponsesClient | None
         "time": dt.datetime.now().isoformat(timespec="seconds"), "clip_id": cid, "tagdrive": _git_commit(),
         "offline": offline, "model": model, "reasoning_effort": cfg.reasoning_effort if offline else client.reasoning_effort,
         "max_output_tokens": cfg.max_output_tokens if offline else client.max_output_tokens,
-        "coc_prompt_version": P.coc.PROMPT_VERSION,
+        "coc_prompt_version": P.coc_prompt(cfg.structured).PROMPT_VERSION, "structured": cfg.structured,
         "validation_prompt_versions": [P.STAGES[s].PROMPT_VERSION for s in (1, 2, 3)],
         "feed_lateral_meta_action": cfg.feed_lateral_meta_action, "camera": cfg.camera,
         "only_s": only_s, "keyframes_ok": len([k for k in sel.keyframes if k.ok]),

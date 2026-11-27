@@ -16,6 +16,7 @@ MATCH_US = 50_000
 HEADER = """# Human review of CoC labels (paper §4.3: human QA). Filled by a person, read by the pipeline.
 # verdict: ok | wrong | unsure | null (not reviewed yet)
 # corrected_coc: optional, the sentence a person would write instead (empty = no correction)
+# vlm_structured: decision + critical components the VLM chose (structured labels only); judge them with the sentence
 # The C sample keeps the VLM sentence in `cot` and adds this entry as `human_review`.
 """
 
@@ -50,13 +51,25 @@ def review_for(review: dict, clip_id: str, t_us: int) -> dict | None:
             "reviewer": e.get("reviewer") or review["reviewer"]}
 
 
-def review_template(labels: list[tuple[str, int, str]], existing: dict, reviewer: str | None = None) -> str:
-    """review.yaml text for (clip_id, t_us, coc) labels; filled entries of `existing` are kept."""
+def _structured_text(part: dict) -> dict:
+    """Driving decision and critical components of a structured label, as short strings for the reviewer."""
+    d = part["driving_decision"]
+    lat = d["lateral"] + (f" ({d['lateral_direction']})" if d["lateral_direction"] != "none" else "")
+    comps = [f"[{c['category']}] {c['description']}" + (f" (uncertainty {c['uncertainty']})"
+             if c["uncertainty"] != "none" else "") for c in part["critical_components"]]
+    return {"longitudinal": d["longitudinal"], "lateral": lat, "critical_components": comps}
+
+
+def review_template(labels: list[tuple], existing: dict, reviewer: str | None = None) -> str:
+    """review.yaml text for (clip_id, t_us, coc[, structured part]) labels; filled entries of `existing` are kept.
+    A structured label also shows its decision and components (read-only: the reviewer judges all three)."""
     entries = []
-    for clip_id, t_us, coc in sorted(labels):
+    for clip_id, t_us, coc, *rest in sorted(labels, key=lambda x: x[:2]):
         old = _find(existing, clip_id, t_us) or {}
-        entries.append({"clip_id": clip_id, "t_s": round(t_us / 1e6, 2), "coc": coc,
-                        "verdict": old.get("verdict"), "note": old.get("note") or "",
-                        "corrected_coc": old.get("corrected_coc") or ""})
+        e = {"clip_id": clip_id, "t_s": round(t_us / 1e6, 2), "coc": coc}
+        if rest and rest[0] is not None:
+            e["vlm_structured"] = _structured_text(rest[0])
+        e.update(verdict=old.get("verdict"), note=old.get("note") or "", corrected_coc=old.get("corrected_coc") or "")
+        entries.append(e)
     body = {"reviewer": reviewer or existing.get("reviewer"), "labels": entries}
     return HEADER + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
