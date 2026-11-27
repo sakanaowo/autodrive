@@ -27,9 +27,10 @@ def plot_loss(run: Path) -> Path:
     ax = axes[0]
     for col, color, lab in (("traj_loss", "tab:orange", "trajectory (130 targets)"),
                             ("cot_loss", "tab:purple", "CoC sentence (with its markers)")):
-        ax.plot(s.step, s[col], ".-", color=color, ms=3, lw=1, label=lab)
+        ax.plot(s.step, s[col].clip(lower=1e-4), ".-", color=color, ms=3, lw=1, label=lab)
     ax.set_yscale("log")
-    ax.set(xlabel="step (batch 1)", ylabel="cross entropy", title="phase 2: the two parts of the loss")
+    ax.axhline(1e-4, color="gray", lw=0.5, ls="--")
+    ax.set(xlabel="step (batch 1)", ylabel="cross entropy", title="phase 2: the two parts of the loss (floored at 1e-4)")
     ax.legend()
     ax = axes[1]
     for col, color, lab in (("traj_acc", "tab:orange", "trajectory"), ("cot_acc", "tab:purple", "CoC sentence")):
