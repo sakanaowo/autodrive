@@ -4,13 +4,15 @@
   meta.json  calibration.json  egomotion.parquet  quality.json
   camera/<CAM>.timestamps.parquet   (frame_idx, t_us, src_name)
 
-Images stay as the raw JPGs: the timestamp tables index them and meta.json records source_dir.
+Images stay as the raw JPGs: the timestamp tables index them and meta.json records source_dir, relative to the
+clip folder, so a copy of the whole data tree keeps working.
 The clip is written to a hidden temp folder and renamed at the end, so a failed run leaves nothing.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import asdict
 from pathlib import Path
@@ -107,7 +109,7 @@ def _write_clip(raw_dir: Path, out: Path, cfg: PrepConfig, cameras: list[str]) -
 
     meta = {
         "clip_id": raw_dir.name,
-        "source_dir": str(raw_dir.resolve()),
+        "source_dir": os.path.relpath(raw_dir.resolve(), out.resolve().parent / raw_dir.name),
         "vehicle": calib["vehicle"],
         "t_origin_epoch_ns": int(t_origin_ns),
         "duration_us": int(max(s["t_us"].iloc[-1] for s in stamps.values())),

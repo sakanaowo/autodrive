@@ -86,6 +86,14 @@ def test_images_are_the_latest_frames_at_or_before_requested_times(clip):
     np.testing.assert_allclose(levels, [frame_level(i) for i in expected_idx], atol=1.5)
 
 
+def test_whole_tree_can_move(clip, tmp_path):
+    """source_dir is relative: a copy of raw + processed elsewhere still reads the JPGs."""
+    shutil.copytree(clip.parent.parent, tmp_path / "copy")
+    pc = PreparedClip(tmp_path / "copy" / "processed" / clip.name)
+    assert pc.source == tmp_path / "copy" / "raw" / clip.name
+    assert pc.read_image("CAM_P_F", 0).shape == (48, 64, 3)
+
+
 def test_moved_raw_clip_gives_a_clear_error(clip, tmp_path):
     moved = tmp_path / clip.name
     shutil.copytree(clip, moved)

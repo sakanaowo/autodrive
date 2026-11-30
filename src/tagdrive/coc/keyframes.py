@@ -11,8 +11,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..data.clip import EgoMotion
-from ..prep.egomotion import interpolate
-from ..prep.sample import InvalidSample, PreparedClip
+from ..prep.sample import InvalidSample, PreparedClip, ego_10hz
 from ..schema import Tag
 from ..taggers.meta_action import run_meta_action
 from .config import CocConfig
@@ -52,18 +51,6 @@ def window_us(clip: PreparedClip, cfg: CocConfig) -> tuple[int, int]:
     """Earliest and latest keyframe with `history_s` of frames before and `future_s` after."""
     ft = clip.frame_t[cfg.camera]
     return int(ft[0] + round(cfg.history_s * 1e6)), int(ft[-1] - round(cfg.future_s * 1e6))
-
-
-def ego_10hz(clip: PreparedClip, camera: str) -> EgoMotion:
-    """Egomotion of the prepared clip at 10 Hz over the camera span (the repo runs meta-action on the clip)."""
-    ft = clip.frame_t[camera]
-    t_us = ft[0] + np.arange(0, ft[-1] - ft[0] + 1, 100_000)
-    xyz, rot = interpolate(clip.ego_t, clip.ego_xyz, clip.ego_rot, t_us)
-    fwd = rot.apply([1.0, 0.0, 0.0])
-    heading = np.unwrap(np.arctan2(fwd[:, 1], fwd[:, 0]))
-    ego_v = np.hypot(clip.ego_v[:, 0], clip.ego_v[:, 1])
-    speed = np.interp(t_us, clip.ego_t, ego_v)
-    return EgoMotion(t=t_us * 1e-6, x=xyz[:, 0], y=xyz[:, 1], heading=heading, speed=speed)
 
 
 def _in_window(t_us: int, lo: int, hi: int) -> bool:

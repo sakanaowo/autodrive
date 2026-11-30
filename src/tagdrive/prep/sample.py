@@ -18,6 +18,7 @@ intervals over the whole trajectory window, camera gaps over the image window of
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,8 @@ import cv2
 import numpy as np
 import pandas as pd
 from scipy.spatial.transform import Rotation
+
+from tagdrive.data.clip import EgoMotion
 
 from . import quality
 from .egomotion import interpolate
@@ -53,7 +56,7 @@ class PreparedClip:
         self.ego_rot = Rotation.from_quat(ego[["qx", "qy", "qz", "qw"]].to_numpy())
         self.ego_v = ego[["vx", "vy", "vz"]].to_numpy()  # ENU velocity (m/s)
         self.cameras: list[str] = self.meta["cameras"]
-        self.source = Path(self.meta["source_dir"])
+        self.source = Path(os.path.normpath(self.dir / self.meta["source_dir"]))  # relative to the clip folder
         stamps = {cam: pd.read_parquet(self.dir / "camera" / f"{cam}.timestamps.parquet") for cam in self.cameras}
         self.frame_t = {cam: ts["t_us"].to_numpy() for cam, ts in stamps.items()}
         self.frame_name = {cam: ts["src_name"].tolist() for cam, ts in stamps.items()}
@@ -161,3 +164,16 @@ def load_sample(clip_dir: str | Path, t0_us: int, cameras: list[str] | None = No
 def valid_t0s(clip_dir: str | Path, step_us: int = 100_000, cameras: list[str] | None = None,
               **window) -> np.ndarray:
     return PreparedClip(clip_dir).valid_t0s(step_us, cameras, **window)
+
+
+def ego_10hz(clip: PreparedClip, camera: str) -> EgoMotion:
+    """Egomotion of the prepared clip at 10 Hz over the camera span, the input of meta-action
+    (the autolabeler runs it on the clip). Times in seconds on the clip axis."""
+    ft = clip.frame_t[camera]
+    t_us = ft[0] + np.arange(0, ft[-1] - ft[0] + 1, 100_000)
+    xyz, rot = interpolate(clip.ego_t, clip.ego_xyz, clip.ego_rot, t_us)
+    fwd = rot.apply([1.0, 0.0, 0.0])
+    heading = np.unwrap(np.arctan2(fwd[:, 1], fwd[:, 0]))
+    ego_v = np.hypot(clip.ego_v[:, 0], clip.ego_v[:, 1])
+    speed = np.interp(t_us, clip.ego_t, ego_v)
+    return EgoMotion(t=t_us * 1e-6, x=xyz[:, 0], y=xyz[:, 1], heading=heading, speed=speed)
