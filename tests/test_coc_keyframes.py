@@ -6,7 +6,6 @@ from tagdrive.coc.config import CocConfig
 from tagdrive.coc.keyframes import (
     Keyframe,
     cut_in_keyframes,
-    ego_10hz,
     merge_keyframes,
     meta_action_keyframes,
     select_keyframes,
@@ -14,10 +13,16 @@ from tagdrive.coc.keyframes import (
 )
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
-from tagdrive.prep.sample import PreparedClip
+from tagdrive.prep.sample import PreparedClip, ego_10hz
 from tagdrive.schema import Tag
+from tagdrive.taggers.meta_action import run_meta_action
 
 LO, HI = 2_000_000, 3_967_000
+
+
+def _select(clip, tags, cfg):
+    """select_keyframes with the meta-actions step T2 computes for the clip."""
+    return select_keyframes(clip, tags, cfg, run_meta_action(ego_10hz(clip, cfg.camera), clip.meta["clip_id"]))
 
 
 def _clip(tmp_path, drop=None):
@@ -118,30 +123,30 @@ def test_merge_does_not_join_skipped_keyframes_into_ok_ones():
 # --- select_keyframes (synthetic clip, constant speed -> no meta-action change inside the window) ---
 
 def test_select_keyframes_on_clip(clip):
-    sel = select_keyframes(clip, [_tag("cut_in", 0.9, 8.0, track_id=1)], CocConfig())
+    sel = _select(clip, [_tag("cut_in", 0.9, 8.0, track_id=1)], CocConfig())
     ok = [k for k in sel.keyframes if k.status == "ok"]
     assert [(k.t_us, k.sources[0]["kind"]) for k in ok] == [(2_000_000, "cut_in")]
-    assert sel.ego.t[0] == 0.0 and all(g.tag.startswith("ego.") for g in sel.meta_tags)
+    assert sel.meta_tags and all(g.tag.startswith("ego.") for g in sel.meta_tags)
     assert (sel.lo_us, sel.hi_us) == window_us(clip, CocConfig())
 
 
 def test_single_dropped_front_frame_is_fine(tmp_path):
     clip = _clip(tmp_path, drop={"CAM_P_F": {75}})  # 2.5 s, inside the 8 s window of keyframe 2.0
-    (k,) = [k for k in select_keyframes(clip, [_tag("cut_in", 2.0, 5.0)], CocConfig()).keyframes
+    (k,) = [k for k in _select(clip, [_tag("cut_in", 2.0, 5.0)], CocConfig()).keyframes
             if k.sources[0]["kind"] == "cut_in"]
     assert k.status == "ok"
 
 
 def test_long_front_gap_rejects_the_keyframe(tmp_path):
     clip = _clip(tmp_path, drop={"CAM_P_F": set(range(30, 46))})  # nothing between 0.967 s and 1.533 s
-    (k,) = [k for k in select_keyframes(clip, [_tag("cut_in", 2.5, 5.0)], CocConfig()).keyframes
+    (k,) = [k for k in _select(clip, [_tag("cut_in", 2.5, 5.0)], CocConfig()).keyframes
             if k.sources[0]["kind"] == "cut_in"]
     assert k.status.startswith("frames:") and "CAM_P_F" in k.status
 
 
 def test_invalid_b_sample_rejects_the_keyframe(tmp_path):
     clip = _clip(tmp_path, drop={"CAM_P_L": {57}})  # 1.9 s: inside the 4-image window of t0 = 2.0 s
-    (k,) = [k for k in select_keyframes(clip, [_tag("cut_in", 2.0, 5.0)], CocConfig()).keyframes
+    (k,) = [k for k in _select(clip, [_tag("cut_in", 2.0, 5.0)], CocConfig()).keyframes
             if k.sources[0]["kind"] == "cut_in"]
     assert k.status.startswith("invalid_sample:")
 
@@ -159,7 +164,7 @@ def test_default_merge_is_half_a_second_from_the_earliest():
 
 def test_select_keyframes_uses_the_config_tolerance(clip):
     tags = [_tag("cut_in", 2.5, 6.0), _tag("cut_in", 2.8, 6.0)]
-    merged = select_keyframes(clip, tags, CocConfig())
-    apart = select_keyframes(clip, tags, CocConfig(merge_keyframes_s=0.1))
+    merged = _select(clip, tags, CocConfig())
+    apart = _select(clip, tags, CocConfig(merge_keyframes_s=0.1))
     assert [k.t_us for k in merged.keyframes if k.ok and k.sources[0]["kind"] == "cut_in"] == [2_500_000]
     assert [k.t_us for k in apart.keyframes if k.ok and k.sources[0]["kind"] == "cut_in"] == [2_500_000, 2_800_000]

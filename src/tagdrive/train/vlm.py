@@ -1,4 +1,5 @@
-"""Qwen3-VL as the phase 1 VLM: 4-bit weights, the trajectory tokens as extra trainable rows, LoRA, loss.
+"""Qwen3-VL as the phase 1 VLM. Mode smoke: 4-bit weights, the trajectory tokens as extra trainable rows, LoRA.
+Mode full: every weight trainable (`load_full`). Loading either form back: `load_phase1`. Losses of both phases.
 
 New token ids start at the base tokenizer's length, below the model's padded table size. `TokenRows` therefore
 treats every id from that point on as new: the old table stays frozen and untouched, and the new rows are a
@@ -82,6 +83,53 @@ def load_vlm(model_id: str, first_new: int, vocab_size: int, lora_r: int = 16, l
     return peft_model, {"lora": lora, "rows": rows if trainable else []}
 
 
+def load_full(model_id: str | Path, first_new: int | None = None, vocab_size: int | None = None,
+              trainable: bool = True, dtype=torch.bfloat16, device=0):
+    """Qwen3-VL with every weight in `dtype` (full fine-tune, mode full). From the base model, give `first_new`
+    and `vocab_size`: the tables grow to the tokenizer with the trajectory tokens, new rows start at the mean of
+    the old ones (as `TokenRows`). From a saved `checkpoint/` the tables already have them."""
+    from transformers import Qwen3VLForConditionalGeneration
+
+    model = Qwen3VLForConditionalGeneration.from_pretrained(str(model_id), dtype=dtype).to(device)
+    if vocab_size is not None:
+        grow_vocab(model, first_new, vocab_size)
+    return prepare(model, trainable)
+
+
+def grow_vocab(model, first_new: int, vocab_size: int) -> None:
+    """Embedding and lm_head to `vocab_size` rows; rows from `first_new` on set to the mean of the rows before."""
+    model.resize_token_embeddings(vocab_size, mean_resizing=False)  # the default needs a full covariance
+    with torch.no_grad():
+        for table in (model.get_input_embeddings().weight, model.get_output_embeddings().weight):
+            table[first_new:] = table[:first_new].mean(0, dtype=torch.float32).to(table.dtype)
+
+
+def prepare(model, trainable: bool):
+    model.config.use_cache = False
+    for p in model.parameters():
+        p.requires_grad_(trainable)
+    if trainable:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        model.train()
+    else:
+        model.eval()
+    return model
+
+
+def load_phase1(model_dir: str | Path, base_id: str, first_new: int, vocab_size: int, trainable: bool,
+                device=0):
+    """The phase 1 VLM in whichever form stage 1 saved it: `adapter/` (mode smoke: 4-bit base `base_id` + LoRA +
+    token rows) or `checkpoint/` (mode full: every weight). -> (model, kind, groups): kind "adapter" | "checkpoint";
+    groups {"lora", "rows"} of an adapter (what phase 2 smoke keeps training), None for a checkpoint."""
+    d = Path(model_dir)
+    if (d / ROWS_FILE).is_file():
+        model, groups = load_vlm(base_id, first_new, vocab_size, adapter_dir=d, trainable=trainable)
+        return model, "adapter", groups
+    if (d / "config.json").is_file():
+        return load_full(d, trainable=trainable, device=device), "checkpoint", None
+    raise FileNotFoundError(f"{d} is neither a stage 1 adapter ({ROWS_FILE}) nor a checkpoint (config.json)")
+
+
 def save_adapter(peft_model, out_dir: str | Path) -> None:
     """LoRA weights (peft format) plus the new token rows; never the base model."""
     out = Path(out_dir)
@@ -91,18 +139,23 @@ def save_adapter(peft_model, out_dir: str | Path) -> None:
                 "head": model.lm_head.new.detach().cpu()}, out / ROWS_FILE)
 
 
-def to_device(batch: dict) -> dict:
-    out = {k: v.to(0) if torch.is_tensor(v) else v for k, v in batch.items()}
-    out["pixel_values"] = out["pixel_values"].to(torch.bfloat16)
+def to_device(batch: dict, device=0, dtype=torch.bfloat16) -> dict:
+    out = {k: v.to(device) if torch.is_tensor(v) else v for k, v in batch.items()}
+    out["pixel_values"] = out["pixel_values"].to(dtype)
     return out
 
 
-def trajectory_loss(peft_model, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
+def base_model(model):
+    """The Qwen3-VL model under a peft wrapper (smoke), or the model itself (full fine-tune)."""
+    return model.get_base_model() if hasattr(model, "get_base_model") else model
+
+
+def trajectory_loss(model, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
     """Next-token cross entropy and accuracy over labelled positions; `lm_head` sees only those states.
 
     Matches alpamayo2 `compute_next_token_loss` (no logit cap in the Alpamayo2-Super config).
     """
-    model = peft_model.get_base_model()
+    model = base_model(model)
     out = model.model(**{k: batch[k] for k in MODEL_INPUTS if k in batch}, use_cache=False)
     hidden = out.last_hidden_state[:, :-1]
     targets = batch["labels"][:, 1:]
@@ -112,11 +165,11 @@ def trajectory_loss(peft_model, batch: dict) -> tuple[torch.Tensor, torch.Tensor
     return F.cross_entropy(logits, targets[mask]), acc
 
 
-def phase2_loss(peft_model, batch: dict, ids: dict[str, int], future_vocab: int) -> dict[str, torch.Tensor]:
+def phase2_loss(model, batch: dict, ids: dict[str, int], future_vocab: int) -> dict[str, torch.Tensor]:
     """Phase 2 loss as alpamayo2 `forward`: next-token cross entropy over the trajectory targets (128 future bins
     + start/end) plus, as a separate mean, over the other labelled targets (the CoC sentence and its markers).
     Returns `loss` (their sum) and each part with its accuracy."""
-    model = peft_model.get_base_model()
+    model = base_model(model)
     out = model.model(**{k: batch[k] for k in MODEL_INPUTS if k in batch}, use_cache=False)
     hidden = out.last_hidden_state[:, :-1]
     targets = batch["labels"][:, 1:]

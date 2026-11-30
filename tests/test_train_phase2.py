@@ -55,7 +55,7 @@ def phase2(tmp_path_factory):
     entries = [{"clip_id": cid, "t_s": t, "coc": VLM_SENT, "note": "", "corrected_coc": "", **r} for t, r in REVIEW.items()]
     (run / "review.yaml").write_text(yaml.safe_dump({"reviewer": "test", "labels": entries}))
     out = root / "samples"
-    meta = export_phase2(run, [prepared], out, config_path=cfg)
+    meta = export_phase2(run, run / "review.yaml", [prepared], out, config_path=cfg)
     return out, meta, cid, cfg
 
 
@@ -67,6 +67,14 @@ def test_only_usable_traces_become_samples(phase2):
     assert {(s["t0_us"], s["reason"]) for s in meta["skipped"]} == {
         (5_000_000, "verdict_wrong"), (5_500_000, "verdict_unsure"), (6_000_000, "not_reviewed")}
     assert meta["phase"] == 2 and meta["num_samples"] == 2 and meta["clips"][cid]["num_samples"] == 2
+
+
+def test_checks_list_samples_and_skipped_labels(phase2):
+    out, meta, cid, _ = phase2
+    checks = json.loads((out / "checks.json").read_text())
+    assert checks["num_samples"] == 2 and set(checks["per_sample"]) == {f"{cid}/3000000", f"{cid}/4000000"}
+    assert [s["reason"] for s in checks["skipped"]] == ["verdict_wrong", "verdict_unsure", "not_reviewed"]
+    assert meta["coc_labels"] == "../coc/run1" and meta["review"] == "../coc/run1/review.yaml"
 
 
 def test_record_is_a_phase1_record_plus_cot(phase2):

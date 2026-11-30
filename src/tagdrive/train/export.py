@@ -137,7 +137,7 @@ def read_samples(dataset_dir: str | Path) -> tuple[dict[str, Any], list[dict[str
 
 def resolve(dataset_dir: str | Path, path: str | Path) -> Path:
     """A clip folder of `dataset.json`: relative paths start at the dataset folder, absolute ones stay."""
-    return Path(dataset_dir) / path
+    return Path(os.path.normpath(Path(dataset_dir) / path))
 
 
 def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:

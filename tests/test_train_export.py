@@ -215,3 +215,20 @@ def test_pack_rejects_unknown_ids(dataset, tmp_path):
     out, _, _ = dataset
     with pytest.raises(KeyError):
         pack_phase1(out, tmp_path / "pack", ["nope/0"])
+
+
+# actions of the future tokenizer
+
+
+def test_actions_from_tokens_match_the_real_path(dataset, tok):
+    out, _, _ = dataset
+    _, records = read_samples(out)
+    r = records[len(records) // 2]
+    a = np.load(out / r["arrays"])
+    real = tok.future_actions(a["ego_history_xyz"], a["ego_history_rot"], a["ego_future_xyz"], a["ego_future_rot"])
+    dec = tok.actions_from_tokens(r["future_tokens"])
+    assert real.shape == dec.shape == (64, 2)
+    np.testing.assert_allclose(real[5:-5], 0.0, atol=0.05)  # synthetic clip: straight at constant speed
+    s = tok.future.action_space
+    half_bin = np.array([float(s.accel_std), float(s.curvature_std)]) * 20 / 2999 / 2  # bins over [-10, 10] std
+    assert (np.abs(real - dec) <= half_bin + 1e-6).all()

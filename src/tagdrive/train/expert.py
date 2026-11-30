@@ -17,7 +17,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from .vlm import MODEL_INPUTS
+from .vlm import MODEL_INPUTS, base_model
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[4] / "data/hf/Alpamayo2-Super/config.json"
 
@@ -122,7 +122,7 @@ class Prefix:
             if k in inputs:
                 inputs[k] = inputs[k][:, :self.length]
 
-        vlm = peft_model.get_base_model()
+        vlm = base_model(peft_model)
         with torch.no_grad():
             out = vlm.model(**inputs, use_cache=True)
             self.last_hidden = out.last_hidden_state[:, -1]
@@ -140,7 +140,7 @@ class Prefix:
 def greedy_future_tokens(peft_model, prefix: Prefix, future_id0: int, vocab: int, n: int) -> torch.Tensor:
     """(B, n) future bins the VLM writes after <|traj_future_start|>, each the argmax over the future bins.
     Leaves the cache as it was."""
-    vlm = peft_model.get_base_model()
+    vlm = base_model(peft_model)
     hidden, bins = prefix.last_hidden, []
     try:
         for _ in range(n):
@@ -159,7 +159,7 @@ def generate_answer(peft_model, batch: dict, ids: dict[str, int], cot_start: int
     <|cot_start|> on until it writes <|traj_future_start|> (or `max_text` tokens), then `num_future` bins, each the
     argmax over the future bins. Returns the text token ids (from <|cot_start|>), whether <|traj_future_start|> came
     by itself (False: added after `max_text`) and the future bins (num_future,)."""
-    vlm = peft_model.get_base_model()
+    vlm = base_model(peft_model)
     prefix = Prefix(peft_model, batch, cot_start, inclusive=False)
     hidden, text = prefix.last_hidden, []
     try:

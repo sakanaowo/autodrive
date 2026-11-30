@@ -1,8 +1,16 @@
-"""Block `phase1` (học lái) of the pipeline: P1.1 samples, ... Output: data/pipeline/<run>/phase1/.
+"""Block `phase1` (học lái) of the pipeline: P1.1 samples, P1.2 one sample as the model gets it, P1.3 stage 1
+(VLM), P1.4 stage 2 (action expert), P1.5 result figures. Output: data/pipeline/<run>/phase1/.
 
 Usage:
   python scripts/phase1.py all --run 2026-11-26_smoke [--overwrite]
   python scripts/phase1.py p1.1 --run 2026-11-26_smoke --pack-ids ../data/runs/stage1/samples.txt
+  python scripts/phase1.py p1.2 --run 2026-11-26_smoke
+  python scripts/phase1.py p1.3 p1.4 --run 2026-11-26_smoke --reuse-vlm ../data/runs/stage1 --reuse-expert ../data/runs/stage2
+  python scripts/phase1.py p1.3 --run 2026-12-01_smoke --steps 160        # trains: GPU, QLoRA in mode smoke
+
+Stage 1 trains by the mode of the run: smoke = QLoRA on the pack, full = full fine-tune on the train split (needs
+FSDP / ZeRO-3 for an 8B model, not wired up yet). Stage 2 is the same in both. --reuse-* copies a train output made
+elsewhere instead of training.
 
 Needs the preprocess block of the same run (T1; T4 in mode full). Steps refuse to write over existing output
 unless --overwrite.
@@ -24,6 +32,10 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=default_data_root(), help="VF/data (default: $TAGDRIVE_DATA)")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--pack-ids", type=Path, help="p1.1: samples.txt of a reused train run; the pack holds those")
+    ap.add_argument("--reuse-vlm", type=Path, help="p1.3: stage 1 output folder to copy in instead of training")
+    ap.add_argument("--reuse-expert", type=Path, help="p1.4: stage 2 output folder to copy in instead of training")
+    ap.add_argument("--model", default="Qwen/Qwen3-VL-8B-Instruct", help="p1.3, p1.4: VLM weights (HF id or folder)")
+    ap.add_argument("--steps", type=int, default=160, help="p1.3, p1.4: train steps")
     args = ap.parse_args()
 
     run = open_run(args.data, args.run)
@@ -33,6 +45,9 @@ def main() -> None:
         kw = {"overwrite": args.overwrite}
         if name == "p1.1":
             kw["pack_ids"] = args.pack_ids
+        if name in ("p1.3", "p1.4"):
+            kw.update(reuse=args.reuse_vlm if name == "p1.3" else args.reuse_expert, model_id=args.model,
+                      steps=args.steps)
         FUNCS[name](run, **kw)
     print(f"README: {run.path / 'README.md'}")
 

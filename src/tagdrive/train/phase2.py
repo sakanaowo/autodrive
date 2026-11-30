@@ -1,17 +1,18 @@
-"""Phase 2 samples (Lấy mẫu CoC, step 4): reviewed CoC traces of a CoC run turned into train-ready samples.
+"""Phase 2 samples (pipeline step P2.5): reviewed CoC labels turned into train-ready samples.
 
 Each usable CoC trace gives one sample at t0 = its keyframe: the phase 1 sample at that t0 (images, trajectory
 tokens, arrays) plus the CoC sentence, which the assistant writes before the trajectory (paper Eq. 9). Same layout
 as phase 1 (tagdrive.train.export), so the collate and `pack_phase1` work unchanged:
 
-  <out>/dataset.json                    settings, the CoC run, the selection rule, skipped traces and why
+  <out>/dataset.json                    settings, the labels and review used, the selection rule, used / skipped
   <out>/samples.jsonl                   one sample per line: the phase 1 fields + `cot` (paper Eq. 9: o, Reason, a)
-  <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame) and action
+  <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
+  <out>/checks.json                     per sample: decoded future vs real; and every skipped label with its reason
 
 Which sentence is trained on (`choose_cot`): a person's corrected sentence, else the VLM sentence the reviewer
 judged right; wrong without correction, unsure and unreviewed traces are left out. Self-check scores never filter
 (the paper and the autolabeler set no threshold). The history of a sentence (VLM sentence, decision, components,
-review, scores) stays with its CoC trace in the run folder (`dataset.json` names it); a sample holds only `cot`.
+review, scores) stays with its CoC label (`dataset.json` names the folders); a sample holds only `cot`.
 """
 
 from __future__ import annotations
@@ -25,11 +26,10 @@ import numpy as np
 import yaml
 
 from ..coc.review import load_review, review_for
-from ..coc.sample import ACTION_SPACE
 from ..coc.schemas import coc_sentence
 from ..prep.sample import PreparedClip
 from .conversation import VF_CAMERAS, ordered_cameras
-from .export import build_record
+from .export import build_record, relative, summarize_checks
 from .tokens import DEFAULT_CONFIG, TrajTokenizer
 
 FORMAT = "tagdrive-phase2/v1"
@@ -48,16 +48,18 @@ def choose_cot(review: dict | None, vlm_sentence: str) -> tuple[str | None, str]
     return None, f"verdict_{review.get('verdict')}"
 
 
-def export_phase2(coc_run: str | Path, clip_dirs: list[str | Path], out_dir: str | Path,
-                  cameras: list[str] | None = None, config_path: str | Path = DEFAULT_CONFIG) -> dict[str, Any]:
-    """Write one sample per usable CoC trace of `coc_run` for the given prepared clips. `cameras` defaults to all
-    cameras of each clip. Returns the dataset.json content."""
-    run = Path(coc_run)
+def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: list[str | Path], out_dir: str | Path,
+                  cameras: list[str] | None = None, config_path: str | Path = DEFAULT_CONFIG,
+                  splits: dict[str, str] | None = None) -> dict[str, Any]:
+    """Write one sample per usable CoC label `<labels_dir>/<clip_id>/cot_*.yaml`, judged by `review_path`, for the
+    given prepared clips. `cameras` defaults to all cameras of each clip; `splits` ({clip: train | val | test})
+    goes into dataset.json per clip. Returns the dataset.json content."""
+    run = Path(labels_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tok = TrajTokenizer.from_config(config_path)
-    review = load_review(run / "review.yaml")
-    clips, used, skipped, n = {}, [], [], 0
+    review = load_review(review_path)
+    clips, used, skipped, n, checks = {}, [], [], 0, {}
     with open(out / "samples.jsonl", "w") as f:
         for d in clip_dirs:
             clip = PreparedClip(d)
@@ -74,14 +76,16 @@ def export_phase2(coc_run: str | Path, clip_dirs: list[str | Path], out_dir: str
                     skipped.append({"clip_id": cid, "t0_us": t0, "reason": source, "vlm_cot": vlm})
                     continue
                 used.append({"clip_id": cid, "t0_us": t0, "cot_source": source, "coc_trace": f"{cid}/{ypath.name}"})
-                record, arrays, _ = build_record(clip, t0, cams, tok, cot=cot)  # checks: phase 2 block
+                record, arrays, checks[record_id(cid, t0)] = build_record(clip, t0, cams, tok, cot=cot)
                 path = out / record["arrays"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
                 count += 1
-            clips[cid] = {"source_dir": str(clip.source), "prepared_dir": str(Path(d).resolve()), "cameras": cams,
+            clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out), "cameras": cams,
                           "num_samples": count}
+            if splits is not None:
+                clips[cid]["split"] = splits[cid]
             n += count
     meta = {
         "format": FORMAT,
@@ -89,17 +93,24 @@ def export_phase2(coc_run: str | Path, clip_dirs: list[str | Path], out_dir: str
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "num_samples": n,
         "clips": clips,
-        "coc_run": str(run.resolve()),
+        "coc_labels": relative(run, out),
+        "review": relative(review_path, out),
         "selection": RULE,
         "used": used,  # which CoC trace each sample comes from, and whose sentence it is
         "skipped": skipped,
         "camera_names": {cam: name for cam, (_, name) in VF_CAMERAS.items()},
         "window": {"num_history_steps": 16, "num_future_steps": 64, "time_step_s": 0.1, "num_frames": 4},
-        "traj_tokenizer": {"config": str(Path(config_path).resolve()), **tok.settings},
-        "action_space": ACTION_SPACE,
+        "traj_tokenizer": {"config": relative(config_path, out), **tok.settings},
         "frame": "t0 vehicle frame: x forward, y left, z up (m)",
         "loss": "cross entropy over the CoC sentence (<|cot_start|>..<|cot_end|>) and the 128 future tokens "
                 "(+ start/end markers), as alpamayo2 forward: future_traj_loss + other_loss",
     }
     (out / "dataset.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+    report = {**summarize_checks(checks), "skipped": skipped,
+              "skipped_note": "câu không thành mẫu: wrong không có câu sửa, unsure, hoặc chưa duyệt"}
+    (out / "checks.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     return meta
+
+
+def record_id(clip_id: str, t0_us: int) -> str:
+    return f"{clip_id}/{int(t0_us)}"

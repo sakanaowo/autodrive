@@ -140,3 +140,41 @@ def write_label_video(camera_dir: str | Path, path: str | Path, scale: float = 0
         writer.write(small)
     writer.release()
     return len(times), fps
+
+
+def plot_keyframes(sel, front_t0_us: int, title: str, path: str | Path) -> None:
+    """Timeline of the keyframe choice of one clip (pipeline step P2.1): meta-action segments (longitudinal,
+    lateral), cut-in tags, the window where a keyframe has 2 s before and 6 s after, and the keyframes (kept or
+    skipped, with why)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    rows = {"ego.long": 2, "ego.lat": 1, "cut_in": 0}
+    fig, ax = plt.subplots(figsize=(13, 3.8))
+    ax.axvspan(sel.lo_us / 1e6, sel.hi_us / 1e6, color="tab:green", alpha=0.08, label="keyframe window")
+    for i, g in enumerate(sel.meta_tags):
+        y = rows["ego.long" if ".long." in g.tag else "ego.lat"]
+        ax.broken_barh([(g.start_s, g.end_s - g.start_s)], (y - 0.35, 0.7), color=f"C{i % 10}", alpha=0.5)
+        ax.text((g.start_s + g.end_s) / 2, y, g.tag.split(".")[-1], ha="center", va="center", fontsize=7)
+    for g in sel.cut_in_tags:
+        s = front_t0_us / 1e6 + g.start_s
+        ax.broken_barh([(s, g.end_s - g.start_s)], (-0.35, 0.7), color="tab:red", alpha=0.5)
+        ax.text(s + (g.end_s - g.start_s) / 2, 0, f"cut-in id {g.attributes.get('track_id')}", ha="center",
+                va="center", fontsize=7)
+    for k in sel.keyframes:
+        ok = k.status == "ok"
+        ax.axvline(k.t_us / 1e6, color="black" if ok else "gray", ls="-" if ok else ":", lw=1.5 if ok else 1)
+        ax.text(k.t_us / 1e6, 2.62, f"{k.t_us / 1e6:.2f}" + ("" if ok else f"\n{k.status[:18]}"), ha="center",
+                va="bottom", fontsize=7, color="black" if ok else "gray")
+    ax.set_yticks([0, 1, 2], ["cut-in (T3)", "lateral (T2)", "longitudinal (T2)"])
+    ax.set_ylim(-0.6, 3.1)
+    ax.set_xlabel("clip time (s); black = keyframe kept, gray dotted = skipped")
+    n_ok = sum(k.status == "ok" for k in sel.keyframes)
+    ax.set_title(f"{title}: {n_ok} keyframe(s) kept of {len(sel.keyframes)}", fontsize=10)
+    ax.legend(loc="lower right", fontsize=8)
+    ax.grid(axis="x", alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=100)
+    plt.close(fig)

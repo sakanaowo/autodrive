@@ -80,6 +80,24 @@ class TrajTokenizer:
         xyz, rot, _ = self.future.decode(_t(hist_xyz), _t(hist_rot), torch.as_tensor(np.asarray(tokens))[None])
         return xyz[0].numpy(), rot[0].numpy()
 
+    def future_actions(self, hist_xyz, hist_rot, fut_xyz, fut_rot) -> np.ndarray:
+        """(64, 2) acceleration (m/s²) and curvature (1/m) of the real future in the tokenizer's own action space:
+        what the 128 tokens encode and what the action expert learns (alpamayo2 `traj_to_action`)."""
+        norm = self.future.action_space.traj_to_action(_t(hist_xyz), _t(hist_rot), _t(fut_xyz), _t(fut_rot))
+        return self._physical(norm[0].cpu().numpy())
+
+    def actions_from_tokens(self, tokens) -> np.ndarray:
+        """(64, 2) acceleration and curvature from the future bins: undo the binning, then the mean / std."""
+        f = self.future
+        lo, hi = np.asarray(f.dims_min, dtype=float), np.asarray(f.dims_max, dtype=float)
+        return self._physical(np.asarray(tokens, dtype=float).reshape(-1, 2) / (f.num_bins - 1) * (hi - lo) + lo)
+
+    def _physical(self, norm: np.ndarray) -> np.ndarray:
+        s = self.future.action_space
+        std = np.array([float(s.accel_std), float(s.curvature_std)])
+        mean = np.array([float(s.accel_mean), float(s.curvature_mean)])
+        return norm * std + mean
+
     @staticmethod
     def _check(out, n: int, vocab: int) -> np.ndarray:
         tokens = out[0].cpu().numpy().astype(np.int64)

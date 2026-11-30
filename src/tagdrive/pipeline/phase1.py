@@ -2,17 +2,31 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
 import shutil
 from pathlib import Path
 
-from tagdrive.train.export import evenly_spaced, export_phase1, pack_phase1, read_samples
-from tagdrive.train.tokens import DEFAULT_CONFIG
+import numpy as np
 
-from .run import Run
-from .steps import RUN
+from tagdrive.data.calib import camera_calib_from_period
+from tagdrive.train.collate import Phase1Collator
+from tagdrive.train.export import evenly_spaced, export_phase1, pack_phase1, read_samples, resolve
+from tagdrive.train.stage1 import train_stage1
+from tagdrive.train.stage2 import errors, train_stage2
+from tagdrive.train.tokens import DEFAULT_CONFIG, TrajTokenizer
+from tagdrive.train.viz import (conversation_text, draw_answer, draw_input, plot_phase1_loss, plot_phase1_trajectories,
+                                tokens_text)
+
+from .run import Run, clip_label
+from .steps import REUSE, RUN
 
 SMOKE_PACK = 16  # samples of the smoke run, evenly spaced over all samples
+VLM = "hf/Qwen3-VL-8B-Instruct"  # processor files, relative to VF/data
+MODEL_ID = "Qwen/Qwen3-VL-8B-Instruct"  # weights of the VLM to train (HF id or folder)
+# sample drawn in P1.2: clip 03/03 at its cut-in keyframe (also a phase 2 sample, so both phases show the same t0)
+SHOW_SAMPLE = ("20260303", 2.0)
 
 
 def read_ids(path: Path) -> list[str]:
@@ -52,4 +66,128 @@ def p1_1_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFI
     run.record_step("P1.1", RUN, note=note)
 
 
-FUNCS = {"p1.1": p1_1_samples}
+def pick_sample(records: list[dict], clip: str, t0_s: float) -> dict:
+    """The record of the clip whose id contains `clip`, at t0 `t0_s`; else the middle record."""
+    t0 = int(round(t0_s * 1e6))
+    hits = [r for r in records if clip in r["clip_id"] and r["t0_us"] == t0]
+    return hits[0] if hits else records[len(records) // 2]
+
+
+def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, float] = SHOW_SAMPLE,
+                      processor: str | None = None) -> None:
+    """One P1.1 sample through the real collate (all cameras): the conversation and token sequence as text,
+    the input images and the answer as figures."""
+    out = run.prepare("P1.2", overwrite=overwrite)
+    src = run.step_dir("P1.1")
+    collator = Phase1Collator.from_pretrained(src, processor or str(run.data_root / VLM))
+    record = pick_sample(collator.records, *sample)
+    meta = collator.meta
+    arrays = np.load(src / record["arrays"])
+    batch = collator([record])
+    checks = json.loads((src / "checks.json").read_text())["per_sample"][record["id"]]
+    clip = meta["clips"][record["clip_id"]]
+    calib = camera_calib_from_period(
+        json.loads((resolve(src, clip["prepared_dir"]) / "calibration.json").read_text()), "CAM_P_F", 0.0)
+
+    t0 = record["t0_us"] / 1e6
+    name = f"{clip_label(record['clip_id']).replace('/', '-')}_t0_{t0:.1f}s"
+    title = f"phase 1 sample, clip {clip_label(record['clip_id'])}, t0 = {t0:.1f} s"
+    msgs = collator.messages(record)
+    chat = collator.processor.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)
+    (out / f"{name}_conversation.txt").write_text(conversation_text(record, msgs, chat, run.data_root))
+    (out / f"{name}_tokens.txt").write_text(tokens_text(record, batch, collator))
+    draw_input(record, arrays, collator, batch, out / f"{name}_input.png", title)
+    draw_answer(record, arrays, collator, batch, TrajTokenizer(meta["traj_tokenizer"]), calib, checks,
+                clip.get("split", "không chia (mode smoke)"), out / f"{name}_answer.png", title)
+    n_loss = int((batch["labels"][0] != -100).sum())
+    print(f"P1.2: mẫu {name}: {batch['input_ids'].shape[1]} token, {n_loss} token tính loss")
+    run.record_step("P1.2", RUN, note=f"mẫu clip {clip_label(record['clip_id'])}, t0 {t0:.1f} s; "
+                    f"{batch['input_ids'].shape[1]} token, {n_loss} token tính loss")
+
+
+def train_set(run: Run) -> tuple[Path, list[dict]]:
+    """What stage 1 and 2 train on: the pack in mode smoke, the train split of P1.1 in mode full."""
+    src = run.step_dir("P1.1")
+    if run.mode == "smoke":
+        return src / "pack", read_samples(src / "pack")[1]
+    meta, records = read_samples(src)
+    return src, [r for r in records if meta["clips"][r["clip_id"]]["split"] == "train"]
+
+
+def reuse_output(run: Run, step_id: str, src: Path, names: list[str], overwrite: bool, note: str) -> Path:
+    """Copy a train output made elsewhere (another machine, an earlier layout) into the step, never training.
+    The run records it as reused, dated by the source's loss.csv."""
+    missing = [n for n in names if not (src / n).exists()]
+    if missing:
+        raise FileNotFoundError(f"{src} lacks {missing}: nothing reused, nothing trained")
+    out = run.prepare(step_id, overwrite=overwrite)
+    for n in names:
+        shutil.rmtree(out / n, ignore_errors=True)
+        (shutil.copytree if (src / n).is_dir() else shutil.copy2)(src / n, out / n)
+    date = dt.date.fromtimestamp((src / "loss.csv").stat().st_mtime).isoformat()
+    run.record_step(step_id, REUSE, source=os.path.relpath(src.resolve(), run.data_root.resolve().parent),
+                    date=date, note=note)
+    return out
+
+
+def p1_3_train_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, model_id: str = MODEL_ID,
+                   steps: int = 160, processor: str | None = None) -> None:
+    """Stage 1 on the train set (`tagdrive.train.stage1`): QLoRA in mode smoke, full fine-tune in mode full.
+    `reuse`: a stage 1 output folder to copy in instead; its samples.txt must list the train set."""
+    kind = "adapter" if run.mode == "smoke" else "checkpoint"
+    dataset, records = train_set(run)
+    if reuse is not None:
+        trained = read_ids(reuse / "samples.txt")
+        if trained != [r["id"] for r in records]:
+            raise ValueError(f"{reuse}/samples.txt is not the train set of {dataset}")
+        reuse_output(run, "P1.3", reuse, ["samples.txt", "loss.csv", kind], overwrite,
+                     f"{len(trained)} mẫu, mode {run.mode}, `{kind}/`")
+        print(f"P1.3: dùng lại {reuse} ({len(trained)} mẫu, {kind}/)")
+        return
+    out = run.prepare("P1.3", overwrite=overwrite)
+    collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
+    train_stage1(collator, records, out, run.mode, model_id, steps)
+    run.record_step("P1.3", RUN, note=f"{len(records)} mẫu, {steps} bước, mode {run.mode}, `{kind}/`")
+
+
+def p1_4_train_expert(run: Run, overwrite: bool = False, reuse: Path | None = None, model_id: str = MODEL_ID,
+                      steps: int = 160, inner: int = 8, processor: str | None = None) -> None:
+    """Stage 2 on the samples of P1.3 (`tagdrive.train.stage2`), the VLM frozen; then errors.json from the
+    predictions. `reuse`: a stage 2 output folder to copy in instead; its samples.txt must be P1.3's."""
+    ids = read_ids(run.step_dir("P1.3") / "samples.txt")
+    if reuse is not None:
+        if read_ids(reuse / "samples.txt") != ids:
+            raise ValueError(f"{reuse}/samples.txt differs from the samples of P1.3")
+        out = reuse_output(run, "P1.4", reuse, ["samples.txt", "loss.csv", "expert", "predictions.npz"], overwrite,
+                           f"{len(ids)} mẫu như P1.3")
+    else:
+        out = run.prepare("P1.4", overwrite=overwrite)
+        dataset, records = train_set(run)
+        by_id = {r["id"]: r for r in records}
+        collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
+        kind = "adapter" if run.mode == "smoke" else "checkpoint"
+        train_stage2(collator, [by_id[i] for i in ids], run.step_dir("P1.3") / kind, out, model_id, steps=steps,
+                     inner=inner)
+        run.record_step("P1.4", RUN, note=f"{len(ids)} mẫu như P1.3, {steps} bước × {inner} cập nhật expert")
+    pred = np.load(out / "predictions.npz")
+    res = {"num_samples": len(ids), "note": "sai số trên mặt đường (m) trên chính các mẫu đã train"}
+    for name in ("expert", "vlm"):
+        mean, final = errors(pred[f"{name}_xyz"], pred["ego_future_xyz"])
+        res[name] = {"mean_m": round(mean, 3), "at_6_4s_m": round(final, 3)}
+    res["vlm_token_acc"] = round(float((pred["vlm_tokens"] == pred["future_tokens"]).mean()), 4)
+    (out / "errors.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
+    print(f"P1.4: expert lệch trung bình {res['expert']['mean_m']} m, VLM {res['vlm']['mean_m']} m")
+
+
+def p1_5_results(run: Run, overwrite: bool = False) -> None:
+    """Loss curves of both stages, and the trained samples' futures from above (real, expert, VLM tokens)."""
+    out = run.prepare("P1.5", overwrite=overwrite)
+    s1, s2 = run.step_dir("P1.3"), run.step_dir("P1.4")
+    plot_phase1_loss(s1 / "loss.csv", s2 / "loss.csv", out / "loss.png")
+    plot_phase1_trajectories(s2 / "predictions.npz", out / "trajectories.png", run.mode)
+    print(f"P1.5: {out / 'loss.png'}, {out / 'trajectories.png'}")
+    run.record_step("P1.5", RUN)
+
+
+FUNCS = {"p1.1": p1_1_samples, "p1.2": p1_2_conversation, "p1.3": p1_3_train_vlm, "p1.4": p1_4_train_expert,
+         "p1.5": p1_5_results}
