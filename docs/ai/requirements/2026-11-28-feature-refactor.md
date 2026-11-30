@@ -127,6 +127,35 @@ Quy ước:
 - Quyết định: run dùng lại kết quả train thì `pack/` gồm **đúng các mẫu đã train** (`--pack-ids` = `samples.txt` của lần train đó); run mới mới chọn cách đều. Pack mới giống hệt `data/packs/phase1_16` (16 id, trường, mảng); qua collate (8 camera, processor Qwen3-VL-8B): `input_ids`, `labels`, `attention_mask`, `pixel_values`, `image_grid_thw` giống hệt; chuỗi 6192 token, 130 token tính loss mỗi mẫu
 - `dataset.json` chỉ khác ở đường dẫn (nay tương đối) và bỏ `action_space`; mảng `action` bỏ khỏi mẫu và khỏi collate (expert tự tính action từ quỹ đạo)
 
+**P1.2** (30/11, `scripts/phase1.py p1.2 --run 2026-11-26_smoke`): mẫu clip 03/03, t0 = 2.0 s qua collate thật (8 camera, processor Qwen3-VL-8B)
+- `03-03_t0_2.0s_conversation.txt` (messages + chuỗi sau chat template), `_tokens.txt` (chuỗi 6192 token theo đoạn: 259 chữ, 5760 ảnh, 45 quá khứ, 128 tương lai; 130 vị trí tính loss), `_input.png`, `_answer.png`
+- Ảnh vào model 480 × 384 px = 180 token ảnh (đã kiểm khớp với số token ảnh trong chuỗi); quỹ đạo giải mã từ token lệch quỹ đạo thật tối đa 2 cm
+- Sửa lỗi tiêu đề của `show_phase1_sample.py` (25/11): tiêu đề hai dòng đè lên hàng ảnh đầu
+- Gia tốc / độ cong thật tính bằng action space của chính tokenizer (`TrajTokenizer.future_actions`), không cần mảng `action`
+
+**P1.3, P1.4** (30/11, `scripts/phase1.py p1.3 p1.4 --run 2026-11-26_smoke --reuse-vlm ../data/runs/stage1 --reuse-expert ../data/runs/stage2`):
+- Dùng lại: chép `samples.txt`, `loss.csv`, `adapter/` (stage 1) và `expert/`, `predictions.npz` (stage 2), giống từng byte bản cũ; kiểm `samples.txt` khớp đúng 16 mẫu của `pack/` và P1.4 khớp P1.3; ngày trong `run.yaml` lấy theo `loss.csv` cũ (25/11). Bản cũ trong `data/runs/` giữ tới bước dọn
+- `errors.json` (mới, tính từ `predictions.npz`): trên 16 mẫu đã train, expert lệch trung bình 1.07 m (2.76 m ở 6.4 s), VLM tự viết token lệch 1.01 m (2.61 m), đúng 54% token
+- Train chuyển từ script vào thư viện: `tagdrive.train.stage1` (mode `smoke` = QLoRA như cũ; mode `full` = mọi trọng số, vision encoder LR × 0.1, lưu `checkpoint/`), `tagdrive.train.stage2` (giống nhau ở hai mode). `tagdrive.train.vlm.load_phase1` tự nhận `adapter/` hay `checkpoint/` (dùng cho `--init-from` của phase 2)
+- Test mode full bằng Qwen3-VL tí hon (2 layer, CPU, transformers 4.57): cả 64 tham số có gradient khác 0, nhóm vision có LR = 0.1 × LR chính, hàng token mới khởi tạo bằng trung bình, lưu `checkpoint/` rồi nạp lại bằng `load_phase1` ra đúng trọng số (bf16); stage 2 chạy được trên VLM dạng checkpoint
+- Chưa có: chạy mode full trên nhiều GPU (FSDP / DeepSpeed ZeRO-3); hiện mode full chạy trong một tiến trình, model 8B cần ~128 GB nên không chạy được trên máy hiện có
+
+**P1.5** (30/11, `scripts/phase1.py p1.5 --run 2026-11-26_smoke`): `loss.png`, `trajectories.png` trùng hình cũ trong `data/runs/` đến từng điểm ảnh; hàm vẽ chuyển vào `tagdrive.train.viz`
+
+**P2.1** (30/11, `scripts/phase2.py p2.1`): keyframe đọc meta-action của T2 và tag của T3 (không tự tính lại meta-action). 6 keyframe dùng được; 28/02 giống hệt `keyframes.json` cũ, 03/03 chỉ `end_s` lệch 2e-7 s (theo T3). Thêm hình `keyframes.png` (timeline ứng viên / keyframe)
+
+**P2.2–P2.4** (30/11, `--reuse-coc ../data/coc/terra-medium-structured`, không gọi API):
+- Kiểm trước khi chép: nhãn khớp đúng các keyframe của P2.1; mọi nhãn có dòng `ok` ở cả 3 lượt kiểm tra
+- `cot_*.yaml`, 6 file kiểm tra, `run.yaml`, `review.yaml` giống từng byte bản cũ; `usage.jsonl` (24 dòng) tách theo bước: 6 dòng gán nhãn vào P2.2, 18 dòng kiểm tra vào P2.3
+- `review.yaml`: 6/6 câu đã duyệt (ok 4, wrong 2); code không bao giờ ghi đè khi file đã có, kể cả với `--overwrite` hay `--reuse-coc`
+- Gọi API chỉ khi có `--api`; `--estimate` in chi phí mà không gọi
+
+**P2.5** (30/11, `--pack-ids ../data/runs/phase2/samples.txt`): 6 mẫu (4 câu VLM `ok` của 03/03, 2 câu người sửa của 28/02, bỏ 0). 4 mẫu chung với `data/samples/phase2` giống hệt; `pack/` giống `data/packs/phase2_4`; qua collate giống hệt (số token tính loss 155, 148, 146, 143). `checks.json` mới ghi cả câu bị bỏ và lý do
+
+**P2.6, P2.7** (30/11, `--reuse-train ../data/runs/phase2`): chép giống từng byte; `run.yaml` ghi 4 mẫu đã train, 2 mẫu câu người sửa chưa được train. `loss.png`, `answers.png` trùng hình cũ đến từng điểm ảnh. Sửa lỗi vẽ khi chỉ có 1 mẫu (`plt.subplots(2, 1)` trả mảng 1 chiều)
+- Train chuyển vào `tagdrive.train.phase2_train`; `--init-from` nhận `adapter/` (smoke) hoặc `checkpoint/` (full), mode phải khớp. Test mode full bằng Qwen3-VL tí hon: train từ `checkpoint/` phase 1, câu CoC có loss riêng, ra `checkpoint/` nạp lại được
+- Bỏ mẫu C thô (`coc/sample.py`); `docs/training_handoff.md` viết lại theo mẫu P1.1 / P2.5
+
 ## Chuyển output cũ
 
 | Output cũ | Vào |
@@ -142,8 +171,13 @@ Quy ước:
 | `data/samples/phase2` | P2.5 (so với bản chạy lại) |
 | `data/runs/phase2` | P2.6, P2.7 |
 
+Kiểm kê 30/11 (so hash từng file cũ với cây mới): mọi file cũ hoặc có trong cây, hoặc khác theo cách dự kiến (đường dẫn tương đối, mẫu bỏ bớt trường, `tracks.csv` do YOLO chạy trên GPU khác, mẫu C thô đã bỏ, hình kiểm T1 vẽ ở mốc khác). Cây mới không có đường dẫn tuyệt đối, mọi `source_dir` trỏ vào `data/raw/`. Quyết định của user (30/11):
+- **Giữ** `data/coc/terra-medium` (lần gán nhãn 19/11, có `review.yaml` duyệt lần đầu): note canvas Phase 2 còn trích để so với lần có cấu trúc; xoá sau khi note không cần nữa
+- **Đã xoá** `tagdrive/experiments/outputs` (thử nghiệm 7–10/11; 4 JSON còn trong lịch sử git)
+- Các mục dưới: **chưa xoá**, chờ user
+
 **Xoá** sau khi cây mới đã kiểm tra xong, theo danh sách đường dẫn cụ thể, user xác nhận trước:
-- `data/coc/terra-medium`
+- ~~`data/coc/terra-medium`~~ (giữ, xem trên)
 - `tagdrive/outputs/{label_video,check_calib,ui_mockup}` (hai cái đầu sinh lại vào cây)
 - `data/slides-assets`, `superseded/`, `*.log`, `*.bak`
 - 2 symlink tạm `data/<clip>` (sau khi không còn output cũ nào đọc `source_dir` cũ)
@@ -201,4 +235,4 @@ Quy ước:
 	- Hệ quả: chạy lại P2.5 sẽ ra **6 mẫu** (4 câu VLM `ok` của 03/03 + 2 câu người sửa của 28/02), trong khi P2.6 (dùng lại) đã train trên 4. `06_train/samples.txt` giữ đúng 4 mẫu đã train; `run.yaml` ghi chênh lệch này.
 - [x] Mẫu C thô của bước CoC (`<coc run>/<clip>/samples/`, `coc/sample.py`): P2.5 không đọc, đã thay thế nó. **Bỏ** cả output lẫn code, sửa `docs/training_handoff.md` theo (user, 28/11).
 - [x] Cỡ ô lưới khi chia tập: **tạm 2 km** (user, 28/11; hai clip cách nhau ~6.8 km). Hạn chế đã biết: lưới có biên cứng, hai clip cùng một ngã tư nằm hai bên biên vẫn bị chia vào hai tập; cách thay thế là gom clip theo khoảng cách quỹ đạo (thành phần liên thông, ngưỡng ~1 km). Ghi trong note `Slide báo cáo - Ghi chú trình bày`.
-- [ ] Mẫu dùng cho P1.2: đề xuất clip 03/03, t0 = 2.0 s (keyframe cut-in, cũng có trong phase 2, nên so được cùng một t0 ở hai phase).
+- [ ] Mẫu dùng cho P1.2: đang dùng mặc định clip 03/03, t0 = 2.0 s (keyframe cut-in, cũng có trong phase 2, nên so được cùng một t0 ở hai phase); đổi bằng tham số `sample` của `p1_2_conversation`. Chờ user xác nhận.
