@@ -1,0 +1,6 @@
+# Train / val / test split by region (tagdrive.prep.split, pipeline step T4, mode full only).
+# Whole clips, grouped by a grid cell of their start point; a whole cell goes to one split.
+cell_km: 2.0      # temporary (user, 2026-11-28); the two clips start ~6.8 km apart
+val_frac: 0.1
+test_frac: 0.1
+seed: 0

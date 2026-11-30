@@ -21,6 +21,22 @@ from .schema import Tag
 
 _LABEL_KEYS = {"tag", "start_s", "end_s"}
 
+# empty label file for a new clip (filled by a person while watching the label video)
+LABEL_TEMPLATE = """\
+# Human labels for one clip (times in seconds from the first CAM_P_F frame, as shown in the label video).
+# Definitions (assumptions agreed 2026-11-09, mentor not asked yet):
+#   cut_in   a car / bus / truck (not motorcycles, for now) ahead (within ~25 m) moves into the ego lane, from the next
+#            lane or from a side road, and stays in it at least ~0.8 s.
+#   start_s  when it starts moving sideways toward the ego lane (or turns the blinker on), Alpamayo-R1 Tab. 3.
+#            Already moving when it first appears? use that time and add  start_observed: false
+#   enter_s  (optional) when the middle of its bottom crosses the ego-lane border
+#   end_s    when the whole vehicle is inside the ego lane
+#   cls, side, note: optional (side = where it comes from: left / right)
+clip_id: {clip_id}
+labels: []
+#  - {{tag: cut_in, start_s: 0.0, enter_s: 0.0, end_s: 0.0, cls: car, side: right, note: ""}}
+"""
+
 
 def temporal_iou(a0: float, a1: float, b0: float, b1: float) -> float:
     inter = max(0.0, min(a1, b1) - max(a0, b0))

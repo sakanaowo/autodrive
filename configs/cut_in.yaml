@@ -12,7 +12,7 @@ ttc_smooth_s: 1.0         # window of the closing speed estimate (for min time-t
 min_closing_mps: 0.5      # slower closing -> no TTC
 
 # detection + tracking (ultralytics, [track] extra)
-model: experiments/yolo11s.pt
+model: weights/yolo11s.pt   # relative to VF/data (the pipeline resolves it)
 tracker: bytetrack.yaml
 conf: 0.25
 classes: [car, bus, truck]   # motorcycles not counted for now (user decision 2026-11-09)

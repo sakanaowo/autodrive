@@ -1,4 +1,5 @@
-"""Visual checks: lateral offset over time, annotated video, lane lines on the image."""
+"""Visual checks: lateral offset over time, annotated video, lane lines on the image, ego meta-actions,
+label video."""
 
 from __future__ import annotations
 
@@ -92,3 +93,50 @@ def write_annotated(clip, tracks: pd.DataFrame, tags, config, path: str | Path, 
             writer.write(cv2.resize(img, size))
     finally:
         writer.release()
+
+
+def plot_ego(ego, tags, path: str | Path) -> None:
+    """Speed and heading change of the ego over time, with the meta-action segments shaded."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, (a1, a2) = plt.subplots(2, 1, figsize=(12, 6), sharex=True)
+    a1.plot(ego.t, ego.speed, color="k")
+    a1.set_ylabel("speed (m/s)")
+    a2.plot(ego.t, np.degrees(ego.heading - ego.heading[0]), color="k")
+    a2.set_ylabel("heading change (deg, left +)")
+    a2.set_xlabel("clip time (s)")
+    for i, g in enumerate(tags):
+        ax = a1 if ".long." in g.tag else a2
+        ax.axvspan(g.start_s, g.end_s, alpha=0.15, color=f"C{i % 10}")
+        ax.text((g.start_s + g.end_s) / 2, ax.get_ylim()[1], g.attributes["caption"], ha="center", va="top",
+                fontsize=8)
+    for ax in (a1, a2):
+        ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
+    plt.close(fig)
+
+
+def write_label_video(camera_dir: str | Path, path: str | Path, scale: float = 0.5) -> tuple[int, float]:
+    """Raw camera video with a large clock (seconds from the first frame), for labeling events by eye: no
+    detections drawn, so labels are not biased by the tagger. -> (frames, fps)."""
+    from .data.frames import FrameSource
+
+    src = FrameSource(camera_dir)
+    times = src.timestamps()
+    fps = (len(times) - 1) / (times[-1] - times[0])
+    writer = None
+    for t, img in src:
+        h, w = img.shape[:2]
+        size = (int(w * scale), int(h * scale))
+        if writer is None:
+            writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, size)
+        small = cv2.resize(img, size)
+        cv2.rectangle(small, (0, 0), (260, 60), (0, 0, 0), -1)
+        cv2.putText(small, f"t={t:6.2f}s", (10, 44), cv2.FONT_HERSHEY_SIMPLEX, 1.3, (0, 255, 255), 3)
+        writer.write(small)
+    writer.release()
+    return len(times), fps
