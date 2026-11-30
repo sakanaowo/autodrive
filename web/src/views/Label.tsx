@@ -1,12 +1,98 @@
 // A -> C steps 3-6 on one keyframe: which keyframe, the 16 frames the VLM saw, the prompt, the CoC sentence,
 // the 3 validation passes and the human review form.
 import { useEffect, useRef, useState } from "react";
-import { api, frameUrl, type Keyframe, type KeyframeDetail, type LabelFrame, type ReviewEntry, type StageResult, type Timeline as TL, type Verdict } from "../api";
+import { api, frameUrl, type CocStructured, type Keyframe, type KeyframeDetail, type LabelFrame, type ReviewEntry, type StageResult, type Timeline as TL, type Verdict } from "../api";
 import { metaName } from "../util";
 
 export const kfSources = (k: Pick<Keyframe, "sources">) => k.sources.map((s) => (s.kind === "cut_in" ? `cut-in xe ${s.track_id ?? ""}` : metaName(s.tag ?? ""))).join(", ");
 
 export const VERDICT_VI: Record<Verdict, string> = { ok: "Đúng", wrong: "Sai", unsure: "Chưa chắc" };
+
+// paper Tab. 1 decisions and Tab. 2 categories (names as the VLM returns them) with a short Vietnamese meaning
+const DECISION_VI: Record<string, string> = {
+  "Set speed tracking": "giữ / đạt tốc độ khi đường thoáng",
+  "Lead obstacle following": "giữ khoảng cách với xe trước cùng làn",
+  "Speed adaptation (road events)": "chỉnh tốc độ theo đường: cua, dốc, gờ, vòng xuyến",
+  "Gap-searching (for LC/merge/zipper)": "chỉnh tốc độ tìm khe để chuyển / nhập làn",
+  "Acceleration for passing/overtaking": "tăng tốc để vượt",
+  "Yield (agent right-of-way)": "chậm / dừng nhường đường (cả xe cắt mặt)",
+  "Stop for static constraints": "dừng ở vạch, đèn đỏ",
+  "Lane keeping & centering": "giữ làn",
+  "Merge / Split (facility change)": "nhập / tách đường (ramp)",
+  "Out-of-lane nudge (straddle avoidance)": "lấn vạch ngắn để tránh rồi về làn",
+  "In-lane nudge": "lệch trong làn để tránh",
+  "Lane change (lateral push)": "chuyển sang làn bên",
+  "Pull-over / curb approach": "tấp lề",
+  "Turn (intersection/roundabout/U-turn)": "rẽ, vòng xuyến, quay đầu",
+  "Lateral maneuver abort": "huỷ thao tác ngang đang làm",
+  None: "không có quyết định ở kênh này",
+};
+const CATEGORY_VI: Record<string, string> = {
+  "Critical objects": "vật thể",
+  "Traffic lights": "đèn giao thông",
+  "Yield/Stop control": "biển nhường / dừng",
+  "Road events": "đặc điểm đường",
+  "Lane / lanelines": "làn, vạch kẻ",
+  "Routing intent": "hướng cần đi",
+  "ODD constraints": "điều kiện vận hành",
+};
+const DIR_VI = { left: "trái", right: "phải" } as const;
+const UNCERTAINTY_VI = { low: "đoán, khá chắc", high: "đoán, chưa chắc" } as const;
+
+function Decision({ name, dir = "none" }: { name: string; dir?: CocStructured["driving_decision"]["lateral_direction"] }) {
+  return (
+    <span className={`dec${name === "None" ? " none" : ""}`}>
+      <b>
+        {name}
+        {dir !== "none" && `, ${DIR_VI[dir]}`}
+      </b>
+      {DECISION_VI[name] && <span className="gloss">{DECISION_VI[name]}</span>}
+    </span>
+  );
+}
+
+/** The structured part of a CoC label (paper §4.1): one longitudinal and one lateral decision, then the critical
+ * components the sentence is allowed to name. Sentence-only labels (repo prompt) say so instead. */
+export function StructuredView({ s }: { s: CocStructured | null }) {
+  if (!s) return <p className="muted small">Nhãn này chỉ có câu (prompt của repo): chưa tách quyết định lái và critical components.</p>;
+  const d = s.driving_decision;
+  return (
+    <dl className="facts struct">
+      <div>
+        <dt>quyết định dọc</dt>
+        <dd>
+          <Decision name={d.longitudinal} />
+        </dd>
+      </div>
+      <div>
+        <dt>quyết định ngang</dt>
+        <dd>
+          <Decision name={d.lateral} dir={d.lateral_direction} />
+        </dd>
+      </div>
+      <div>
+        <dt>critical components</dt>
+        <dd>
+          {s.critical_components.length ? (
+            <ul className="comps">
+              {s.critical_components.map((c, i) => (
+                <li key={i}>
+                  <span className="cat" title={c.category}>
+                    {CATEGORY_VI[c.category] ?? c.category}
+                  </span>
+                  {c.description}
+                  {c.uncertainty !== "none" && <span className="unc">{UNCERTAINTY_VI[c.uncertainty]}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="muted">không có (quyết định không do yếu tố nào gây ra)</span>
+          )}
+        </dd>
+      </div>
+    </dl>
+  );
+}
 const VERDICT_KEYS: Verdict[] = ["ok", "wrong", "unsure"];
 
 /** The labeled keyframes of the run as chips: time, where it comes from, review state. */
@@ -156,6 +242,7 @@ export function CocCard({ detail }: { detail: KeyframeDetail }) {
   return (
     <div className="coc">
       <blockquote>{L.coc}</blockquote>
+      <StructuredView s={L.structured} />
       <dl className="facts">
         <div>
           <dt>keyframe</dt>
@@ -367,7 +454,7 @@ export function ReviewForm({ run, clip, detail, onSaved, hasNext, active = true 
 
   return (
     <form className="rform" onSubmit={(e) => (e.preventDefault(), void save(false))}>
-      <div className="verdicts" role="radiogroup" aria-label="Câu CoC này">
+      <div className="verdicts" role="radiogroup" aria-label="Nhãn này: câu, quyết định và critical components">
         {VERDICT_KEYS.map((v, i) => (
           <button type="button" key={v} role="radio" aria-checked={d.verdict === v} className={`vbtn ${v}`} onClick={() => setD({ ...d, verdict: d.verdict === v ? null : v })}>
             <kbd>{i + 1}</kbd> {VERDICT_VI[v]}
@@ -376,7 +463,7 @@ export function ReviewForm({ run, clip, detail, onSaved, hasNext, active = true 
       </div>
       <label>
         Ghi chú
-        <textarea rows={2} value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} placeholder="vì sao sai / chưa chắc (tuỳ chọn)" />
+        <textarea rows={2} value={d.note} onChange={(e) => setD({ ...d, note: e.target.value })} placeholder="vì sao sai / chưa chắc: câu, quyết định hay component nào (tuỳ chọn)" />
       </label>
       <label>
         Câu sửa

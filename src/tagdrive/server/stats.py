@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from functools import lru_cache
 
 from ..coc.validate import STAGES
@@ -62,25 +63,38 @@ def _clip_side(cat: Catalog, clip_id: str) -> dict:
         "raw": _stat(lines=[f"{n_cam} camera, {_range(frames.values())} ảnh mỗi camera",
                             f"dài {clip.meta['duration_us'] / 1e6:.1f} s"]),
         "prep": _stat(lines=[f"{n_bad} đoạn lỗi"], steps={
-            "1": _step(f"clip dài {dur:.1f} s"), "2": _step(f"{n_cam} camera"),
-            "3": _step(f"bộ có hiệu lực từ {calib_from}" if calib_from else "không có calibration.json", not calib_from),
-            "4": _step(f"{len(clip.ego_t)} mốc, ~{ego_hz:.0f} Hz"), "5": _step(f"{n_bad} đoạn lỗi")}),
+            "1": _step(f"clip dài {dur:.1f} s, {n_cam} camera"),
+            "2": _step(f"bộ có hiệu lực từ {calib_from}" if calib_from else "không có calibration.json", not calib_from),
+            "3": _step(f"{len(clip.ego_t)} mốc, ~{ego_hz:.0f} Hz"), "4": _step(f"{n_bad} đoạn lỗi")}),
         "clip": _stat(lines=[f"quỹ đạo xe 10 Hz, {len(ego.t)} mốc", f"{CAMERA} mất {gaps} frame lẻ"]),
-        "a_to_b": _stat(lines=[f"{n_b} mẫu lái"], steps={
-            "1": _step(f"{n_cand} t0"), "2": _step(f"{n_b} hợp lệ"), "3": _step("80 + 4 mốc / mẫu"),
-            "4": _step("80 mốc / mẫu"), "5": _step("gốc tại xe lúc t0"), "6": _step(f"{n_cam} × 4 ảnh / mẫu"),
-            "7": _step(f"{n_cam} × 4 thời điểm"), "8": _step(f"{n_b} mẫu")}),
+        "sampling": _stat(lines=[f"{n_b} mẫu lái"], steps={
+            "1": _step(f"{n_cand} t0"), "2": _step("80 + 4 mốc / mẫu"), "3": _step(f"{n_b} hợp lệ"),
+            "4": _step("80 mốc, gốc tại xe lúc t0"), "5": _step(f"{n_cam} × 4 ảnh / mẫu"),
+            "6": _step("45 token / mẫu"), "7": _step("128 token / mẫu"), "8": _step("3 tin nhắn / mẫu"),
+            "9": _step(f"{n_b} mẫu")}),
         "sample_b": _stat(lines=[f"{n_b} mẫu hợp lệ (đủ {n_cam} camera)"]),
     }
 
 
-def _a_to_c(cat: Catalog, clip_id: str, run: str | None) -> tuple[dict, dict, dict]:
-    """Stats of A → C, B → C and C."""
+def _phase2_count(cat: Catalog, clip_id: str, run: str) -> str:
+    """Train-ready samples of this clip and run in <data>/samples/phase2 (scripts/export_phase2.py)."""
+    d = cat.cfg.processed_dir.parent / "samples" / "phase2"
+    try:
+        meta = json.loads((d / "dataset.json").read_text())
+    except (OSError, ValueError):
+        return "chưa xuất"
+    if Path(meta.get("coc_run", "")).name != run:
+        return f"chưa xuất (đang có của lần chạy {Path(meta.get('coc_run', '')).name})"
+    return f"{(meta['clips'].get(clip_id) or {}).get('num_samples', 0)} mẫu trong samples/phase2"
+
+
+def _phase2(cat: Catalog, clip_id: str, run: str | None) -> dict[str, dict]:
+    """Stats of the phase 2 nodes: keyframes, CoC labeling, CoC trace, CoC sampling and C."""
     clip, ego, meta = bundle(cat, clip_id)
     has_tracker = cat.cfg.cut_in_dir.is_dir() and (cat.cfg.cut_in_dir / clip_id / "tags.jsonl").is_file()
     n_cut = sum(1 for g in cut_in_tags(cat, clip_id) if g.tag == "cut_in")
-    steps = {"0": _step(f"{n_cut} cut-in") if has_tracker else _step("chưa chạy tracker", True),
-             "1": _step(f"{len(meta)} đoạn")}
+    kf_steps = {"1": _step(f"{len(meta)} đoạn"),
+                "3": _step(f"{n_cut} cut-in") if has_tracker else _step("chưa chạy tracker", True)}
     cfg = coc_config()
     n_img = int(round((cfg.history_s + cfg.future_s) / cfg.step_s))
     try:
@@ -91,9 +105,10 @@ def _a_to_c(cat: Catalog, clip_id: str, run: str | None) -> tuple[dict, dict, di
         from ..coc.keyframes import select_keyframes
 
         sel = select_keyframes(clip, cut_in_tags(cat, clip_id), cfg).keyframes
-        steps["2"] = _step(f"{len(sel)} mốc, {sum(k.ok for k in sel)} dùng")
+        kf_steps["6"] = _step(f"{len(sel)} mốc, {sum(k.ok for k in sel)} dùng")
         missing = _stat("missing", ["chưa có lần chạy CoC cho clip này"])
-        return _stat("missing", ["chưa có lần chạy CoC cho clip này"], steps), missing, missing
+        return {"kf_select": _stat(lines=[f"{sum(k.ok for k in sel)} keyframe"], steps=kf_steps),
+                "coc_label": missing, "coc_trace": missing, "coc_sample": missing, "sample_c": missing}
 
     run_dir = cat.run_dir(run)
     n_ok = sum(k["status"] == "ok" for k in kfs)
@@ -108,11 +123,10 @@ def _a_to_c(cat: Catalog, clip_id: str, run: str | None) -> tuple[dict, dict, di
     verdicts = [(e or {}).get("verdict") for e in reviews]
     n_lab, n_rev, n_wrong = len(labeled), sum(v is not None for v in verdicts), verdicts.count("wrong")
 
-    steps["2"] = _step(f"{len(kfs)} mốc, {n_ok} dùng")
-    steps["3"] = _step(f"{n_ok} × {n_img} ảnh")
-    steps["4"] = _step(f"{n_lab} câu, ${cost['coc']:.3f}")
+    kf_steps["6"] = _step(f"{len(kfs)} mốc, {n_ok} dùng")
+    steps = {"1": _step(f"{n_ok} × {n_img} ảnh"), "2": _step(f"{n_lab} câu, ${cost['coc']:.3f}")}
     low = f", thấp nhất {min(scores):.2f}" if scores else ""
-    steps["5"] = _step(f"{len(rows)} lượt{low}", any(not r.get("ok") for r in rows))
+    steps["3"] = _step(f"{len(rows)} lượt{low}", any(not r.get("ok") for r in rows))
     # the machine cannot tell right from wrong: it only asks for a look (not reviewed, unsure, VLM vs tracker);
     # "sai" is always the reviewer's verdict and is said so
     from .results import disagreements, labels, settled
@@ -120,33 +134,38 @@ def _a_to_c(cat: Catalog, clip_id: str, run: str | None) -> tuple[dict, dict, di
     open_dis = [d for d in disagreements(cat, clip_id, labels(cat, run, clip_id)["items"]) if not settled(d)]
     n_open = sum(v in (None, "unsure") for v in verdicts)
     said = f"người duyệt chấm {n_wrong} sai" if n_wrong else ""
-    steps["6"] = _step(f"{n_rev}/{n_lab} đã duyệt" + (f"; {said}" if said else ""),
+    steps["4"] = _step(f"{n_rev}/{n_lab} đã duyệt" + (f"; {said}" if said else ""),
                        warn=n_open > 0 or bool(open_dis))
     callout = None
     if open_dis:
         callout = (f"{len(open_dis)} chỗ câu CoC và tracker nói khác nhau về cut-in mà chưa có kết quả duyệt. "
-                   "Máy không biết bên nào đúng: cần người xem ở bước 6.")
+                   "Máy không biết bên nào đúng: cần người xem ở bước 4.")
     elif n_wrong and scores and all(r.get("ok") for r in rows):
         callout = (f"Ghi nhận: {said}/{n_lab} câu, trong khi điểm VLM tự chấm đều ≥ {min(scores):.2f}. "
                    "Điểm tự chấm không thay được người duyệt.")
     need = n_open + len([d for d in open_dis if d["kind"] == "tagger_only"])
-    a2c = _stat("error" if errors else "done", [f"{n_ok} keyframe → {n_lab} câu CoC, ${cost['coc'] + cost['stage']:.3f}"],
-                steps, f"{need} cần người xem" if need else (f"người duyệt: {n_wrong} sai" if n_wrong else None), callout,
-                badge_kind="warn" if need else "info", callout_step="6")
+    label = _stat("error" if errors else "done", [f"{n_ok} keyframe → {n_lab} câu CoC, ${cost['coc'] + cost['stage']:.3f}"],
+                  steps, f"{need} cần người xem" if need else (f"người duyệt: {n_wrong} sai" if n_wrong else None),
+                  callout, badge_kind="warn" if need else "info", callout_step="4")
+    trace = _stat("done" if n_lab else "missing",
+                  [f"{n_lab} CoC trace", f"người duyệt: {n_rev - n_wrong} đúng, {n_wrong} sai; {n_lab - n_rev} chưa duyệt"],
+                  badge=f"{n_open} chưa duyệt" if n_open else None)
 
     sdir = run_dir / clip_id / "samples"
     n_c = len(list(sdir.glob("*.json"))) if sdir.is_dir() else 0
-    b2c = _stat("done" if n_c else "missing", [f"{n_c} mẫu C"],
-                {"1": _step(f"{n_lab} nhãn"), "2": _step(f"{n_c} mẫu"), "3": _step(f"{n_c} mẫu C")})
-    c = _stat("done" if n_c else "missing",
-              [f"{n_c} mẫu C", f"người duyệt: {n_rev - n_wrong} đúng, {n_wrong} sai; {n_lab - n_rev} chưa duyệt"],
-              badge=f"{n_open} chưa duyệt" if n_open else None)
-    return a2c, b2c, c
+    # the rule of Lấy mẫu CoC step 1: a person's corrected sentence, or the VLM one judged right
+    n_use = sum(1 for e in reviews if e and (e.get("corrected_coc") or e.get("verdict") == "ok"))
+    sampling = _stat("done" if n_c else "missing", [f"{n_use}/{n_lab} CoC trace dùng được → {n_c} mẫu C"],
+                     {"1": _step(f"{n_use}/{n_lab} dùng được", warn=n_use < n_lab), "2": _step(f"{n_c} mẫu"),
+                      "3": _step(f"{n_c} mẫu C thô"), "4": _step(_phase2_count(cat, clip_id, run))})
+    c = _stat("done" if n_c else "missing", [f"{n_c} mẫu C"])
+    return {"kf_select": _stat(lines=[f"{n_ok} keyframe"], steps=kf_steps), "coc_label": label, "coc_trace": trace,
+            "coc_sample": sampling, "sample_c": c}
 
 
 def node_stats(cat: Catalog, clip_id: str, run: str | None = None) -> dict[str, dict]:
     out = _clip_side(cat, clip_id)
-    out["a_to_c"], out["b_to_c"], out["sample_c"] = _a_to_c(cat, clip_id, run)
+    out.update(_phase2(cat, clip_id, run))
     for n in NODES:
         out.setdefault(n.id, _stat("todo"))
     return out

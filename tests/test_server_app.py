@@ -31,8 +31,8 @@ def test_lists(ws):
 
 def test_graph_with_stats(ws):
     g = ws["client"].get("/api/graph", params={"clip": ws["clip_id"], "run": "run1"}).json()
-    assert {n["id"] for n in g["nodes"]} >= {"clip", "a_to_c"}
-    assert g["stats"]["a_to_c"]["steps"]["0"]["text"] == "1 cut-in"
+    assert {n["id"] for n in g["nodes"]} >= {"clip", "kf_select", "coc_label"}
+    assert g["stats"]["kf_select"]["steps"]["3"]["text"] == "1 cut-in"
     assert "stats" not in ws["client"].get("/api/graph").json()
 
 

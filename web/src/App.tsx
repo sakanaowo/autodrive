@@ -69,8 +69,8 @@ export function App() {
     (clip: string, t_us: number, where: "review" | "tracker" = "review") =>
       update(
         where === "review"
-          ? { tab: "graph", clip, run: runFor(runs, clip), node: "a_to_c", step: "6", kf: t_us, t: t_us / 1e6 }
-          : { tab: "graph", clip, run: runFor(runs, clip), node: "a_to_c", step: "0", kf: undefined, t: t_us / 1e6 },
+          ? { tab: "graph", clip, run: runFor(runs, clip), node: "coc_label", step: "4", kf: t_us, t: t_us / 1e6 }
+          : { tab: "graph", clip, run: runFor(runs, clip), node: "kf_select", step: "3", kf: undefined, t: t_us / 1e6 },
         true,
       ),
     [update, runs],

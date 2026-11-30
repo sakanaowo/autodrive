@@ -55,6 +55,7 @@ export type GraphNode = {
   steps: Step[];
   ext_in: string | null;
   ext_out: string | null;
+  group: string | null; // canvas group (Graph.groups)
   inputs: string[];
   outputs: string[];
 };
@@ -73,7 +74,8 @@ export type NodeStat = {
   callout_step: string | null; // shown only on this step
 };
 
-export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; stats?: Record<string, NodeStat> };
+export type GraphGroup = { id: string; label: string };
+export type Graph = { nodes: GraphNode[]; edges: GraphEdge[]; groups?: GraphGroup[]; stats?: Record<string, NodeStat> };
 
 export type Keyframe = {
   t_us: number;
@@ -104,12 +106,21 @@ export type StageResult = {
 } | null;
 export type ReviewEntry = { clip_id: string; t_s: number; coc: string; verdict: Verdict | null; note: string; corrected_coc: string };
 export type LabelFrame = { file: string; t_us: number; frame_idx: number };
+/** Structured CoC sample of the paper (§4.1): driving decision (Tab. 1) + critical components (Tab. 2).
+ * Only labels of prompt coc_structured_v1 have it; sentence-only labels give null. */
+export type CocStructured = {
+  driving_decision: { longitudinal: string; lateral: string; lateral_direction: "left" | "right" | "none" };
+  critical_components: { category: string; description: string; uncertainty: "low" | "high" | "none" }[];
+};
+
 export type KeyframeDetail = {
   clip_id: string;
   t_us: number;
   keyframe: Keyframe;
   label: {
     coc: string;
+    structured: CocStructured | null;
+    prompt_version: string | null;
     frames: LabelFrame[];
     prompt: { role: string; m_type: string; content: string | null }[];
     usage: Usage | null;
@@ -252,6 +263,7 @@ export type LabelItem = {
   t_us: number;
   sources: Keyframe["sources"];
   coc: string;
+  structured: CocStructured | null;
   cost_usd: number | null;
   stages: Record<"1" | "2" | "3", LabelStage | null>;
   verdict: Verdict | null;

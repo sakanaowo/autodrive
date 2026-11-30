@@ -11,6 +11,7 @@ import yaml
 from ..coc.label import label_path
 from ..coc.review import HEADER, MATCH_US, VERDICTS, load_review
 from .catalog import BadRequest, Catalog, DataError, NotFound
+from .data import label_parts
 
 _LOCK = threading.Lock()
 
@@ -24,7 +25,7 @@ def save_review(cat: Catalog, run: str, clip_id: str, t_us: int, verdict: str | 
     ypath = label_path(run_dir, clip_id, t_us)
     if not ypath.is_file():
         raise NotFound(f"no CoC label at {t_us} us in {run}/{clip_id}")
-    coc = yaml.safe_load(ypath.read_text(encoding="utf-8"))["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"]
+    coc, _ = label_parts(yaml.safe_load(ypath.read_text(encoding="utf-8"))["final_content"])
     path = run_dir / "review.yaml"
     with _LOCK:
         try:

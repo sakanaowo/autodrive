@@ -30,6 +30,19 @@ _EXTRA_KEYS = ("model", "requested_model", "reasoning_effort", "max_output_token
 _EVAL_KEYS = ("ok", "error", "parse_error", "evaluation", "frame_times_us", "usage", "video_segment", "response_id")
 
 
+def label_parts(final_content: dict) -> tuple[str, dict | None]:
+    """(CoC sentence, structured part) of a label's `final_content`.
+
+    The structured part (driving decision + critical components, prompt coc_structured_v1, paper §4.1) is None
+    for a sentence-only label of the repo prompt. Both kinds keep the sentence at the same place.
+    """
+    coc = final_content["ego_behavior_schema"]["effect_on_ego_behavior"]
+    if "driving_decision" not in final_content:
+        return coc, None
+    return coc, {"driving_decision": final_content["driving_decision"],
+                 "critical_components": final_content.get("critical_components") or []}
+
+
 def coc_config() -> CocConfig:
     return CocConfig.from_yaml(COC_YAML) if COC_YAML.is_file() else CocConfig()
 
@@ -142,8 +155,11 @@ def keyframe_detail(cat: Catalog, run: str, clip_id: str, t_us: int) -> dict:
     ypath = label_path(run_dir, clip_id, t_us)
     if ypath.is_file():
         rec = yaml.safe_load(ypath.read_text(encoding="utf-8"))
+        coc, structured = label_parts(rec["final_content"])
         label = {
-            "coc": rec["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"],
+            "coc": coc,
+            "structured": structured,
+            "prompt_version": rec.get("coc_prompt_version"),
             "frames": rec["extra"]["frames"],
             "prompt": [{"role": m["role"], "m_type": m["m_type"],
                         "content": None if m["m_type"] == "video" else m["content"]} for m in rec["prompt"]],

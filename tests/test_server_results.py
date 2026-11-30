@@ -42,8 +42,8 @@ def test_offline_rebuild_entries_do_not_hide_the_label_settings(ui_ws, tmp_path)
     runs["runs"].append({"clip_id": ui_ws["clip_id"], "offline": True, "model": "other-model"})
     (run_dir / "run.yaml").write_text(yaml.safe_dump(runs))
     g = fill_params(graph_dict(), cat, ui_ws["clip_id"], ui_ws["run"])
-    a2c = next(n for n in g["nodes"] if n["id"] == "a_to_c")
-    model = next(p for p in a2c["steps"][4]["how"]["params"] if p["source"] == "run.model")
+    lab = next(n for n in g["nodes"] if n["id"] == "coc_label")
+    model = next(p for p in lab["steps"][1]["how"]["params"] if p["source"] == "run.model")
     assert model["value"] == "gpt-6.1-terra"
 
 

@@ -37,7 +37,7 @@ const sampleState = (it: LabelItem) => (!it.sample ? "chưa có" : it.sample.sta
 type PickLabel = (t_us: number, clip?: string) => void;
 
 export function LabelsTable({ items, kf, onPick, showClip = false }: { items: LabelItem[]; kf: number | null; onPick: PickLabel; showClip?: boolean }) {
-  if (!items.length) return <p className="muted">Lần chạy này chưa có nhãn nào cho clip.</p>;
+  if (!items.length) return <p className="muted">Lần chạy này chưa có CoC trace nào cho clip.</p>;
   return (
     <table className="kftable cars labels">
       <thead>

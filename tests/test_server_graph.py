@@ -28,25 +28,42 @@ def test_kinds_and_steps():
             assert not n.steps, n.id
 
 
-def test_process_nodes_sit_between_data_nodes():
-    kind = {n.id: n.kind for n in NODES}
-    for e in EDGES:
-        assert not (kind[e.source] == "process" and kind[e.target] == "process"), e
+def test_process_nodes_have_inputs_and_outputs():
+    # the canvas chains some processes directly (Chọn keyframe -> Gán nhãn CoC)
+    for n in NODES:
+        if n.kind == "process":
+            assert any(e.target == n.id for e in EDGES) and any(e.source == n.id for e in EDGES), n.id
 
 
-def test_a_to_c_steps_follow_the_note():
-    a2c = node("a_to_c")
-    assert [s.no for s in a2c.steps] == ["0", "1", "2", "3", "4", "5", "6"]
-    assert a2c.steps[-1].name == "Người duyệt" and a2c.steps[-1].added
+def test_phase2_follows_the_canvas():
+    assert [s.no for s in node("kf_select").steps] == ["1", "2", "3", "4", "5", "6"]
+    lab = node("coc_label")
+    assert [s.no for s in lab.steps] == ["1", "2", "3", "4"] and lab.steps[-1].name == "Người duyệt"
+    sample = node("coc_sample")
+    assert [s.no for s in sample.steps] == ["1", "2", "3", "4"] and not any(s.added for s in sample.steps)
+    assert not any(s.todo for s in sample.steps)
+    chain = [("clip", "kf_select"), ("kf_select", "coc_label"), ("coc_label", "coc_trace"),
+             ("coc_trace", "coc_sample"), ("clip", "coc_sample"), ("coc_sample", "sample_c")]
+    assert all(any((e.source, e.target) == c for e in EDGES) for c in chain)
+
+
+def test_nodes_sit_in_canvas_groups():
+    from tagdrive.server.graph import GROUPS
+
+    ids = {g for g, _ in GROUPS}
+    assert all(n.group is None or n.group in ids for n in NODES)
+    assert {n.id for n in NODES if n.group == "phase2"} == {"kf_select", "coc_label", "coc_trace", "coc_sample",
+                                                             "sample_c"}
 
 
 def test_graph_dict_is_json_with_in_out():
     g = graph_dict()
     json.dumps(g, ensure_ascii=False)
-    a2c = next(n for n in g["nodes"] if n["id"] == "a_to_c")
-    assert a2c["inputs"] == ["clip"] and a2c["outputs"] == ["sample_c"]
-    assert a2c["steps"][2]["name"] == "Chọn keyframe"
-    assert list(a2c["steps"][2]["feeds"]) == ["a_to_c.3", "b_to_c.2"]
+    kf = next(n for n in g["nodes"] if n["id"] == "kf_select")
+    assert kf["inputs"] == ["clip"] and kf["outputs"] == ["coc_label"]
+    assert kf["steps"][5]["name"] == "Kiểm tra keyframe"
+    assert list(kf["steps"][5]["feeds"]) == ["coc_label.1", "coc_sample.2"]
+    assert [x["id"] for x in g["groups"]] == ["prep", "phase0", "phase1", "phase2", "training"]
 
 
 def test_every_step_says_in_does_out_and_feeds_resolve():
@@ -56,17 +73,18 @@ def test_every_step_says_in_does_out_and_feeds_resolve():
             for ref in s.feeds:
                 target, step = resolve(ref)  # raises if the node or step does not exist
                 assert (target.id, step and step.no) != (n.id, s.no), f"{n.id}.{s.no} feeds itself"
-            assert s.todo or s.view, (n.id, s.no)
+            assert s.todo or s.view or s.how, (n.id, s.no)  # a step without a picture still says how
 
 
 def test_data_nodes_have_a_view():
     assert {n.id: n.view for n in NODES if n.kind == "data"} == {
-        "raw": "raw", "clip": "clip", "sample_b": "sample_b", "sample_c": "sample_c"}
+        "raw": "raw", "clip": "clip", "sample_b": "sample_b", "coc_trace": "coc_trace", "sample_c": "sample_c"}
 
 
 @pytest.mark.skipif(not VAULT.is_dir(), reason="vault not next to the repo")
 @pytest.mark.parametrize("n", [n for n in NODES if n.note], ids=lambda n: n.id)
 def test_note_exists_and_step_numbers_match(n):
+    # only process nodes number their steps like the note; data / todo notes have their own structure
     path = VAULT / n.note
     assert path.is_file(), path
     if n.kind != "process":
@@ -85,8 +103,8 @@ def test_quick_view_refs_are_known():
 
 
 def test_steps_with_a_picture_explain_how():
-    # steps whose picture is drawn now (prep 1-5, A -> C 0-2) also have the detailed method
-    for ref in ("prep.1", "prep.2", "prep.3", "prep.4", "prep.5", "a_to_c.0", "a_to_c.1", "a_to_c.2"):
+    # steps whose picture is drawn now (preprocessing, keyframe selection) also have the detailed method
+    for ref in ("prep.1", "prep.2", "prep.3", "prep.4", *(f"kf_select.{i}" for i in range(1, 7))):
         _, s = resolve(ref)
         assert s.how and s.how.steps and s.how.code, ref
         for p in s.how.params:
@@ -94,8 +112,8 @@ def test_steps_with_a_picture_explain_how():
 
 
 def test_graph_dict_io_items_have_text_and_ref():
-    a2c = next(n for n in graph_dict()["nodes"] if n["id"] == "a_to_c")
-    assert a2c["steps"][0]["outputs"][1] == {"text": "tags.jsonl: tag cut-in (bắt đầu, kết thúc)", "ref": "tags"}
+    kf = next(n for n in graph_dict()["nodes"] if n["id"] == "kf_select")
+    assert kf["steps"][2]["outputs"][1] == {"text": "tags.jsonl: tag cut-in (bắt đầu, kết thúc)", "ref": "tags"}
 
 
 def test_every_process_step_says_why():

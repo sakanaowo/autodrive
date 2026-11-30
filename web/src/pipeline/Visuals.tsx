@@ -7,7 +7,7 @@ import { LidarView } from "../views/LidarView";
 import { LateralPlot, PathPlot, QualityChart, SENSOR_LEGEND, SensorChart, SeriesPlot, metaBands, type Mark } from "../views/Plots";
 import { CarsTable, KeyframesTable, SegmentsTable, TagsTable, cutInIds } from "../views/Tables";
 import { KeysTable, SampleImages, T0Strip, TimeTicks, TrajPlot, reasonName, sampleRows } from "../views/SampleB";
-import { CocCard, KfPicker, PromptView, ReviewForm, STAGES, Scores, StagesView, Window16, minScore } from "../views/Label";
+import { CocCard, KfPicker, PromptView, ReviewForm, STAGES, Scores, StagesView, StructuredView, Window16, minScore } from "../views/Label";
 import { ActionPlot, ArraysTable, LabelsTable, RebuildBar, SampleCCard } from "../views/SampleC";
 import { statusName } from "../util";
 
@@ -271,13 +271,34 @@ export function NodeVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       </div>
     );
   }
+  if (view === "coc_trace") {
+    if (!ctx.run) return <p className="muted">Clip này chưa có lần chạy VLM nào (scripts/run_coc_pipeline.py).</p>;
+    return (
+      <>
+        <div className="figs">
+          <Fig title={`CoC trace của clip trong lần chạy ${ctx.run}`} note="mỗi keyframe đã gán nhãn có một CoC trace; bấm một dòng để xem bên dưới" size="wide">
+            {ctx.labels ? <LabelsTable items={ctx.labels.items} kf={ctx.kf} onPick={ctx.onKf} /> : <Loading />}
+          </Fig>
+        </div>
+        <OnKeyframe ctx={ctx}>
+          {(d) => (
+            <div className="figs">
+              <Fig title="CoC trace tại keyframe (cot_<t>.yaml)" size="wide">
+                <CocCard detail={d} />
+              </Fig>
+            </div>
+          )}
+        </OnKeyframe>
+      </>
+    );
+  }
   if (view === "sample_c") {
     if (!ctx.run) return <p className="muted">Clip này chưa có lần chạy VLM nào (scripts/run_coc_pipeline.py).</p>;
     return (
       <>
         <RebuildBar run={ctx.run} labels={ctx.labels} onDone={ctx.refresh} />
         <div className="figs">
-          <Fig title={`Mẫu C của clip trong lần chạy ${ctx.run}`} note="mỗi keyframe có nhãn cho một mẫu; bấm một dòng để xem mẫu đó bên dưới" size="wide">
+          <Fig title={`Mẫu C của clip trong lần chạy ${ctx.run}`} note="mỗi CoC trace cho một mẫu; bấm một dòng để xem mẫu đó bên dưới" size="wide">
             {ctx.labels ? <LabelsTable items={ctx.labels.items} kf={ctx.kf} onPick={ctx.onKf} /> : <Loading />}
           </Fig>
           {ctx.sampleCError && ctx.sampleCStale ? (
@@ -619,6 +640,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
                   {d.label ? (
                     <>
                       <blockquote className="coc-q">{d.label.coc}</blockquote>
+                      <StructuredView s={d.label.structured} />
                       <ul className="stagesum">
                         {STAGES.map((st) => {
                           const r = d.validation[st.no];
@@ -649,7 +671,7 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
       if (!ctx.run) return <p className="muted">Clip này chưa có lần chạy VLM nào.</p>;
       return (
         <div className="figs">
-          <Fig title="Output: nhãn của clip, ghép theo keyframe" note="L1–L3: điểm thấp nhất mỗi lượt (đỏ: dưới 0.70; rê chuột để đọc giải thích); bấm một dòng để chọn keyframe cho bước 2–3" size="wide">
+          <Fig title="Output: CoC trace của clip và kết quả người duyệt" note="cột người duyệt quyết định câu nào dùng để train; L1–L3: điểm tự kiểm thấp nhất mỗi lượt, chỉ để tham khảo; bấm một dòng để chọn keyframe cho bước 2–3" size="wide">
             {ctx.labels ? <LabelsTable items={ctx.labels.items} kf={ctx.kf} onPick={ctx.onKf} /> : <Loading />}
           </Fig>
         </div>
@@ -667,10 +689,10 @@ export function StepVisual({ view, ctx }: { view: string | null; ctx: Ctx }) {
             </p>
           ) : (
             <div className="figs">
-              <Fig title="Output: quỹ đạo của mẫu" note={`t0 = keyframe ${(ctx.sampleKf.t0_us / 1e6).toFixed(2)} s; giống hệt mẫu B lấy tại t0 này`} ar={AR.square} maxW={420}>
+              <Fig title="Output: quỹ đạo đã đi và sẽ đi" note={`t0 = keyframe ${(ctx.sampleKf.t0_us / 1e6).toFixed(2)} s; xanh dương: 16 điểm quá khứ (quan sát), xanh lá: 64 điểm tương lai (hành động)`} ar={AR.square} maxW={420}>
                 <TrajPlot s={ctx.sampleKf} />
               </Fig>
-              <Fig title="Output: 8 camera × 4 ảnh" note="mẫu C chỉ ghi chỉ số frame và đường dẫn JPG, không chép ảnh" size="fill">
+              <Fig title="Output: 8 camera × 4 ảnh (quan sát)" note="mẫu chỉ ghi chỉ số frame và đường dẫn JPG, không chép ảnh" size="fill">
                 <SampleImages clip={clip} s={ctx.sampleKf} onSeek={ctx.onSeek} />
               </Fig>
             </div>

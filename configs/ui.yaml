@@ -2,7 +2,7 @@
 # Data stays in the workspace (Syncthing), never copied into the repo.
 processed_dir: ../data/processed   # standard clips (tagdrive.prep)
 coc_dir: ../data/coc               # CoC runs: <run>/<clip_id>/cot_*.yaml, review.yaml, samples/
-cut_in_dir: outputs/cut_in         # CutInTagger: <clip_id>/tags.jsonl, tracks.csv, lane.csv
+cut_in_dir: ../tagdrive/outputs/cut_in  # CutInTagger outputs live in the main checkout (backend), not in a UI worktree
 vault_dir: ../vault                # notes, read-only
 host: 127.0.0.1                    # loopback only
 port: 8000

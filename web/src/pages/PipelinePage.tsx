@@ -2,7 +2,7 @@
 // the shared timeline (one time cursor, play / pause) at the bottom.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, frameUrl, type Graph, type ReviewEntry } from "../api";
-import { GraphView } from "../graph/GraphView";
+import { RouteMap } from "../graph/RouteMap";
 import { Detail } from "../pipeline/Detail";
 import { LANES, type Ctx } from "../pipeline/Visuals";
 import { useFields } from "../views/FieldsView";
@@ -25,12 +25,12 @@ type Props = {
 
 // the step whose output each timeline lane draws
 const LANE_STEP: Record<Lane, [string, string]> = {
-  speed: ["prep", "4"],
-  long: ["a_to_c", "1"],
-  lat: ["a_to_c", "1"],
-  cut: ["a_to_c", "0"],
-  gap: ["prep", "5"],
-  kf: ["a_to_c", "2"],
+  speed: ["prep", "3"],
+  long: ["kf_select", "1"],
+  lat: ["kf_select", "1"],
+  cut: ["kf_select", "3"],
+  gap: ["prep", "4"],
+  kf: ["kf_select", "6"],
 };
 
 function laneSources(g: Graph, onSelect: Props["onSelect"]): Partial<Record<Lane, LaneSource>> {
@@ -66,8 +66,8 @@ export function PipelinePage({ clip, run, node, step, t, kf, onSelect, onSeek, o
   const fields = useFields(clip, cur);
   const t0s = useFetch(() => api.t0s(clip), [clip]);
   const sampleB = useSampleB(clip, t0Of(cur));
-  // B -> C: labels of the run, the B sample at the selected keyframe and the C sample written for it
-  const needC = Boolean(run) && (node === "b_to_c" || node === "sample_c");
+  // CoC trace / Lấy mẫu CoC / C: labels of the run, the B sample at the selected keyframe and its C sample
+  const needC = Boolean(run) && (node === "coc_trace" || node === "coc_sample" || node === "sample_c");
   const labels = useFetch(needC && run ? () => api.labels(run, clip) : null, [needC, run, clip, tick]);
   const sampleKf = useSampleB(clip, needC ? kfSel : null);
   const sampleC = useFetch(needC && run && kfSel !== null ? () => api.sampleC(run, clip, kfSel) : null, [needC, run, clip, kfSel, tick]);
@@ -182,7 +182,9 @@ export function PipelinePage({ clip, run, node, step, t, kf, onSelect, onSeek, o
 
   return (
     <div className="pipe">
-      <GraphView graph={g} selected={n.id} onSelect={(id) => onSelect(id)} onNote={note} />
+      <aside className="route-col">
+        <RouteMap graph={g} node={n.id} step={s?.no} onSelect={onSelect} onNote={note} />
+      </aside>
       <Detail graph={g} node={n} stepNo={s?.no} ctx={ctx} run={run} onSelect={onSelect} onNote={note} />
       <div className="tlbar">
         <div className="tl-head">

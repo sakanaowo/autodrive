@@ -14,7 +14,7 @@ from ..coc.label import label_path
 from ..coc.review import load_review, review_for
 from ..coc.sample import sample_paths
 from .catalog import Catalog, NotFound, read_rows
-from .data import CAMERA, _eval_rows, _r, coc_config, cut_in_tags, prepared
+from .data import CAMERA, _eval_rows, _r, coc_config, cut_in_tags, label_parts, prepared
 
 
 def _stage(row: dict | None) -> dict | None:
@@ -56,9 +56,10 @@ def labels(cat: Catalog, run: str, clip_id: str | None = None) -> dict:
                 in_sample = meta.get("human_review")
                 sample = {"human_review": in_sample,
                           "stale": (in_sample or {}).get("verdict") != (human or {}).get("verdict")}
+            coc, structured = label_parts(rec["final_content"])
             items.append({
                 "clip_id": cid, "t_us": k["t_us"], "sources": k["sources"],
-                "coc": rec["final_content"]["ego_behavior_schema"]["effect_on_ego_behavior"],
+                "coc": coc, "structured": structured,
                 "cost_usd": (rec.get("model_usage") or {}).get("cost_usd"),
                 "stages": {str(s): _stage(rows[s].get(f"{cid}_{k['t_us']}")) for s in (1, 2, 3)},
                 "verdict": entry.get("verdict") if entry else None,

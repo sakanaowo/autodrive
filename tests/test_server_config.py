@@ -11,7 +11,8 @@ def test_repo_config_points_at_workspace_data():
     cfg = UiConfig.from_yaml(REPO / "configs" / "ui.yaml")
     assert cfg.processed_dir == (REPO / ".." / "data" / "processed").resolve()
     assert cfg.coc_dir == (REPO / ".." / "data" / "coc").resolve()
-    assert cfg.cut_in_dir == (REPO / "outputs" / "cut_in").resolve()
+    # tracker outputs live in the main checkout (backend), also when the UI runs from a worktree
+    assert cfg.cut_in_dir == (REPO / ".." / "tagdrive" / "outputs" / "cut_in").resolve()
     assert cfg.vault_dir == (REPO / ".." / "vault").resolve()
     assert cfg.host == "127.0.0.1"
 

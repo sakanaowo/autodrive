@@ -84,11 +84,6 @@ function StepCard({ graph, node, step, ctx, run, onSelect, onNote }: CardProps) 
   const t = ctx.t.toFixed(2);
   return (
     <div className={`stepcard${step.todo ? " todo" : ""}`}>
-      {step.why && (
-        <p className="why">
-          <b>Mục đích</b> {step.why}
-        </p>
-      )}
       <div className="io4">
         <div className="io-col">
           <h4>Input</h4>
@@ -185,6 +180,26 @@ function useKeepScroll(ref: RefObject<HTMLElement | null>, key: string) {
   }, [ref, key]);
 }
 
+/** Previous / next step of the same process, so a reader can walk the steps in order. */
+function StepNav({ node, step, onSelect }: { node: GraphNode; step: Step; onSelect: Props["onSelect"] }) {
+  const i = node.steps.findIndex((s) => s.no === step.no);
+  const prev = node.steps[i - 1];
+  const next = node.steps[i + 1];
+  return (
+    <nav className="stepnav" aria-label="Bước trước / sau">
+      <button className="btn quiet" disabled={!prev} onClick={() => prev && onSelect(node.id, prev.no)} title={prev ? `Bước ${prev.no}: ${prev.name}` : undefined}>
+        Bước trước
+      </button>
+      <span className="muted small">
+        {i + 1} / {node.steps.length}
+      </span>
+      <button className="btn quiet" disabled={!next} onClick={() => next && onSelect(node.id, next.no)} title={next ? `Bước ${next.no}: ${next.name}` : undefined}>
+        Bước sau
+      </button>
+    </nav>
+  );
+}
+
 export function Detail({ graph, node, stepNo, ctx, run, onSelect, onNote }: Props) {
   const stats = graph.stats?.[node.id];
   const step = node.steps.find((s) => s.no === stepNo) ?? node.steps[0];
@@ -192,37 +207,35 @@ export function Detail({ graph, node, stepNo, ctx, run, onSelect, onNote }: Prop
   useKeepScroll(panel, `${node.id}.${step?.no ?? ""}`);
   return (
     <section ref={panel} className="panel detail" aria-label={node.label}>
-      <header className="dhead">
-        <span className={`dot ${node.kind}`} />
-        <h2>{node.label}</h2>
-        {stats?.badge && <span className={`badge ${stats.badge_kind}`}>{stats.badge}</span>}
-        <p className="what">{node.what}</p>
-        {node.note && (
-          <button className="link small" onClick={() => onNote(node.id)}>
-            note vault
-          </button>
+      <header className={`dhead ${node.kind}`}>
+        <p className="crumb">
+          <span className={`dot ${node.kind}`} />
+          {node.label}
+          {stats?.badge && <span className={`badge ${stats.badge_kind}`}>{stats.badge}</span>}
+          {node.note && (
+            <button className="link small" onClick={() => onNote(node.id)}>
+              note vault
+            </button>
+          )}
+        </p>
+        {node.kind === "process" && step ? (
+          <div className="steptitle">
+            <h2>
+              <span className="sno">{step.no}</span>
+              {step.name}
+            </h2>
+            <StepNav node={node} step={step} onSelect={onSelect} />
+            {step.why && <p className="what">{step.why}</p>}
+          </div>
+        ) : (
+          <div className="steptitle">
+            <h2>{node.label}</h2>
+            <p className="what">{node.what}</p>
+          </div>
         )}
       </header>
       {node.kind === "process" && step && (
         <>
-          <ol className="stepchips" style={{ "--n": node.steps.length } as React.CSSProperties}>
-            {node.steps.map((s) => {
-              const st = stats?.steps[s.no];
-              return (
-                <li key={s.no}>
-                  <button
-                    className={`chip${s.no === step.no ? " on" : ""}${st?.bad ? " bad" : st?.warn ? " warn" : ""}${s.todo ? " todo" : ""}`}
-                    aria-pressed={s.no === step.no}
-                    onClick={() => onSelect(node.id, s.no)}
-                  >
-                    <span className="cn">{s.no}</span>
-                    <span className="ct">{s.name}</span>
-                    <span className="cs">{s.todo ? "bên train làm" : (st?.text ?? "")}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
           {stats?.callout && (!stats.callout_step || stats.callout_step === step?.no) && (
             <div className={`pcall ${stats.badge_kind}`}>{stats.callout}</div>
           )}

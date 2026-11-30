@@ -1,27 +1,31 @@
-/* Palette from the HTML draft: concrete / asphalt road surfaces, green = data, red = process, lane yellow = time cursor. */
+/* Palette from Vietnamese road signs (QCVN 41): blue guide signs = process (a step that does something),
+   green expressway signs = data, yellow warning = the time cursor and "a person should look",
+   red prohibition = only errors and a reviewer's "wrong". Surfaces: survey paper and asphalt ink. */
 :root {
-  --concrete: #e3e4e0;
-  --slab: #f4f4f1;
+  --concrete: #eceee9;
+  --slab: #f5f6f2;
   --white: #fcfcfa;
-  --asphalt: #24282b;
-  --asphalt-2: #5c6469;
-  --asphalt-3: #8a9196;
-  --joint: #c8cbc5;
-  --joint-2: #d9dbd6;
-  --data: #2c8a57;
-  --data-bg: #dceee2;
-  --proc: #c4433a;
-  --proc-bg: #f6dfdb;
-  --todo: #9ea4a8;
-  --lane: #e5b21a;
-  --lane-ink: #7c5c00;
-  --lane-bg: #fff2c2;
-  --sel: #2756c0;
-  --bad: #b0281f;
-  --bad-bg: #f9e6e3;
+  --asphalt: #262b2e;
+  --asphalt-2: #586166;
+  --asphalt-3: #899095;
+  --joint: #c9ccc5;
+  --joint-2: #dcded8;
+  --data: #1d7a4b;
+  --data-bg: #dcede2;
+  --proc: #1f5fa8;
+  --proc-bg: #dfe8f4;
+  --todo: #9aa1a6;
+  --lane: #f2b705;
+  --lane-ink: #6b5100;
+  --lane-bg: #fff1bf;
+  --sel: #1f5fa8;
+  --bad: #c3261c;
+  --bad-bg: #f8e4e1;
   --r-s: 4px;
-  --r-m: 8px;
+  --r-m: 6px;
   --cond: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
+  --top-h: 52px;
+  --route-w: 276px;
 }
 * {
   box-sizing: border-box;
@@ -81,7 +85,8 @@ code {
   align-items: center;
   gap: 18px;
   flex-wrap: wrap;
-  padding: 10px 20px;
+  min-height: var(--top-h);
+  padding: 8px 20px;
   background: var(--asphalt);
   color: #ededea;
 }
@@ -172,8 +177,8 @@ code {
 }
 
 main {
-  padding: 16px 20px 32px;
-  max-width: 1600px;
+  padding: 14px 20px 32px;
+  max-width: 1680px;
   margin: 0 auto;
 }
 .panel {
@@ -185,135 +190,293 @@ main {
   padding: 12px 14px 14px;
 }
 
-/* pipeline page: graph strip, detail, shared timeline */
+/* pipeline page: route map on the left, the selected node / step on the right, shared timeline below it */
 .runinfo {
   font-size: 13px;
   color: #b9bec1;
 }
 .pipe {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: var(--route-w) minmax(0, 1fr);
+  column-gap: 22px;
+  align-items: start;
 }
-.canvas {
+.route-col {
+  grid-row: span 2;
+  position: sticky;
+  top: calc(var(--top-h) + 12px);
+  max-height: calc(100vh - var(--top-h) - 24px);
+  overflow-y: auto;
+  padding: 4px 4px 12px 0;
+  scrollbar-width: thin;
+}
+.pipe > .detail,
+.pipe > .tlbar {
+  grid-column: 2;
+}
+
+/* route map: trunk line at x = 9px, branch lines at x = 31px */
+.route {
+  --trunk: 9px;
+  --rail: 31px;
+  --line: 3px;
   position: relative;
-  height: 230px;
-  border: 1px solid var(--joint);
-  border-radius: var(--r-m);
-  background: #ecede9;
-  overflow: hidden;
+  font-family: var(--cond);
 }
-.canvas .react-flow__handle {
-  opacity: 0;
-  pointer-events: none;
+.route::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--trunk) - var(--line) / 2);
+  top: 14px;
+  bottom: 54px;
+  width: var(--line);
+  background: var(--asphalt);
+  border-radius: 2px;
 }
-.canvas .react-flow__node {
+.route-sec {
+  position: relative;
+  margin: 0 0 6px;
+}
+.route-sec.branch {
+  padding-left: calc(var(--rail) - var(--trunk));
+  margin-top: 10px;
+}
+/* the branch leaves the trunk with a rounded corner, then runs down its own rail */
+.route-sec.branch::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--trunk) - var(--line) / 2);
+  top: 4px;
+  width: calc(var(--rail) - var(--trunk));
+  height: 16px;
+  border-top: var(--line) solid var(--asphalt);
+  border-right: var(--line) solid var(--asphalt);
+  border-top-right-radius: 10px;
+}
+.route-sec.branch .stops::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--rail) - var(--line) / 2);
+  top: 20px;
+  bottom: 12px;
+  width: var(--line);
+  background: var(--asphalt);
+}
+/* a branch that is not built yet: grey dashes */
+.route-sec.todo::before {
+  border-top-style: dashed;
+  border-right-style: dashed;
+  border-color: var(--todo);
+}
+.route-sec.todo .stops::before {
+  background: none;
+  width: 0;
+  border-left: var(--line) dashed var(--todo);
+}
+.route-group {
+  margin: 0 0 1px 24px;
+  padding-top: 2px;
+  font: 600 13px var(--cond);
+  color: var(--asphalt-2);
+}
+.stops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.stop {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 3px 0;
+}
+.stop .mark {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 3px 0 0 calc(var(--trunk) - 7px);
+  border-radius: 50%;
+  background: var(--data);
+  box-shadow: 0 0 0 2.5px var(--concrete);
+}
+.stop.process .mark {
+  border-radius: 3px;
+  background: var(--proc);
+}
+.stop.todo .mark {
+  background: var(--concrete);
+  border: 2px solid var(--todo);
+}
+.stop.st-warn .mark {
+  box-shadow: 0 0 0 2.5px var(--concrete), 0 0 0 5px var(--lane);
+}
+.stop.st-error .mark {
+  box-shadow: 0 0 0 2.5px var(--concrete), 0 0 0 5px var(--bad);
+}
+.stop.st-missing:not(.todo) .mark {
+  opacity: 0.45;
+}
+.stop-body {
+  min-width: 0;
+  flex: 1;
+}
+/* the station name; selected, it becomes a road sign plate */
+.plate {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 0;
+  border: 0;
+  background: none;
+  font: 600 15.5px/1.2 var(--cond);
+  color: var(--asphalt);
+  text-align: left;
   cursor: pointer;
 }
-.legend {
-  position: absolute;
-  left: 10px;
-  bottom: 6px;
-  z-index: 5;
-  display: flex;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--asphalt-2);
-  background: rgba(236, 237, 233, 0.92);
-  padding: 2px 8px;
-  border-radius: var(--r-s);
+.plate:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.legend span {
+.stop.todo .plate {
+  color: var(--asphalt-3);
+  font-weight: 500;
+}
+.stop.on .plate {
+  padding: 4px 10px 5px;
+  margin-left: -4px;
+  border-radius: 5px;
+  background: var(--data);
+  color: #fff;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 0 1.5px var(--data);
+  text-decoration: none;
+}
+.stop.on.process .plate {
+  background: var(--proc);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 0 1.5px var(--proc);
+}
+.stop.on.todo .plate {
+  background: var(--asphalt-3);
+  box-shadow: none;
+}
+.stop-meta {
   display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font: 12.5px/1.3 "Barlow", system-ui, sans-serif;
+  color: var(--asphalt-2);
+}
+.stop.on .stop-meta {
+  margin-top: 5px;
+}
+.stop-line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.stop-state.error {
+  color: var(--bad);
+  font-weight: 600;
+}
+.stop-state.warn {
+  color: var(--lane-ink);
+  font-weight: 600;
+}
+/* steps of the selected process: numbered stops of a sequence */
+.substops {
+  list-style: none;
+  margin: 8px 0 4px;
+  padding: 0;
+  border-left: 2px solid var(--proc-bg);
+}
+.substop {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 8px;
+  width: 100%;
+  padding: 4px 6px 4px 8px;
+  border: 0;
+  border-radius: 0 var(--r-s) var(--r-s) 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.substop .sn {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+  border: 1.5px solid var(--proc);
+  border-radius: 3px;
+  font: 600 12.5px var(--cond);
+  color: var(--proc);
+  background: var(--white);
+}
+.substop .sname {
+  font: 600 14px/1.25 var(--cond);
+}
+.substop .sstat {
+  font: 12.5px/1.3 "Barlow", system-ui, sans-serif;
+  color: var(--asphalt-2);
+}
+.substop:hover {
+  background: var(--proc-bg);
+}
+.substop.on {
+  background: var(--proc-bg);
+  box-shadow: inset 3px 0 0 var(--proc);
+}
+.substop.on .sn {
+  background: var(--proc);
+  color: #fff;
+}
+.substop.warn .sstat {
+  color: var(--lane-ink);
+  font-weight: 600;
+}
+.substop.bad .sstat {
+  color: var(--bad);
+  font-weight: 600;
+}
+.substop.todo .sn {
+  border-style: dashed;
+  border-color: var(--todo);
+  color: var(--asphalt-3);
+}
+.substop.todo .sname {
+  color: var(--asphalt-3);
+  font-weight: 500;
+}
+.route-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 18px 0 0;
+  font: 12.5px "Barlow", system-ui, sans-serif;
+  color: var(--asphalt-2);
+}
+.route-key span {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
 }
-.lg {
-  width: 14px;
-  height: 10px;
-  border-radius: 3px;
-  border: 2px solid;
+.mk {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--data);
 }
-.lg.data {
-  border-color: var(--data);
-  background: var(--data-bg);
+.mk.process {
+  border-radius: 2px;
+  background: var(--proc);
 }
-.lg.process {
-  border-color: var(--proc);
-  background: var(--proc-bg);
-  border-radius: 1px;
+.mk.todo {
+  background: none;
+  border: 1.5px dashed var(--todo);
 }
-.lg.todo {
-  border-color: var(--todo);
-  border-style: dashed;
-}
-.card {
-  position: relative;
-  padding: 7px 10px 8px;
-  font-size: 12px;
-  line-height: 1.3;
-  border: 2px solid;
-  border-radius: 10px;
-}
-.card.data {
-  background: var(--data-bg);
-  border-color: var(--data);
-}
-.card.process {
-  background: var(--proc-bg);
-  border-color: var(--proc);
-  border-radius: 4px;
-}
-.card.todo {
-  background: #e9eae7;
-  border-color: var(--todo);
-  border-style: dashed;
-  color: var(--asphalt-3);
-}
-.card.on {
-  box-shadow: 0 0 0 3px var(--sel);
-}
-.card:hover {
-  filter: drop-shadow(0 2px 3px rgba(36, 40, 43, 0.22));
-}
-.nt {
-  font-family: var(--cond);
-  font-weight: 600;
-  font-size: 14px;
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  line-height: 1.15;
-}
-.nt .dot {
-  margin-top: 4px;
-}
-.nlabel {
-  flex: 1;
-}
-.nl {
-  color: var(--asphalt-2);
-  margin-top: 3px;
-  padding-right: 34px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.nbadge {
-  position: absolute;
-  top: -9px;
-  right: 8px;
-}
-.nstatus {
-  font-size: 11px;
-  color: var(--asphalt-3);
-  font-style: italic;
-}
-.nstatus.error {
-  color: var(--bad);
-  font-style: normal;
-  font-weight: 600;
-}
+
 .dot {
   width: 8px;
   height: 8px;
@@ -321,12 +484,10 @@ main {
   flex: none;
   background: var(--data);
 }
-.card.process .dot,
 .dot.process {
   background: var(--proc);
   border-radius: 2px;
 }
-.card.todo .dot,
 .dot.todo {
   background: var(--todo);
 }
@@ -336,25 +497,9 @@ main {
   color: #fff;
   font-family: "Barlow";
   font-weight: 600;
-  font-size: 11px;
-  padding: 1px 6px;
+  font-size: 11.5px;
+  padding: 1px 7px;
   border-radius: 9px;
-}
-.nb {
-  position: absolute;
-  right: 6px;
-  bottom: 5px;
-  font-size: 10.5px;
-  color: var(--asphalt-2);
-  border: 1px solid var(--joint);
-  border-radius: 3px;
-  padding: 0 4px;
-  background: rgba(255, 255, 255, 0.7);
-  cursor: pointer;
-}
-.nb:hover {
-  border-color: var(--asphalt-3);
-  color: var(--asphalt);
 }
 .link {
   background: none;
@@ -362,117 +507,77 @@ main {
   padding: 0;
   cursor: pointer;
   text-align: left;
+  color: var(--sel);
   text-decoration: underline;
-  text-decoration-color: var(--joint);
+  text-decoration-color: rgba(31, 95, 168, 0.35);
   text-underline-offset: 3px;
 }
 .link:hover {
-  text-decoration-color: var(--asphalt);
+  text-decoration-color: var(--sel);
 }
 
-/* detail */
+/* detail: one sheet; the header names the node, then the step as the headline */
 .detail {
-  padding: 14px 16px 16px;
+  padding: 18px 24px 22px;
+  background: var(--white);
+  border: 1px solid var(--joint);
+  border-radius: var(--r-m);
 }
-.dhead {
+.crumb {
   display: flex;
-  align-items: baseline;
-  gap: 8px 10px;
-  flex-wrap: wrap;
-}
-.dhead h2 {
-  font-size: 22px;
-}
-.dhead .dot {
-  align-self: center;
-}
-.dhead .what {
-  flex-basis: 100%;
-  margin: 2px 0 0;
-  color: var(--asphalt-2);
-  font-size: 14px;
-  max-width: 90ch;
-}
-.dstats {
-  margin: 8px 0 0;
-  font-size: 13.5px;
-}
-.stepchips {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
-  gap: 6px;
-  margin: 12px 0 0;
-  padding: 0;
-}
-.stepchips li {
-  display: flex;
-}
-.chip {
-  flex: 1;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  gap: 1px 8px;
   align-items: center;
-  text-align: left;
-  padding: 6px 8px;
-  border: 1.5px solid var(--proc);
-  background: var(--proc-bg);
-  border-radius: var(--r-s);
-  cursor: pointer;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0;
+  font: 600 15px var(--cond);
+  color: var(--asphalt-2);
 }
-.chip .cn {
-  grid-row: span 2;
-  width: 22px;
-  height: 22px;
+.steptitle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+.steptitle h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 32px;
+  line-height: 1.1;
+  letter-spacing: -0.005em;
+}
+.steptitle .sno {
+  flex: none;
   display: grid;
   place-items: center;
-  border-radius: 3px;
-  background: #fff;
-  border: 1px solid var(--proc);
-  font: 600 13px var(--cond);
-}
-.chip .ct {
-  font: 600 14px var(--cond);
-}
-.chip .ct,
-.chip .cs {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chip .cs {
-  font-size: 12px;
-  color: var(--asphalt-2);
-  min-height: 1.35em;
-}
-.chip:hover {
-  border-color: var(--asphalt);
-}
-.chip.on {
-  background: var(--asphalt);
-  border-color: var(--asphalt);
+  width: 38px;
+  height: 38px;
+  border-radius: 5px;
+  background: var(--proc);
   color: #fff;
+  font-size: 24px;
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 0 1.5px var(--proc);
 }
-.chip.on .cs {
-  color: #d6d9db;
+.steptitle .what {
+  grid-column: 1 / -1;
+  margin: 4px 0 0;
+  max-width: 78ch;
+  color: var(--asphalt-2);
+  font-size: 15px;
 }
-.chip.on .cn {
-  color: var(--asphalt);
+.stepnav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-.chip.bad .cs {
-  color: var(--bad);
-  font-weight: 600;
+.stepnav .btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
-.chip.on.bad .cs {
-  color: #ffb4ad;
-}
-.chip.todo {
-  border-style: dashed;
-  border-color: var(--todo);
-  background: transparent;
-  color: var(--asphalt-3);
+.dstats {
+  margin: 10px 0 0;
+  font-size: 14px;
 }
 .pcall {
   margin-top: 10px;
@@ -485,18 +590,18 @@ main {
 .stepcard {
   margin-top: 12px;
 }
+/* Input -> Làm gì -> Output -> Dùng cho: one band between hairlines, not a boxed card */
 .io4 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 18px minmax(0, 1.3fr) 18px minmax(0, 1fr) 18px minmax(0, 0.9fr);
-  gap: 8px;
-  padding: 10px 12px;
-  background: var(--white);
-  border: 1px solid var(--joint);
-  border-radius: var(--r-m);
+  gap: 8px 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--joint-2);
+  border-bottom: 1px solid var(--joint-2);
 }
 .io-col h4 {
   margin: 0 0 4px;
-  font: 600 13px var(--cond);
+  font: 600 14px var(--cond);
   color: var(--asphalt-2);
 }
 .io-col ul {
@@ -1156,11 +1261,13 @@ main {
   position: sticky;
   bottom: 0;
   z-index: 10;
-  background: var(--slab);
+  margin-top: 12px;
+  background: var(--white);
   border: 1px solid var(--joint);
-  border-radius: var(--r-m) var(--r-m) 0 0;
-  padding: 6px 10px 2px;
-  box-shadow: 0 -4px 14px rgba(36, 40, 43, 0.1);
+  border-bottom: 0;
+  border-top: 3px solid var(--asphalt);
+  border-radius: var(--r-s) var(--r-s) 0 0;
+  padding: 6px 12px 2px;
 }
 .tlbar .tl-cap {
   margin: 0 0 2px;
@@ -1320,10 +1427,23 @@ main {
   border-radius: 3px;
 }
 
-@media (max-width: 1100px) {
-  .stepchips {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+@media (max-width: 980px) {
+  /* one column: the route map moves above the sheet and stops sticking */
+  .pipe {
+    grid-template-columns: minmax(0, 1fr);
   }
+  .route-col {
+    grid-row: auto;
+    position: static;
+    max-height: none;
+    margin-bottom: 14px;
+  }
+  .pipe > .detail,
+  .pipe > .tlbar {
+    grid-column: 1;
+  }
+}
+@media (max-width: 1100px) {
   .io4 {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1337,6 +1457,16 @@ main {
   main {
     padding-left: 16px;
     padding-right: 16px;
+  }
+  .detail,
+  .results {
+    padding: 14px 14px 18px;
+  }
+  .steptitle {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .steptitle h2 {
+    font-size: 26px;
   }
   .tabs {
     margin-left: 0;
@@ -1557,6 +1687,44 @@ main {
 .facts dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+/* structured CoC: decisions and critical components under the sentence */
+.facts.struct {
+  margin: 0 0 10px;
+  align-items: baseline;
+}
+.dec b {
+  font-weight: 600;
+}
+.dec.none b {
+  color: var(--asphalt-3);
+  font-weight: 500;
+}
+.dec .gloss {
+  margin-left: 8px;
+  color: var(--asphalt-2);
+}
+.comps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.comps .cat {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--r-s);
+  background: var(--lane-bg);
+  color: var(--lane-ink);
+  font: 600 12px var(--cond);
+}
+.comps .unc {
+  margin-left: 6px;
+  color: var(--asphalt-2);
+  font-size: 12.5px;
 }
 
 /* validation passes */
@@ -1938,12 +2106,21 @@ main {
 }
 
 /* results page */
+/* same sheet as the pipeline detail; the run name is the headline */
+.results {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 20px 26px 26px;
+  background: var(--white);
+  border: 1px solid var(--joint);
+  border-radius: var(--r-m);
+}
 .results .rhead {
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 .results .rhead h2 {
-  margin: 0 0 2px;
-  font: 600 22px var(--cond);
+  margin: 0 0 4px;
+  font: 600 32px/1.1 var(--cond);
 }
 .results .rhead p {
   margin: 0;
@@ -2116,13 +2293,6 @@ main {
   background: var(--slab);
   border-left-color: var(--asphalt-3);
 }
-.chip.warn .cs {
-  color: var(--lane-ink);
-  font-weight: 600;
-}
-.chip.on.warn .cs {
-  color: var(--lane);
-}
 /* where an input comes from */
 .iosrc {
   margin-left: 6px;
@@ -2136,16 +2306,4 @@ main {
 }
 .iosrc:hover {
   text-decoration: underline;
-}
-/* purpose line above the step card */
-.stepcard .why {
-  margin: 0 0 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--joint-2);
-  font-size: 14px;
-}
-.stepcard .why b {
-  margin-right: 6px;
-  font: 600 13px var(--cond);
-  color: var(--asphalt-2);
 }

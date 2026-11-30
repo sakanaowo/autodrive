@@ -104,3 +104,14 @@ def test_vault_file_by_name(ws):
         data.vault_file(cfg, "secret.txt")
     with pytest.raises(ValueError):
         data.vault_file(cfg, "../secret.txt")
+
+
+def test_label_parts_reads_both_label_kinds():
+    from tagdrive.server.data import label_parts
+
+    sentence = {"ego_behavior_schema": {"effect_on_ego_behavior": "Keep lane."}}
+    assert label_parts(sentence) == ("Keep lane.", None)
+    decision = {"longitudinal": "Yield (agent right-of-way)", "lateral": "None", "lateral_direction": "none"}
+    comps = [{"category": "Critical objects", "description": "SUV cutting in from the right", "uncertainty": "low"}]
+    structured = {"driving_decision": decision, "critical_components": comps, **sentence}
+    assert label_parts(structured) == ("Keep lane.", {"driving_decision": decision, "critical_components": comps})
