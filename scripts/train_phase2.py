@@ -5,7 +5,7 @@ Proves the phase 2 loop runs and the model learns to write the sentence before t
 memorise these few samples, not to drive). Loss as alpamayo2 `forward`: trajectory CE + CE over the sentence.
 Writes to `--out`: `samples.txt`, `loss.csv` (one row per step), `adapter/` (LoRA + token rows),
 `generations.json` (per sample: real sentence, what the model wrote before / after, error at 6.4 s) and
-`predictions.npz` (trajectories). `--dataset` may be a pack (scripts/pack_phase1.py --dataset ../data/samples/phase2).
+`predictions.npz` (trajectories). `--dataset` may be a pack (`tagdrive.train.export.pack_phase1` of the phase 2 samples).
 
 Usage: python scripts/train_phase2.py [--dataset ../data/packs/phase2_4] [--init ../data/runs/stage1/adapter]
                                       [--steps 80] [--out ../data/runs/phase2]

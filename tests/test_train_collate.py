@@ -55,7 +55,7 @@ def test_batch(collator):
         kept = lab[lab != -100]
         assert len(kept) == 128 + 2  # future tokens + start/end markers
         assert kept[0] == collator.ids["future_start"] and kept[-1] == collator.ids["future_end"]
-    assert b["ego_future_xyz"].shape == (2, 64, 3) and b["action"].shape == (2, 64, 2)
+    assert b["ego_future_xyz"].shape == (2, 64, 3) and "action" not in b
     assert b["sample_ids"] == [r["id"] for r in recs]
 
 

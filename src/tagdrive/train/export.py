@@ -1,11 +1,14 @@
 """Phase 1 samples (images + past trajectory -> future trajectory) of prepared clips, written to disk.
 
-  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips)
-  <out>/samples.jsonl                   one sample per line: ids, image paths, trajectory tokens, messages
-  <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame) and action (64 x accel, curvature)
+  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips and their split)
+  <out>/samples.jsonl                   one sample per line: ids, image paths, trajectory tokens
+  <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
+  <out>/checks.json                     per sample: decoded future vs real, saturated tokens; and a summary
 
+A sample holds only what training reads; the conversation is rebuilt by the collate (tagdrive.train.collate).
 Images are not copied: paths are relative to the clip's raw folder (`dataset.json` clips.<id>.source_dir).
-Tokens are tokenizer bins without vocabulary offsets; the collate (tagdrive.train.collate) adds them.
+Folders in dataset.json are relative to the dataset folder, so the data tree can move as a whole.
+Tokens are tokenizer bins without vocabulary offsets; the collate adds them.
 
 `pack_phase1` copies some samples into a self-contained folder (images and calibration under `clips/<clip_id>/`),
 with clip folders relative to the dataset folder, so it can move to another machine as is.
@@ -14,6 +17,7 @@ with clip folders relative to the dataset folder, so it can move to another mach
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,9 +25,8 @@ from typing import Any
 
 import numpy as np
 
-from ..coc.sample import ACTION_SPACE, traj_actions
 from ..prep.sample import PreparedClip
-from .conversation import VF_CAMERAS, build_messages, ordered_cameras
+from .conversation import VF_CAMERAS, ordered_cameras
 from .tokens import DEFAULT_CONFIG, TrajTokenizer
 
 FORMAT = "tagdrive-phase1/v1"
@@ -31,9 +34,14 @@ ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_history_tvals", "ego_fu
               "ego_future_tvals", "relative_timestamps", "absolute_timestamps", "image_frame_idx")
 
 
+def relative(path: str | Path, start: str | Path) -> str:
+    """`path` relative to the folder `start` (both resolved), for folders written into dataset.json."""
+    return os.path.relpath(Path(path).resolve(), Path(start).resolve())
+
+
 def build_record(clip: PreparedClip, t0_us: int, cameras: list[str], tok: TrajTokenizer, cot: str | None = None):
-    """(jsonl record, npz arrays) of one t0. Raises InvalidSample when the t0 gives no sample.
-    `cot`: CoC sentence of a phase 2 sample (in the record and in the assistant turn)."""
+    """(jsonl record, npz arrays, checks) of one t0. Raises InvalidSample when the t0 gives no sample.
+    `cot`: CoC sentence of a phase 2 sample (the assistant writes it before the trajectory)."""
     b = clip.sample(int(t0_us), cameras, with_images=False)
     hist = tok.encode_history(b["ego_history_xyz"], b["ego_history_rot"])
     fut = tok.encode_future(b["ego_history_xyz"], b["ego_history_rot"], b["ego_future_xyz"], b["ego_future_rot"])
@@ -44,49 +52,64 @@ def build_record(clip: PreparedClip, t0_us: int, cameras: list[str], tok: TrajTo
         "id": f"{clip_id}/{int(t0_us)}",
         "clip_id": clip_id,
         "t0_us": int(t0_us),
-        "split": None,  # set at the train/test split step
         "cameras": list(b["camera_names"]),
         "images": images,
-        "image_times_us": {cam: [int(t) for t in row] for cam, row in zip(b["camera_names"], b["absolute_timestamps"])},
         "history_tokens": hist.tolist(),
         "future_tokens": fut.tolist(),
         "arrays": f"arrays/{clip_id}/{int(t0_us)}.npz",
-        "checks": {
-            # decoded future vs real, on the road plane: the action space is 2D, so z is not encoded
-            "future_xy_err_max_m": round(float(np.linalg.norm(dec[:, :2] - b["ego_future_xyz"][:, :2], axis=1).max()), 4),
-            "future_z_drop_m": round(float(abs(b["ego_future_xyz"][-1, 2])), 4),
-            "saturated_tokens": tok.saturated(hist, tok.history.vocab_size) + tok.saturated(fut, tok.future.vocab_size),
-        },
-        "messages": build_messages(images, tok.num_history_tokens, tok.num_future_tokens, cot=cot),
     }
     if cot is not None:
         record["cot"] = cot
-    arrays = {k: np.asarray(b[k]) for k in ARRAY_KEYS}
-    arrays["action"] = traj_actions(b["ego_history_xyz"], b["ego_history_rot"], b["ego_future_xyz"], b["ego_future_rot"])
-    return record, arrays
+    checks = {
+        # decoded future vs real, on the road plane: the action space is 2D, so z is not encoded
+        "future_xy_err_max_m": round(float(np.linalg.norm(dec[:, :2] - b["ego_future_xyz"][:, :2], axis=1).max()), 4),
+        "future_z_drop_m": round(float(abs(b["ego_future_xyz"][-1, 2])), 4),
+        "saturated_tokens": tok.saturated(hist, tok.history.vocab_size) + tok.saturated(fut, tok.future.vocab_size),
+    }
+    return record, {k: np.asarray(b[k]) for k in ARRAY_KEYS}, checks
+
+
+def summarize_checks(per_sample: dict[str, dict]) -> dict[str, Any]:
+    """checks.json: a summary over the samples, then every sample's checks."""
+    err = np.array([c["future_xy_err_max_m"] for c in per_sample.values()])
+    z = np.array([c["future_z_drop_m"] for c in per_sample.values()])
+    return {
+        "num_samples": len(per_sample),
+        "future_xy_err_max_m": {"median": round(float(np.median(err)), 4), "max": round(float(err.max()), 4)}
+        if len(err) else None,
+        "future_z_drop_max_m": round(float(z.max()), 4) if len(z) else None,
+        "saturated_tokens": int(sum(c["saturated_tokens"] for c in per_sample.values())),
+        "note": "lệch giữa quỹ đạo tương lai giải mã từ 128 token và quỹ đạo thật, trên mặt đường (xy); z không mã hoá",
+        "per_sample": per_sample,
+    }
 
 
 def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: list[str] | None = None,
-                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000) -> dict[str, Any]:
+                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000,
+                  splits: dict[str, str] | None = None) -> dict[str, Any]:
     """Write every valid t0 (step `step_us`) of the clips. `cameras` defaults to all cameras of each clip;
-    a t0 is kept only when all of them have their frames. Returns the dataset.json content."""
+    a t0 is kept only when all of them have their frames. `splits` ({clip: train | val | test}, from the split
+    step) goes into dataset.json per clip. Returns the dataset.json content."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tok = TrajTokenizer.from_config(config_path)
-    clips, n = {}, 0
+    clips, n, checks = {}, 0, {}
     with open(out / "samples.jsonl", "w") as f:
         for d in clip_dirs:
             clip = PreparedClip(d)
             cams = ordered_cameras(cameras or clip.cameras)
             t0s = clip.valid_t0s(step_us, cams)
             for t0 in t0s:
-                record, arrays = build_record(clip, int(t0), cams, tok)
+                record, arrays, checks[f"{clip.meta['clip_id']}/{int(t0)}"] = build_record(clip, int(t0), cams, tok)
                 path = out / record["arrays"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            clips[clip.meta["clip_id"]] = {"source_dir": str(clip.source), "prepared_dir": str(Path(d).resolve()),
-                                           "cameras": cams, "num_samples": int(len(t0s))}
+            cid = clip.meta["clip_id"]
+            clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out),
+                          "cameras": cams, "num_samples": int(len(t0s))}
+            if splits is not None:
+                clips[cid]["split"] = splits[cid]
             n += len(t0s)
     meta = {
         "format": FORMAT,
@@ -96,11 +119,11 @@ def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: lis
         "clips": clips,
         "camera_names": {cam: name for cam, (_, name) in VF_CAMERAS.items()},
         "window": {"num_history_steps": 16, "num_future_steps": 64, "time_step_s": 0.1, "num_frames": 4},
-        "traj_tokenizer": {"config": str(Path(config_path).resolve()), **tok.settings},
-        "action_space": ACTION_SPACE,
+        "traj_tokenizer": {"config": relative(config_path, out), **tok.settings},
         "frame": "t0 vehicle frame: x forward, y left, z up (m)",
     }
     (out / "dataset.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
+    (out / "checks.json").write_text(json.dumps(summarize_checks(checks), indent=1, ensure_ascii=False) + "\n")
     return meta
 
 
@@ -153,6 +176,8 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
 
     with open(out / "samples.jsonl", "w") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in picked)
-    packed = {**meta, "num_samples": len(picked), "clips": clips, "packed_from": str(src.resolve())}
+    tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}
+    packed = {**meta, "num_samples": len(picked), "clips": clips, "traj_tokenizer": tok_cfg,
+              "packed_from": relative(src, out)}
     (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False))
     return packed

@@ -2,7 +2,7 @@
 
 Proves the loop runs and the model learns (it is meant to memorise these samples, not to drive). Writes to
 `--out`: `samples.txt` (the sample ids), `loss.csv` (one row per step; `sample` is the line in samples.txt,
-from 0), `adapter/` (LoRA + new token rows). `--dataset` may be a pack from scripts/pack_phase1.py.
+from 0), `adapter/` (LoRA + new token rows). `--dataset` may be a pack (`phase1/01_samples/pack/` of a pipeline run).
 
 Usage: python scripts/train_phase1_stage1.py [--num-samples 16] [--steps 160] [--out ../data/runs/phase1_smoke/stage1]
 """

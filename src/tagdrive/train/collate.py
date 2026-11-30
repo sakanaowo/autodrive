@@ -20,7 +20,7 @@ import numpy as np
 from .conversation import build_messages
 from .export import read_samples, resolve
 
-TRAJ_ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_future_xyz", "ego_future_rot", "action")
+TRAJ_ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_future_xyz", "ego_future_rot")
 
 
 def build_tokenizer(vlm_path: str, history_vocab_size: int, future_vocab_size: int):

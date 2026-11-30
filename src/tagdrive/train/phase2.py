@@ -74,7 +74,7 @@ def export_phase2(coc_run: str | Path, clip_dirs: list[str | Path], out_dir: str
                     skipped.append({"clip_id": cid, "t0_us": t0, "reason": source, "vlm_cot": vlm})
                     continue
                 used.append({"clip_id": cid, "t0_us": t0, "cot_source": source, "coc_trace": f"{cid}/{ypath.name}"})
-                record, arrays = build_record(clip, t0, cams, tok, cot=cot)
+                record, arrays, _ = build_record(clip, t0, cams, tok, cot=cot)  # checks: phase 2 block
                 path = out / record["arrays"]
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)

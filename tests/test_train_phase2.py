@@ -10,6 +10,7 @@ import yaml
 from helpers import make_raw_clip
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
+from tagdrive.train.conversation import build_messages
 from tagdrive.train.export import read_samples
 from tagdrive.train.phase2 import choose_cot, export_phase2
 from test_train_export import CKPT
@@ -72,8 +73,7 @@ def test_record_is_a_phase1_record_plus_cot(phase2):
     out, meta, cid, _ = phase2
     _, records = read_samples(out)
     r = records[1]
-    phase1_keys = {"id", "clip_id", "t0_us", "split", "cameras", "images", "image_times_us", "history_tokens",
-                   "future_tokens", "arrays", "checks", "messages"}
+    phase1_keys = {"id", "clip_id", "t0_us", "cameras", "images", "history_tokens", "future_tokens", "arrays"}
     assert set(r) == phase1_keys | {"cot"}  # the sentence's history stays with its CoC trace
     assert len(r["history_tokens"]) == 45 and len(r["future_tokens"]) == 128
     assert (out / r["arrays"]).is_file()
@@ -84,7 +84,9 @@ def test_record_is_a_phase1_record_plus_cot(phase2):
 def test_assistant_writes_the_sentence_before_the_trajectory(phase2):
     out, _, _, _ = phase2
     _, records = read_samples(out)
-    system, user, assistant = records[0]["messages"]
+    r = records[0]
+    system, user, assistant = build_messages(r["images"], len(r["history_tokens"]), len(r["future_tokens"]),
+                                             cot=r["cot"])
     assert user["content"][-1]["text"] == ("output the chain-of-thought reasoning of the driving process, "
                                            "then output the future trajectory.")
     text = "".join(c["text"] for c in assistant["content"])
