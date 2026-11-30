@@ -10,10 +10,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..data.clip import EgoMotion
-from ..prep.sample import InvalidSample, PreparedClip, ego_10hz
+from ..prep.sample import InvalidSample, PreparedClip
 from ..schema import Tag
-from ..taggers.meta_action import run_meta_action
 from .config import CocConfig
 from .vlm_input import FrameGap, latest_frame_idx
 
@@ -36,12 +34,15 @@ class Keyframe:
         return {"t_us": self.t_us, "sources": self.sources, "clamped_from_us": self.clamped_from_us,
                 "status": self.status}
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "Keyframe":
+        return cls(int(d["t_us"]), list(d["sources"]), d.get("clamped_from_us"), d.get("status", "ok"))
+
 
 @dataclass
 class KeyframeSelection:
     keyframes: list[Keyframe]
     meta_tags: list[Tag]  # meta-action tags (seconds on the clip axis), reused for the prompt text
-    ego: EgoMotion
     lo_us: int
     hi_us: int
     cut_in_tags: list[Tag] = field(default_factory=list)
@@ -122,13 +123,15 @@ def check_keyframe(clip: PreparedClip, kf: Keyframe, cfg: CocConfig) -> str:
     return "ok"
 
 
-def select_keyframes(clip: PreparedClip, cut_in_tags: list[Tag], cfg: CocConfig) -> KeyframeSelection:
+def select_keyframes(clip: PreparedClip, cut_in_tags: list[Tag], cfg: CocConfig,
+                     meta_tags: list[Tag]) -> KeyframeSelection:
+    """`meta_tags`: ego meta-actions of the clip on the clip axis over `cfg.camera` (pipeline step T2,
+    `run_meta_action(ego_10hz(clip, cfg.camera))`); they are not computed again here."""
     lo, hi = window_us(clip, cfg)
-    ego = ego_10hz(clip, cfg.camera)
-    meta = run_meta_action(ego, clip.meta["clip_id"])
+    meta = list(meta_tags)
     kfs = meta_action_keyframes(meta, lo, hi) + cut_in_keyframes(cut_in_tags, lo, hi, int(clip.frame_t[cfg.camera][0]))
     kfs = merge_keyframes(kfs, int(round(cfg.merge_keyframes_s * 1e6)))
     for k in kfs:
         if k.ok:
             k.status = check_keyframe(clip, k, cfg)
-    return KeyframeSelection(kfs, meta, ego, lo, hi, [g for g in cut_in_tags if g.tag == "cut_in"])
+    return KeyframeSelection(kfs, meta, lo, hi, [g for g in cut_in_tags if g.tag == "cut_in"])

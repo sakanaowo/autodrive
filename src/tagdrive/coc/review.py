@@ -1,7 +1,8 @@
-"""Human review of CoC labels (paper §4.3 human QA): `<run>/review.yaml`, filled by a person.
+"""Human review of CoC labels (paper §4.3 human QA): `review.yaml` (pipeline step P2.4), filled by a person.
 
-The pipeline only reads it and copies each verdict into the C sample (`human_review`); the VLM sentence
-in `cot` is never replaced. `review_template` lists the current labels, keeping entries already filled.
+Code only writes the empty skeleton once (`write_review_skeleton`, never over an existing file) and reads it:
+phase 2 samples train on the corrected sentence if a person wrote one, else on the VLM sentence when the verdict
+is ok (`tagdrive.train.phase2.choose_cot`). `review_template` lists labels, keeping entries already filled.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from .schemas import coc_sentence, structured_part
+
 VERDICTS = {"ok", "wrong", "unsure"}
 MATCH_US = 50_000
 
@@ -17,7 +20,7 @@ HEADER = """# Human review of CoC labels (paper §4.3: human QA). Filled by a pe
 # verdict: ok | wrong | unsure | null (not reviewed yet)
 # corrected_coc: optional, the sentence a person would write instead (empty = no correction)
 # vlm_structured: decision + critical components the VLM chose (structured labels only); judge them with the sentence
-# The C sample keeps the VLM sentence in `cot` and adds this entry as `human_review`.
+# Phase 2 trains on corrected_coc if given, else on the VLM sentence when verdict is ok; other labels are left out.
 """
 
 
@@ -73,3 +76,29 @@ def review_template(labels: list[tuple], existing: dict, reviewer: str | None = 
         entries.append(e)
     body = {"reviewer": reviewer or existing.get("reviewer"), "labels": entries}
     return HEADER + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
+
+
+def labels_of(labels_dir: str | Path) -> list[tuple]:
+    """(clip_id, t_us, sentence, structured part) of every `<clip_id>/cot_<t_us>.yaml` under `labels_dir`."""
+    out = []
+    for y in sorted(Path(labels_dir).glob("*/cot_*.yaml")):
+        r = yaml.safe_load(y.read_text(encoding="utf-8"))
+        out.append((y.parent.name, int(r["event_start_timestamp"]), coc_sentence(r["final_content"]),
+                    structured_part(r["final_content"])))
+    return out
+
+
+def write_review_skeleton(labels_dir: str | Path, path: str | Path, reviewer: str | None = None) -> bool:
+    """Write an empty review.yaml listing the labels, only when there is none: a person's file is never replaced.
+    Returns whether it wrote."""
+    path = Path(path)
+    if path.exists():
+        return False
+    path.write_text(review_template(labels_of(labels_dir), {"reviewer": None, "labels": []}, reviewer),
+                    encoding="utf-8")
+    return True
+
+
+def unreviewed(review: dict, labels: list[tuple]) -> list[tuple[str, int]]:
+    """(clip_id, t_us) of labels without a verdict (missing from the file or verdict null)."""
+    return [(c, t) for c, t, *_ in labels if (_find(review, c, t) or {}).get("verdict") is None]
