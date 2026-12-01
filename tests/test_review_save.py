@@ -96,3 +96,50 @@ def test_save_review_entry_keeps_own_header(setup):
     review.write_text("# my own notes\n# line 2\n" + review.read_text().replace(HEADER, ""))
     save_review_entry(review, labels_dir, CLIP, 5_000_000, "ok", "", "", None)
     assert review.read_text().startswith("# my own notes\n# line 2\nreviewer:")
+
+
+RAW = HEADER + """reviewer: me
+labels:
+- clip_id: clipA
+  t_s: 2.0   # keep this comment
+  coc: 'quoted "odd" sentence'
+  extra_key: [1,   2]
+  verdict: ok
+  note: "good"
+  corrected_coc: ''
+
+- clip_id: clipA
+  t_s: 5.0
+  coc: s5000000
+  mine: keep-me   # target's own key
+  verdict: null
+  note: ''
+  corrected_coc: ''
+"""
+
+
+def _raw_setup(tmp_path):
+    labels_dir = make_labels_dir(tmp_path / "labels", [2_000_000, 5_000_000, 8_000_000])
+    review = tmp_path / "review.yaml"
+    review.write_text(RAW)
+    return labels_dir, review
+
+
+def test_splice_leaves_other_entries_byte_identical(tmp_path):
+    labels_dir, review = _raw_setup(tmp_path)
+    save_review_entry(review, labels_dir, CLIP, 5_000_000, "wrong", "n", "fix", "web")
+    text = review.read_text()
+    first_block = RAW[:RAW.index("- clip_id: clipA\n  t_s: 5.0")]
+    assert text.startswith(first_block)  # header, reviewer, first entry (comment, odd quoting, blank line) untouched
+    second = load_review(review)["labels"][1]
+    assert second["verdict"] == "wrong" and second["corrected_coc"] == "fix"
+    assert second["mine"] == "keep-me"  # the target's own unknown key survives
+
+
+def test_splice_appends_a_new_entry(tmp_path):
+    labels_dir, review = _raw_setup(tmp_path)
+    save_review_entry(review, labels_dir, CLIP, 8_000_000, "ok", "", "", "web")
+    text = review.read_text()
+    assert text.startswith(RAW)
+    data = load_review(review)["labels"]
+    assert len(data) == 3 and data[2]["t_s"] == 8.0 and data[2]["verdict"] == "ok" and data[2]["coc"] == "s8000000"

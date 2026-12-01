@@ -7,6 +7,8 @@ is ok (`tagdrive.train.phase2.choose_cot`). `review_template` lists labels, keep
 
 from __future__ import annotations
 
+import logging
+import re
 from pathlib import Path
 
 import yaml
@@ -15,6 +17,7 @@ from tagdrive.fileio import leading_comments, write_atomic
 
 from .schemas import coc_sentence, structured_part
 
+log = logging.getLogger(__name__)
 VERDICTS = {"ok", "wrong", "unsure"}
 MATCH_US = 50_000
 
@@ -114,25 +117,123 @@ def unreviewed(review: dict, labels: list[tuple]) -> list[tuple[str, int]]:
     return [(c, t) for c, t, *_ in labels if (_find(review, c, t) or {}).get("verdict") is None]
 
 
+def _entry_blocks(lines: list[str]) -> list[tuple[int, int, int]] | None:
+    """(start, end, indent) line ranges of the items of the top-level `labels:` block list; None if not found.
+    A block runs to the next item at the same indent, trimmed of trailing blank / comment-only lines."""
+    try:
+        first = next(i for i, ln in enumerate(lines) if re.match(r"labels:\s*(#.*)?$", ln))
+    except StopIteration:
+        return None
+    starts, indent = [], None
+    for i in range(first + 1, len(lines)):
+        ln = lines[i]
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        m = re.match(r"(\s*)- ", ln)
+        if indent is None:
+            if not m:
+                return None
+            indent = len(m.group(1))
+        if m and len(m.group(1)) == indent:
+            starts.append(i)
+        elif len(ln) - len(ln.lstrip()) <= indent:
+            break  # a top-level key (or anything not belonging to the list) ends it
+        else:
+            continue
+    if not starts or indent is None:
+        return None
+    blocks = []
+    for k, st in enumerate(starts):
+        end = starts[k + 1] if k + 1 < len(starts) else len(lines)
+        if k + 1 == len(starts):  # the last block stops where the list's content stops
+            for i in range(st + 1, len(lines)):
+                ln = lines[i]
+                if ln.strip() and not ln.lstrip().startswith("#") and len(ln) - len(ln.lstrip()) <= indent:
+                    end = i
+                    break
+        while end - 1 > st and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith("#")
+                                and len(lines[end - 1]) - len(lines[end - 1].lstrip()) <= indent):
+            end -= 1
+        blocks.append((st, end, indent))
+    return blocks
+
+
+def _splice(text: str, clip_id: str, t_us: int, fields: dict, new_entry: dict) -> str | None:
+    """`text` with only the target entry's block replaced (or `new_entry` appended); None if it cannot be located."""
+    lines = text.splitlines(keepends=True)
+    blocks = _entry_blocks(lines)
+    if blocks is None:
+        return None
+    parsed = []
+    for st, end, indent in blocks:
+        chunk = "".join(ln[indent:] if ln.strip() else ln for ln in lines[st:end])
+        try:
+            data = yaml.safe_load(chunk)
+        except yaml.YAMLError:
+            return None
+        if not (isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict)):
+            return None
+        parsed.append(data[0])
+    if len(parsed) != len(load_review_text(text)["labels"]):
+        return None
+    hits = [k for k, e in enumerate(parsed)
+            if e.get("clip_id") == clip_id and abs(round(float(e["t_s"]) * 1e6) - t_us) < MATCH_US]
+    if len(hits) > 1:
+        return None
+
+    def render(entry: dict, indent: int) -> list[str]:
+        dumped = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=120)
+        return [" " * indent + ln for ln in dumped.splitlines(keepends=True)]
+
+    if hits:
+        st, end, indent = blocks[hits[0]]
+        entry = {**parsed[hits[0]], **fields}
+        new_lines = render(entry, indent)
+        if not lines[end - 1].endswith("\n") and end == len(lines):
+            new_lines[-1] = new_lines[-1].rstrip("\n")
+        return "".join(lines[:st] + new_lines + lines[end:])
+    st, end, indent = blocks[-1]
+    before = lines[:end]
+    if before and not before[-1].endswith("\n"):
+        before[-1] += "\n"
+    return "".join(before + render(new_entry, indent) + lines[end:])
+
+
+def load_review_text(text: str) -> dict:
+    data = yaml.safe_load(text) or {}
+    return {"reviewer": data.get("reviewer"), "labels": data.get("labels") or []}
+
+
 def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: str, t_us: int, verdict: str | None,
                       note: str, corrected_coc: str, reviewer: str | None) -> dict:
-    """Set verdict / note / corrected_coc of one label and rewrite the file atomically. The file is read right before
-    the write, so entries a person changed meanwhile are kept. Returns the saved entry.
-    ValueError: verdict not in VERDICTS (and not None). KeyError: no such keyframe in `labels_dir`."""
+    """Set verdict / note / corrected_coc of one label. The file is read right before the write, so entries a person
+    changed meanwhile are kept, and only the target entry's text block is replaced (or a new one appended): every
+    other byte of the file stays as it was. If the block cannot be located, the whole file is rewritten from the
+    parsed data (comments inside entries are lost) and a warning is logged. The write is atomic.
+    Returns the saved entry. ValueError: verdict not in VERDICTS (and not None). KeyError: no such keyframe in `labels_dir`."""
     if verdict is not None and verdict not in VERDICTS:
         raise ValueError(f"verdict {verdict!r}, expected one of {sorted(VERDICTS)} or None")
     labels = labels_of(labels_dir)
-    if not any(c == clip_id and abs(t - t_us) < MATCH_US for c, t, *_ in labels):
+    match = next((lab for lab in labels if lab[0] == clip_id and abs(lab[1] - t_us) < MATCH_US), None)
+    if match is None:
         raise KeyError(f"no label for {clip_id} at {t_us} us in {labels_dir}")
     review_path = Path(review_path)
-    existing = load_review(review_path)
+    existing = load_review(review_path)  # validates the file before any write
+    fields = {"verdict": verdict, "note": note or "", "corrected_coc": corrected_coc or ""}
+    if reviewer:
+        fields["reviewer"] = reviewer
+    new_entry = {"clip_id": clip_id, "t_s": round(t_us / 1e6, 2), "coc": match[2], **fields}
+    if review_path.is_file():
+        spliced = _splice(review_path.read_text(encoding="utf-8"), clip_id, t_us, fields, new_entry)
+        if spliced is not None:
+            write_atomic(review_path, spliced)
+            return _find(load_review(review_path), clip_id, t_us)
+        log.warning("%s: could not locate the entry block, rewriting the file from parsed data", review_path)
     entry = _find(existing, clip_id, t_us)
     if entry is None:
         entry = {"clip_id": clip_id, "t_s": round(t_us / 1e6, 2)}
         existing["labels"].append(entry)
-    entry.update(verdict=verdict, note=note or "", corrected_coc=corrected_coc or "")
-    if reviewer:
-        entry["reviewer"] = reviewer
+    entry.update(fields)
     header = leading_comments(review_path) or HEADER  # a person's own comments stay as they wrote them
     write_atomic(review_path, review_template(labels, existing, header=header, keep_unmatched=True))
     return _find(load_review(review_path), clip_id, t_us)
