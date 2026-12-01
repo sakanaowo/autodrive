@@ -26,7 +26,9 @@ prep = ["scipy", "pyarrow"]
 coc = ["openai>=2", "pydantic>=2", "torch", "python-dotenv>=1.0"]
 # train-ready samples + collate (tagdrive.train); also needs alpamayo2_super (pip install -e ../alpamayo2)
 train = ["torch", "transformers", "hydra-core", "pillow", "einops"]
-dev = ["pytest"]
+# local web app (tagdrive.server)
+web = ["fastapi", "uvicorn[standard]"]
+dev = ["pytest", "httpx"]
 
 [tool.setuptools.dynamic]
 version = { attr = "tagdrive.__version__" }
@@ -34,6 +36,9 @@ version = { attr = "tagdrive.__version__" }
 [tool.setuptools.packages.find]
 # third_party/alpamayo_coc provides the vendored `meta_action` package (Apache-2.0, see its NOTICE.md)
 where = ["src", "third_party/alpamayo_coc"]
+
+[tool.setuptools.package-data]
+"tagdrive.server" = ["static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

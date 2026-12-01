@@ -1,0 +1,98 @@
+"""Read-only API over pipeline runs: list, steps and their status, files, file download."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+
+from tagdrive.pipeline import Run
+from tagdrive.pipeline.run import parse_run_id
+from tagdrive.pipeline.steps import BLOCKS, STEPS, step
+
+from .paths import get_run, safe_join
+
+# Training and training results are not part of the web (ruling R1): an explicit set, not "cost == TRAIN"
+WEB_HIDDEN = frozenset({"P1.3", "P1.4", "P1.5", "P2.6", "P2.7"})
+KINDS = {
+    "image": (".png", ".jpg", ".jpeg"),
+    "video": (".mp4", ".webm"),
+    "json": (".json", ".jsonl"),
+    "yaml": (".yaml", ".yml"),
+    "text": (".txt", ".md", ".csv"),
+}
+
+router = APIRouter(prefix="/api/runs")
+
+
+def file_kind(path: Path) -> str:
+    suffix = path.suffix.lower()
+    return next((k for k, exts in KINDS.items() if suffix in exts), "other")
+
+
+def step_status(run: Run, step_id: str) -> dict:
+    e = (run.record.get("steps") or {}).get(step_id) or {}
+    return {k: e.get(k) for k in ("how", "date", "source", "note")}
+
+
+@router.get("")
+def list_runs(request: Request) -> list[dict]:
+    rows = []
+    for yaml_path in (request.app.state.data_root / "pipeline").glob("*/run.yaml"):
+        try:
+            parse_run_id(yaml_path.parent.name)
+        except ValueError:
+            continue
+        rec = Run(request.app.state.data_root, yaml_path.parent.name).record
+        rows.append({"run_id": rec["run_id"], "mode": rec["mode"], "clips": rec["clips"],
+                     "created": rec.get("created")})
+    return sorted(rows, key=lambda r: r["created"] or "", reverse=True)
+
+
+@router.get("/{run_id}")
+def run_detail(request: Request, run_id: str) -> dict:
+    run = get_run(request, run_id)
+    rec = run.record
+    steps = [{
+        "id": s.id, "block": s.block, "block_title": BLOCKS[s.block], "title": s.title, "does": s.does,
+        "inputs": list(s.inputs), "outputs": list(s.outputs), "cost": s.cost, "human": list(s.human),
+        "per_clip": s.per_clip, "home": s.home, "status": step_status(run, s.id),
+    } for s in STEPS if s.id not in WEB_HIDDEN]
+    return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "steps": steps}
+
+
+@router.get("/{run_id}/steps/{step_id}/files")
+def step_files(request: Request, run_id: str, step_id: str, clip: str | None = Query(None)) -> list[dict]:
+    run = get_run(request, run_id)
+    if step_id in WEB_HIDDEN:
+        raise HTTPException(404, "step not found")
+    try:
+        s = step(step_id)
+    except KeyError:
+        raise HTTPException(404, "step not found") from None
+    if s.per_clip and clip is None:
+        raise HTTPException(422, "clip is required for a per-clip step")
+    if s.per_clip and clip not in run.clips:
+        raise HTTPException(404, "clip not found")
+    base = run.step_dir(step_id, clip if s.per_clip else None)
+    if not base.is_dir():
+        return []
+    files = [p for p in base.rglob("*")
+             if p.is_file() and p.name != "README.md" and ".web" not in p.relative_to(base).parts]
+    rank: dict[Path, int] = {}
+    for i, pat in enumerate(s.view):
+        for p in base.glob(pat):
+            rank.setdefault(p, i)
+    files.sort(key=lambda p: (rank.get(p, len(s.view)), str(p)))
+    return [{"path": p.relative_to(run.path).as_posix(), "kind": file_kind(p), "size": p.stat().st_size}
+            for p in files]
+
+
+@router.get("/{run_id}/file/{path:path}")
+def run_file(request: Request, run_id: str, path: str) -> FileResponse:
+    run = get_run(request, run_id)
+    target = safe_join(run.path, path)
+    if not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(target)
