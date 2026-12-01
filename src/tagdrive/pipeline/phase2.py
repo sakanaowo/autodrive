@@ -106,6 +106,7 @@ def p2_2_coc_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, a
     `estimate_json` (implies `estimate`): also write the rows, total and keyframes hash there."""
     cfg = _config(config)
     if estimate or estimate_json is not None:
+        kf_hash = keyframes_hash(run) if estimate_json is not None else None  # before the rows: a later P2.1 change shows
         rows = []
         for clip in run.clips:
             pc = PreparedClip(run.step_dir("T1", clip))
@@ -115,7 +116,7 @@ def p2_2_coc_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, a
             rows += [{"clip_id": clip, **e} for e in est]
         if estimate_json is not None:
             costs = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
-            doc = {"run_id": run.run_id, "keyframes_hash": keyframes_hash(run), "rows": rows,
+            doc = {"run_id": run.run_id, "keyframes_hash": kf_hash, "rows": rows,
                    "total_usd": sum(costs) if costs else None}
             estimate_json.parent.mkdir(parents=True, exist_ok=True)
             estimate_json.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

@@ -126,6 +126,8 @@ class JobRunner:
         job_id = self._current
         if job_id is None:
             return None
+        if job_id.startswith("claim-"):
+            return {"job_id": job_id, "run_id": None, "steps": [], "status": "running"}
         path = self._state_path(job_id)
         if path is None:
             self._current = None
@@ -149,7 +151,24 @@ class JobRunner:
         log = path.with_suffix(".log") if path else None
         if not log or not log.is_file():
             return []
-        return log.read_text(encoding="utf-8", errors="replace").splitlines()[max(since, 0):]
+        text = log.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        if lines and not text.endswith("\n") and self._read(path)["status"] == "running":
+            lines.pop()  # the last line is not finished: send it when it is
+        return lines[max(since, 0):]
+
+    def claim(self, run_id: str, label: str) -> str:
+        """Take the one job slot for work done outside a job (the estimate); `release` gives it back."""
+        with self._lock:
+            if self.current() is not None:
+                raise JobBusy("đang có một việc chạy")
+            self._current = f"claim-{label}"
+            return self._current
+
+    def release(self, token: str) -> None:
+        with self._lock:
+            if self._current == token:
+                self._current = None
 
     def wait(self, timeout: float = 30.0) -> None:
         """Block until the running job is over (tests)."""
@@ -160,9 +179,10 @@ class JobRunner:
     def _run(self, job: dict, commands: list[list[str]]) -> None:
         log_path = self._jobs_dir(job["run_id"]) / f"{job['job_id']}.log"
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-        rc: int | None = 0
+        rc: int | None = None
         try:
-            with log_path.open("wb") as log:
+            rc = 0
+            with log_path.open("ab") as log:
                 for cmd in commands:
                     log.write(f"$ {' '.join(map(str, cmd))}\n".encode())
                     log.flush()
@@ -173,11 +193,16 @@ class JobRunner:
                     rc = proc.wait()
                     if rc != 0:
                         break
-        except OSError as e:
+        except Exception as e:  # whatever happens, the job ends and the slot is released
             rc = None
-            log_path.write_text(f"không chạy được: {e}\n", encoding="utf-8")
-        job.update(status="done" if rc == 0 else "failed", returncode=rc, ended=_now())
-        self._write(job)
+            with log_path.open("ab") as log:
+                log.write(f"\nkhông chạy được: {e}\n".encode())
+        finally:
+            job.update(status="done" if rc == 0 else "failed", returncode=rc, ended=_now())
+            try:
+                self._write(job)
+            finally:
+                self._current = None
 
 
 # ---- argv --------------------------------------------------------------------------------------------------
@@ -289,8 +314,17 @@ def start_job(request: Request, run_id: str, body: FreeJob) -> dict:
 def estimate(request: Request, run_id: str) -> dict:
     run = get_run(request, run_id)
     runner = _runner(request)
-    if runner.current() is not None:
-        raise HTTPException(409, "đang có một việc chạy")
+    try:
+        token = runner.claim(run.run_id, "estimate")
+    except JobBusy as e:
+        raise HTTPException(409, str(e)) from None
+    try:
+        return _estimate(run, runner)
+    finally:
+        runner.release(token)
+
+
+def _estimate(run: Run, runner: JobRunner) -> dict:
     out = run.path / ".web" / "estimate.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)

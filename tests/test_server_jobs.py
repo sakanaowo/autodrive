@@ -316,3 +316,77 @@ def test_estimate_runs_phase2_script(root, run):
     r = TestClient(app).post(f"/api/runs/{RUN_ID}/estimate")
     assert r.status_code == 200 and r.json()["total_usd"] == 0.1
     assert (run.path / ".web" / "estimate.json").is_file()
+
+
+# ---- fix round 1 -------------------------------------------------------------------------------------------
+def test_exception_in_worker_still_fails_job_and_frees_slot(run):
+    runner = JobRunner(run.data_root, python=None)  # Popen raises TypeError, not OSError
+    job = runner.start(RUN_ID, ["-c", "pass"])
+    runner.wait()
+    assert runner.get(job["job_id"])["status"] == "failed" and runner.get(job["job_id"])["returncode"] is None
+    assert runner.current() is None
+    runner.python = sys.executable
+    runner.start(RUN_ID, ["-c", "pass"])
+    runner.wait()
+
+
+def test_partial_last_log_line_is_held_back_until_complete(run):
+    runner = JobRunner(run.data_root)
+    job = runner.start(RUN_ID, ["-c", "import sys,time; sys.stdout.write('abc\\nhal'); sys.stdout.flush(); time.sleep(1.5); print('f')"])
+    deadline = time.time() + 10
+    while time.time() < deadline and "abc" not in runner.log(job["job_id"], 0):
+        time.sleep(0.1)
+    seen = runner.log(job["job_id"], 0)
+    assert "abc" in seen and not any(l.startswith("hal") for l in seen)
+    runner.wait()
+    assert runner.log(job["job_id"], 0)[-2:] == ["abc", "half"]
+
+
+def test_estimate_holds_the_slot_and_a_job_start_meanwhile_is_409(root, run):
+    app = create_app(root)
+    runner = JobRunner(root, python=fake_python(root))
+    app.state.jobs = runner
+    token = runner.claim(RUN_ID, "estimate")
+    r = TestClient(app).post(f"/api/runs/{RUN_ID}/jobs", json={"steps": ["t1"]})
+    assert r.status_code == 409
+    assert TestClient(app).post(f"/api/runs/{RUN_ID}/estimate").status_code == 409
+    runner.release(token)
+    assert TestClient(app).post(f"/api/runs/{RUN_ID}/jobs", json={"steps": ["t1"]}).status_code == 200
+    runner.wait()
+
+
+def test_estimate_route_releases_slot_after_running(root, run):
+    app = create_app(root)
+    fake = root / "est_fail.py"
+    fake.write_text("raise SystemExit(2)\n")
+    app.state.jobs = JobRunner(root, python=fake_python(root, f'exec {sys.executable} {fake}'))
+    assert TestClient(app).post(f"/api/runs/{RUN_ID}/estimate").status_code == 400
+    assert app.state.jobs.current() is None
+
+
+def test_estimate_hash_is_taken_before_the_rows(run, monkeypatch):
+    """A P2.1 change while the rows are priced leaves the stored hash at the old keyframes, so the gate refuses."""
+    import tagdrive.pipeline.phase2 as p2
+    kf = run.step_dir("P2.1", CLIP_ID)
+    kf.mkdir(parents=True)
+    (kf / "keyframes.json").write_text(json.dumps([{"t_us": 1, "status": "ok"}]))
+    before = p2.keyframes_hash(run)
+
+    class PC:
+        def __init__(self, *a):
+            pass
+
+    def changing_estimate(*a, **k):
+        (kf / "keyframes.json").write_text(json.dumps([{"t_us": 2, "status": "ok"}]))
+        return [{"t_us": 1, "images": 1, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.1}]
+
+    monkeypatch.setattr(p2, "PreparedClip", PC)
+    monkeypatch.setattr(p2, "estimate_clip", changing_estimate)
+    monkeypatch.setattr(p2, "keyframes_of", lambda *a: [])
+    monkeypatch.setattr(p2, "read_jsonl", lambda *a: [])
+    out = run.path / ".web" / "estimate.json"
+    p2.p2_2_coc_vlm(run, estimate_json=out)
+    stored = json.loads(out.read_text())["keyframes_hash"]
+    assert stored == before and stored != p2.keyframes_hash(run)
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    assert "cũ" in jobs_mod.api_refusal(run, 0.1)

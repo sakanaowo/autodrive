@@ -51,7 +51,7 @@ export default function JobPanel({ runId, step, hasKey, onFinished }: Props) {
     startJob(runId, [step.id.toLowerCase()], overwrite).then(follow).catch((e: Error) => setError(e.message));
   };
 
-  const isApi = step.id === "P2.2";
+  const isApi = step.id === "P2.2" || step.id === "P2.3"; // one shared estimate, one call running both
   return (
     <section className="jobpanel">
       {WEB_RUNNABLE.has(step.id) && (
