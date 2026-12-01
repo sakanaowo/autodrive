@@ -6,7 +6,7 @@ import yaml
 from helpers import CLIP_ID, make_raw_clip
 from tagdrive.coc.validate import STAGES
 from tagdrive.pipeline import HumanFile, Run
-from tagdrive.pipeline.phase2 import p2_1_keyframes, p2_2_coc_vlm, p2_3_vlm_validation, p2_4_human_review
+from tagdrive.pipeline.phase2 import keyframes_hash, p2_1_keyframes, p2_2_coc_vlm, p2_3_vlm_validation, p2_4_human_review
 from tagdrive.pipeline.preprocess import t1_standard_clip, t2_meta_action
 from tagdrive.schema import Tag, write_jsonl
 
@@ -52,6 +52,19 @@ def test_p2_1_writes_keyframes_and_timeline(run):
     assert ok_times(run) == [2_500_000]  # the cut-in start; constant speed gives no meta-action change
     assert (run.step_dir("P2.1", CLIP_ID) / "keyframes.png").exists()
     assert run.record["steps"]["P2.1"]["how"] == "run"
+
+
+def test_estimate_json_lists_every_ok_keyframe(run, tmp_path):
+    path = tmp_path / "out" / "est.json"
+    before = sorted(run.step_dir("P2.2").rglob("*"))
+    p2_2_coc_vlm(run, estimate=True, estimate_json=path)
+    data = json.loads(path.read_text())
+    assert data["run_id"] == run.run_id
+    assert data["keyframes_hash"] == keyframes_hash(run)
+    assert [(r["clip_id"], r["t_us"]) for r in data["rows"]] == [(CLIP_ID, 2_500_000)]
+    assert all(r["cost_usd"] is not None for r in data["rows"])
+    assert data["total_usd"] == sum(r["cost_usd"] for r in data["rows"])
+    assert sorted(run.step_dir("P2.2").rglob("*")) == before  # nothing written (only the README exists)
 
 
 def test_p2_2_p2_3_never_call_the_api_unasked(run):

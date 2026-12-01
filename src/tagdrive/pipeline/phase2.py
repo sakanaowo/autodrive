@@ -7,6 +7,7 @@ person's file: code writes its empty skeleton once and never touches it again.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import shutil
@@ -57,6 +58,17 @@ def keyframes_of(run: Run, clip: str) -> list[Keyframe]:
     return [Keyframe.from_dict(d) for d in data]
 
 
+def keyframes_hash(run: Run) -> str:
+    """sha256 of the P2.1 keyframes.json bytes of every clip, in run order: changes when the keyframes change."""
+    h = hashlib.sha256()
+    for clip in run.clips:
+        path = run.step_dir("P2.1", clip) / "keyframes.json"
+        if not path.exists():
+            raise FileNotFoundError(f"P2.1 keyframes of clip {clip} missing: {path}")
+        h.update(path.read_bytes())
+    return h.hexdigest()
+
+
 # ---- P2.1 ----------------------------------------------------------------------------------------------------
 def p2_1_keyframes(run: Run, overwrite: bool = False, config: Path = CONFIGS / "coc.yaml") -> None:
     """Keyframes from the meta-actions of T2 and the cut-in tags of T3 (no meta-action computed again)."""
@@ -86,16 +98,26 @@ def _usage_rows(path: Path, steps: set[str]) -> str:
 
 
 def p2_2_coc_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, api: bool = False,
-                 config: Path = CONFIGS / "coc.yaml", estimate: bool = False) -> None:
+                 config: Path = CONFIGS / "coc.yaml", estimate: bool = False,
+                 estimate_json: Path | None = None) -> None:
     """A CoC label per usable keyframe. `reuse`: copy `<reuse>/<clip>/cot_*.yaml` and the labeling rows of its
-    usage.jsonl; every keyframe of P2.1 must have its label there. `estimate`: print the cost, write nothing."""
+    usage.jsonl; every keyframe of P2.1 must have its label there. `estimate`: print the cost, write nothing.
+    `estimate_json` (implies `estimate`): also write the rows, total and keyframes hash there."""
     cfg = _config(config)
-    if estimate:
+    if estimate or estimate_json is not None:
+        rows = []
         for clip in run.clips:
             pc = PreparedClip(run.step_dir("T1", clip))
             est = estimate_clip(pc, keyframes_of(run, clip), read_jsonl(run.step_dir("T2", clip) / "tags.jsonl"), cfg)
             cost = sum(e["cost_usd"] or 0 for e in est)
             print(f"P2.2 + P2.3 {clip_label(clip)}: {len(est)} keyframe, ước tính ~${cost:.2f}")
+            rows += [{"clip_id": clip, **e} for e in est]
+        if estimate_json is not None:
+            costs = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
+            doc = {"run_id": run.run_id, "keyframes_hash": keyframes_hash(run), "rows": rows,
+                   "total_usd": sum(costs) if costs else None}
+            estimate_json.parent.mkdir(parents=True, exist_ok=True)
+            estimate_json.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return
     if reuse is None and not api:
         raise RuntimeError(NO_API.format(step="P2.2"))

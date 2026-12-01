@@ -33,6 +33,7 @@ def main() -> None:
     ap.add_argument("--reuse-coc", type=Path, help="p2.2-p2.4: an earlier CoC run folder to copy in")
     ap.add_argument("--api", action="store_true", help="p2.2, p2.3: allow paid OpenAI API calls")
     ap.add_argument("--estimate", action="store_true", help="p2.2: print the cost of P2.2 + P2.3 and stop")
+    ap.add_argument("--estimate-json", type=Path, help="p2.2: write the estimate (rows, total, keyframes hash) here; implies --estimate")
     ap.add_argument("--pack-ids", type=Path, help="p2.5: samples.txt of a reused train run; the pack holds those")
     ap.add_argument("--reuse-train", type=Path, help="p2.6: phase 2 train output folder to copy in instead")
     ap.add_argument("--init-from", type=Path, help="p2.6: phase 1 model, adapter/ or checkpoint/ (default: P1.3)")
@@ -50,7 +51,8 @@ def main() -> None:
         if name in ("p2.2", "p2.3"):
             kw["api"] = args.api
         if name == "p2.2":
-            kw["estimate"] = args.estimate
+            kw["estimate"] = args.estimate or args.estimate_json is not None
+            kw["estimate_json"] = args.estimate_json
         if name == "p2.5":
             kw["pack_ids"] = args.pack_ids
         if name == "p2.6":
