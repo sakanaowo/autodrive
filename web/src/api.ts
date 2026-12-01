@@ -148,3 +148,7 @@ export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: num
 export const createRun = (mode: string, clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { mode, clips });
 export const getRawClips = () => getJson<{ clip_id: string }[]>("/api/clips");
 export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });
+
+export interface ExportResult { out_dir: string; count: number }
+export const exportSamples = (runId: string, body: { phase: number; ids?: string[]; n?: number }) =>
+  send<ExportResult>("POST", `/api/runs/${enc(runId)}/export`, body);

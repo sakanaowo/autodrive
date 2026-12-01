@@ -1,6 +1,9 @@
 import type { Step } from "../api";
 import { statusText } from "../api";
 
+/** Pseudo step id of the export page (not a pipeline step). */
+export const EXPORT_ID = "export";
+
 interface Props { steps: Step[]; current: string | null; onSelect: (id: string) => void }
 
 export default function Sidebar({ steps, current, onSelect }: Props) {
@@ -24,6 +27,9 @@ export default function Sidebar({ steps, current, onSelect }: Props) {
           ))}
         </div>
       ))}
+      <div className="block">
+        <button className={current === EXPORT_ID ? "step active" : "step"} onClick={() => onSelect(EXPORT_ID)}>Xuất mẫu</button>
+      </div>
     </nav>
   );
 }

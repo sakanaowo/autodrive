@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { clipLabel, getRun, getRuns, type RunDetail, type RunSummary } from "./api";
 import AddClipDialog from "./components/AddClipDialog";
 import NewRunDialog from "./components/NewRunDialog";
-import Sidebar from "./components/Sidebar";
+import ExportView from "./views/ExportView";
+import Sidebar, { EXPORT_ID } from "./components/Sidebar";
 import StepPage from "./components/StepPage";
 import { VIEWS } from "./views";
 
@@ -66,7 +67,7 @@ export default function App() {
   // Fill in the default step and clip
   useEffect(() => {
     if (!run || run.run_id !== loc.runId) return;
-    const stepId = loc.stepId && run.steps.some((s) => s.id === loc.stepId) ? loc.stepId : run.steps[0]?.id ?? null;
+    const stepId = loc.stepId && (loc.stepId === EXPORT_ID || run.steps.some((s) => s.id === loc.stepId)) ? loc.stepId : run.steps[0]?.id ?? null;
     const clip = loc.clip && run.clips.includes(loc.clip) ? loc.clip : run.clips[0] ?? null;
     if (stepId !== loc.stepId || clip !== loc.clip) {
       window.location.replace(formatHash({ runId: run.run_id, stepId, clip, t: loc.t }));
@@ -102,6 +103,7 @@ export default function App() {
         <main>
           {error && <p className="error">Lỗi: {error}</p>}
           {runs && runs.length === 0 && <p className="muted">Chưa có run nào trong thư mục data.</p>}
+          {run && loc.stepId === EXPORT_ID && <ExportView runId={run.run_id} />}
           {run && step && <StepPage runId={run.run_id} step={step} clip={loc.clip ?? undefined} view={VIEWS[step.id]}
             rev={rev} hasKey={run.has_api_key} onFinished={() => setRev((r) => r + 1)} />}
         </main>
