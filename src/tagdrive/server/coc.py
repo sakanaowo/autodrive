@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from tagdrive.fileio import archive_copy
 from tagdrive.coc.config import CocConfig
 from tagdrive.coc.review import MATCH_US, labels_of, load_review, save_review_entry
 from tagdrive.coc.validate import STAGES
@@ -17,10 +19,12 @@ from tagdrive.pipeline.preprocess import CONFIGS
 from tagdrive.prep.sample import PreparedClip
 from tagdrive.schema import read_jsonl
 
+from .jobs import JobBusy
 from .media import FRONT
 from .paths import get_run
 
 router = APIRouter(prefix="/api/runs/{run_id}")
+_REVIEW_LOCK = threading.Lock()  # save + note refresh stay one unit even if job claims are ever re-entrant
 
 
 class ReviewBody(BaseModel):
@@ -102,10 +106,27 @@ def review_save(request: Request, run_id: str, body: ReviewBody) -> dict:
         raise HTTPException(404, "P2.4 has not run")
     if body.clip_id not in run.clips:
         raise HTTPException(422, f"clip {body.clip_id} is not in this run")
+    runner = request.app.state.jobs
     try:
-        entry = save_review_entry(review_dir / "review.yaml", run.step_dir("P2.2"), body.clip_id, body.t_us,
-                                  body.verdict, body.note, body.corrected_coc, body.reviewer)
-    except (ValueError, KeyError) as e:
-        raise HTTPException(422, str(e.args[0]) if e.args else str(e)) from None
-    refresh_review_note(run)
+        token = runner.claim(run_id, "review")
+    except JobBusy:
+        raise HTTPException(409, "đang có một việc chạy, lưu sau khi nó xong") from None
+    try:
+        with _REVIEW_LOCK:
+            path = review_dir / "review.yaml"
+            try:
+                load_review(path)  # an unreadable file is refused before any copy or write
+                backup = archive_copy(path, "review")
+                try:
+                    entry = save_review_entry(path, run.step_dir("P2.2"), body.clip_id, body.t_us,
+                                              body.verdict, body.note, body.corrected_coc, body.reviewer)
+                except BaseException:
+                    if backup is not None:
+                        backup.unlink(missing_ok=True)  # nothing was written: drop the copy made a moment ago
+                    raise
+            except (ValueError, KeyError) as e:
+                raise HTTPException(422, str(e.args[0]) if e.args else str(e)) from None
+            refresh_review_note(run)
+    finally:
+        runner.release(token)
     return entry

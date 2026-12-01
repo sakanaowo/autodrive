@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getCutInLabels, getJobLog, putCutInLabels, startJob, type CutInLabel } from "../api";
 
 /** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
@@ -35,10 +35,12 @@ interface Props {
   runId: string; clip: string;
   /** Current video time (s), the value "lấy t" copies. */
   cursor: number;
+  /** Called when the T3e job ends, so the page reloads scores and the human lane. */
+  onJobDone?: () => void;
 }
 
 /** Form to label the clip's cut-ins by hand: start / enter / end per segment, saved to human_labels/<clip>.yaml. */
-export default function CutInLabelForm({ runId, clip, cursor }: Props) {
+export default function CutInLabelForm({ runId, clip, cursor, onJobDone }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const [labeled, setLabeled] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -48,6 +50,11 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
   const [tail, setTail] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
   const [job, setJob] = useState<"idle" | "running" | "done" | "failed">("idle");
+  const timer = useRef<number | null>(null);
+  const done = useRef(onJobDone);
+  done.current = onJobDone;
+  const stopPolling = () => { if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null; } };
+  useEffect(() => stopPolling, []); // no polling after unmount
 
   useEffect(() => {
     let live = true;
@@ -78,12 +85,14 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
   const runT3e = () => {
     startJob(runId, ["t3e"], true).then((j) => {
       setJob("running"); setMsg(null); setTail([]);
-      const id = window.setInterval(() => {
+      stopPolling();
+      timer.current = window.setInterval(() => {
         getJobLog(j.job_id, 0).then((l) => {
           if (l.status === "running") return;
-          window.clearInterval(id);
+          stopPolling();
           setJob(l.status === "failed" ? "failed" : "done");
           setTail(l.lines.slice(-8));
+          if (l.status !== "failed") done.current?.();
         }).catch(() => undefined);
       }, 1200);
     }).catch((e: Error) => setMsg({ kind: "error", text: e.message }));
@@ -139,11 +148,10 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
           <span className="muted">
             {job === "idle" && "Tính lại điểm với nhãn vừa lưu (mọi clip của run)."}
             {job === "running" && "T3e đang chạy..."}
-            {job === "done" && "T3e xong."}
+            {job === "done" && "T3e xong, điểm và nhãn trên timeline đã được tải lại."}
             {job === "failed" && "T3e lỗi."}
           </span>
           {job === "failed" && <pre className="mono">{tail.join("\n") || "(không có log)"}</pre>}
-          {job === "done" && <button type="button" onClick={() => window.location.reload()}>Tải lại trang để xem điểm mới</button>}
         </div>
       )}
     </section>

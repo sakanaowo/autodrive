@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import re
-import shutil
 from pathlib import Path
 
 import yaml
@@ -13,7 +11,7 @@ from pydantic import BaseModel
 
 from tagdrive.evaluate import _check_label, is_labeled, load_labels, save_human_labels
 
-from tagdrive.fileio import leading_comments
+from tagdrive.fileio import archive_copy, leading_comments
 
 from .jobs import JobBusy
 from .paths import get_run
@@ -59,18 +57,12 @@ def _check_existing(path: Path) -> None:
         raise ValueError("file nhãn hiện tại hỏng: không phải danh sách labels")
 
 
-def _archive(path: Path) -> None:
-    """Copy the file to `.history/<clip>_<time>.yaml` (suffix _N on a collision); code never deletes these."""
-    if not path.is_file():
-        return
-    hist = path.parent / ".history"
-    hist.mkdir(exist_ok=True)
-    stamp = f"{dt.datetime.now():%Y%m%d-%H%M%S}"
-    dst, n = hist / f"{path.stem}_{stamp}.yaml", 1
-    while dst.exists():
-        n += 1
-        dst = hist / f"{path.stem}_{stamp}_{n}.yaml"
-    shutil.copy2(path, dst)
+def _check_order(item: dict, i: int) -> None:
+    """Range checks with the form's wording (1-based), before the library check."""
+    if item["end_s"] < item["start_s"]:
+        raise ValueError(f"Đoạn {i + 1}: kết thúc phải sau lúc bắt đầu")
+    if item.get("enter_s") is not None and not item["start_s"] <= item["enter_s"] <= item["end_s"]:
+        raise ValueError(f"Đoạn {i + 1}: lúc chạm vạch phải nằm giữa bắt đầu và kết thúc")
 
 
 def _clean(item: dict, i: int) -> dict:
@@ -82,19 +74,19 @@ def _clean(item: dict, i: int) -> dict:
         v = item.get(key)
         if v is None:
             if key != "enter_s":
-                raise ValueError(f"đoạn {i + 1}: thiếu {key}")
+                raise ValueError(f"Đoạn {i + 1}: thiếu {key}")
             continue
         if isinstance(v, bool) or not isinstance(v, (int, float)):
-            raise ValueError(f"đoạn {i + 1}: {key} phải là số")
+            raise ValueError(f"Đoạn {i + 1}: {key} phải là số")
         if v < 0:
-            raise ValueError(f"đoạn {i + 1}: {key} không được âm")
+            raise ValueError(f"Đoạn {i + 1}: {key} không được âm")
         out[key] = round(float(v), 2)
     for key, allowed in (("cls", CLASSES), ("side", SIDES)):
         v = item.get(key)
         if v in (None, ""):
             continue
         if v not in allowed:
-            raise ValueError(f"đoạn {i + 1}: {key} phải là một trong {', '.join(allowed)}")
+            raise ValueError(f"Đoạn {i + 1}: {key} phải là một trong {', '.join(allowed)}")
         out[key] = v
     if item.get("start_observed") is False:
         out["start_observed"] = False
@@ -135,8 +127,9 @@ def put_labels(request: Request, run_id: str, clip: str, body: LabelsBody) -> di
         labels = [_clean(x, i) for i, x in enumerate(body.labels)]
         path.parent.mkdir(parents=True, exist_ok=True)
         for i, item in enumerate(labels):
+            _check_order(item, i)
             _check_label(item, i)
-        _archive(path)
+        archive_copy(path)
         save_human_labels(path, clip, labels)
     except ValueError as e:
         raise HTTPException(422, str(e)) from None

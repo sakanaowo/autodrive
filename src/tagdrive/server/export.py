@@ -66,12 +66,14 @@ def export_samples(request: Request, run_id: str, body: ExportBody) -> dict:
         token = runner.claim(run_id, "export")
     except JobBusy as e:
         raise HTTPException(409, str(e)) from None
-    out = _out_dir(request.app.state.data_root, run_id, body.phase)
+    out = None
     try:
+        out = _out_dir(request.app.state.data_root, run_id, body.phase)
         out.mkdir(parents=True)
         pack_phase1(directory, out, ids)
     except Exception:
-        shutil.rmtree(out, ignore_errors=True)
+        if out is not None:
+            shutil.rmtree(out, ignore_errors=True)
         raise
     finally:
         runner.release(token)

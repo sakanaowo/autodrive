@@ -60,7 +60,7 @@ export default function JobPanel({ runId, step, hasKey, onFinished }: Props) {
           <span className="muted">Chạy cho mọi clip của run.</span>
         </div>
       )}
-      {isApi && <ApiConfirm runId={runId} hasKey={hasKey} busy={busy} hasOutput={hasOutput} onStarted={() => getCurrentJob().then((j) => j && follow(j))} />}
+      {isApi && <ApiConfirm runId={runId} hasKey={hasKey} busy={busy} onStarted={() => getCurrentJob().then((j) => j && follow(j))} />}
       {error && <p className="error">{error}</p>}
       {job && (
         <div className="joblog">

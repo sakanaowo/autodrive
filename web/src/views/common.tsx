@@ -3,7 +3,7 @@ import type { FileInfo, KeyframeSource, Segment, Timeline } from "../api";
 import type { LaneSegment, TimelineLane } from "../components/Timeline";
 import { useCursor, useTimeline } from "../hooks";
 
-export interface StepViewProps { runId: string; clip: string; files: FileInfo[] }
+export interface StepViewProps { runId: string; clip: string; files: FileInfo[]; /** a view that starts a job tells the page to reload when it ends */ onFinished?: () => void }
 
 export const findFile = (files: FileInfo[], re: RegExp) => files.find((f) => re.test(f.path)) ?? null;
 

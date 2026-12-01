@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -24,6 +25,7 @@ KINDS = {
     "text": (".txt", ".md", ".csv"),
 }
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/runs")
 
 
@@ -45,9 +47,12 @@ def list_runs(request: Request) -> list[dict]:
             parse_run_id(yaml_path.parent.name)
         except ValueError:
             continue
-        rec = Run(request.app.state.data_root, yaml_path.parent.name).record
-        rows.append({"run_id": rec["run_id"], "mode": rec["mode"], "clips": rec["clips"],
-                     "created": rec.get("created")})
+        try:
+            rec = Run(request.app.state.data_root, yaml_path.parent.name).record
+            rows.append({"run_id": rec["run_id"], "mode": rec["mode"], "clips": rec["clips"],
+                         "created": rec.get("created")})
+        except Exception as e:  # one broken run.yaml must not hide the other runs
+            log.warning("skipping run %s: %s", yaml_path.parent.name, e)
     return sorted(rows, key=lambda r: r["created"] or "", reverse=True)
 
 

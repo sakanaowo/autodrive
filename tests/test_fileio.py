@@ -2,6 +2,7 @@ import os
 
 import pytest
 
+from tagdrive import fileio
 from tagdrive.fileio import write_atomic
 
 
@@ -35,12 +36,9 @@ def test_write_atomic_keeps_file_mode(tmp_path):
     assert oct(p.stat().st_mode & 0o777) == "0o644"
 
 
-def test_write_atomic_new_file_follows_umask(tmp_path):
-    old = os.umask(0o022)
-    try:
-        write_atomic(tmp_path / "b.yaml", "x\n")
-    finally:
-        os.umask(old)
+def test_write_atomic_new_file_follows_umask(tmp_path, monkeypatch):
+    monkeypatch.setattr(fileio, "_UMASK", 0o022)  # the umask is read once at import
+    write_atomic(tmp_path / "b.yaml", "x\n")
     assert oct((tmp_path / "b.yaml").stat().st_mode & 0o777) == "0o644"
 
 

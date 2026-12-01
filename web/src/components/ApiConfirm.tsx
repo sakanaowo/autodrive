@@ -1,15 +1,24 @@
-import { useState } from "react";
-import { clipLabel, getEstimate, startApiJob, type Estimate } from "../api";
+import { useEffect, useState } from "react";
+import { clipLabel, getEstimate, getRun, startApiJob, type Estimate } from "../api";
 
-interface Props { runId: string; hasKey: boolean; busy: boolean; hasOutput: boolean; onStarted: () => void }
+interface Props { runId: string; hasKey: boolean; busy: boolean; onStarted: () => void }
 
 const usd = (v: number | null) => (v === null ? "không rõ" : `$${v.toFixed(2)}`);
 
 /** P2.2 + P2.3 cost gate: estimate first, then a button that carries the estimated total back to the server. */
-export default function ApiConfirm({ runId, hasKey, busy, hasOutput, onStarted }: Props) {
+export default function ApiConfirm({ runId, hasKey, busy, onStarted }: Props) {
   const [est, setEst] = useState<Estimate | null>(null);
   const [wait, setWait] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // overwrite is needed as soon as P2.2 or P2.3 has output, whichever of the two pages this is shown on
+  const [hasOutput, setHasOutput] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getRun(runId).then((r) => {
+      if (live) setHasOutput(r.steps.some((s) => (s.id === "P2.2" || s.id === "P2.3") && (s.status.how === "run" || s.status.how === "reuse")));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [runId, busy]);
 
   const estimate = () => {
     setWait(true); setError(null);
@@ -17,7 +26,7 @@ export default function ApiConfirm({ runId, hasKey, busy, hasOutput, onStarted }
   };
   const call = () => {
     if (!est || est.total_usd === null) return;
-    if (hasOutput && !window.confirm("Bước này đã có output. Gọi API sẽ ghi đè và tốn thêm tiền. Tiếp tục?")) return;
+    if (hasOutput && !window.confirm("P2.2 hoặc P2.3 đã có output. Câu CoC và lượt kiểm tra đã có (cot_*.yaml, dòng kiểm tra ok) được dùng lại, không gọi API lại: chỉ phần còn thiếu mới tốn tiền, nên chi phí thật có thể thấp hơn ước tính. Tiếp tục?")) return;
     setError(null);
     startApiJob(runId, ["p2.2", "p2.3"], est.total_usd, hasOutput).then(onStarted).catch((e: Error) => setError(e.message));
   };

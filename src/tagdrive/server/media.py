@@ -129,14 +129,18 @@ def timeline(request: Request, run_id: str, clip: str) -> dict:
                        "clamped_from_s": None if k.get("clamped_from_us") is None else k["clamped_from_us"] / 1e6}
                       for k in json.loads(keyframes_path.read_text())]
     keyframes = [{k: c[k] for k in ("t_s", "status", "sources")} for c in candidates if c["status"] == "ok"]
-    human_lane = []
-    if is_labeled(human):
-        human_lane = [{"start_s": g.start_s, "end_s": g.end_s, "label": g.tag}
-                      for g in load_labels(human) if g.tag == "cut_in"]
+    human_lane, human_error = [], None
+    try:
+        if is_labeled(human):
+            human_lane = [{"start_s": g.start_s, "end_s": g.end_s, "label": g.tag}
+                          for g in load_labels(human) if g.tag == "cut_in"]
+    except Exception as e:  # a hand-edited file with a YAML error must not break the whole timeline
+        human_lane, human_error = [], f"file nhãn tay không đọc được: {str(e).splitlines()[0] if str(e) else type(e).__name__}"
     return {
         "duration_s": duration,
         "cameras": pc.cameras,
         "ego": _ego(pc, duration),
+        "human_error": human_error,
         "lanes": {
             "meta_long": _segments(meta, prefix="ego.long."),
             "meta_lat": _segments(meta, prefix="ego.lat."),

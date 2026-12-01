@@ -8,8 +8,10 @@ trajectory -> future trajectory) and phase 2 (learning to explain: a Chain-of-Ca
 
 ```bash
 conda activate tagdrive
-pip install -e ".[dev,lidar,prep,coc,train]"   # + [track] for detection/tracking (ultralytics, AGPL-3.0)
-pip install -e ../alpamayo2                     # alpamayo2_super: trajectory tokens, conversation, action space
+# + [track] for detection/tracking (ultralytics, AGPL-3.0)
+pip install -e ".[dev,lidar,prep,coc,train]"
+# alpamayo2_super: trajectory tokens, conversation, action space
+pip install -e ../alpamayo2
 ```
 
 Training in mode `smoke` (QLoRA 4-bit) also needs `peft` and `bitsandbytes`, and a GPU. The CoC steps that call the
@@ -35,11 +37,15 @@ to use a data folder other than `VF/data`.
 ## Running
 
 ```bash
-python scripts/preprocess.py all --run 2026-12-01_smoke             # T1 T2 T3 T3e (+ T4 in mode full)
-python scripts/phase1.py all --run 2026-12-01_smoke                 # P1.1 ... P1.5
+# T1 T2 T3 T3e (+ T4 in mode full)
+python scripts/preprocess.py all --run 2026-12-01_smoke
+# P1.1 ... P1.5
+python scripts/phase1.py all --run 2026-12-01_smoke
 python scripts/phase2.py p2.1 --run 2026-12-01_smoke
-python scripts/phase2.py p2.2 --run 2026-12-01_smoke --estimate     # cost of P2.2 + P2.3, no API call
-python scripts/phase2.py p2.2 p2.3 p2.4 --run 2026-12-01_smoke --api   # PAID: OpenAI API
+# cost of P2.2 + P2.3, no API call
+python scripts/phase2.py p2.2 --run 2026-12-01_smoke --estimate
+# PAID: OpenAI API
+python scripts/phase2.py p2.2 p2.3 p2.4 --run 2026-12-01_smoke --api
 # a person fills phase2/04_human_review/review.yaml, then:
 python scripts/phase2.py p2.5 p2.6 p2.7 --run 2026-12-01_smoke
 ```
@@ -64,7 +70,8 @@ trajectories, CoC frames), review CoC sentences, label cut-in segments and expor
 127.0.0.1 only and has no login.
 
 ```bash
-python scripts/serve_web.py                         # http://127.0.0.1:8000
+# http://127.0.0.1:8000
+python scripts/serve_web.py
 python scripts/serve_web.py --data /path/to/data --port 8765
 ```
 
@@ -81,7 +88,9 @@ python scripts/serve_web.py --data /path/to/data --port 8765
 
 What the web writes (everything else is read-only):
 
-- `phase2/04_human_review/review.yaml` (P2.4): one entry per save, the other entries are left as they are.
+- `phase2/04_human_review/review.yaml` (P2.4): one entry per save, the other entries are left as they are. Before
+  each save the old file is copied to `04_human_review/.history/review_<time>.yaml` (nothing in the pipeline reads
+  that folder, and code never deletes the copies). A save is refused (409) while a job runs.
 - `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` (T3e): the label list of one clip. Before each save
   the old file is copied to `human_labels/.history/<clip>_<time>.yaml` (comments inside the file body are not kept in
   the new file; they stay in `.history/`). Re-run T3e afterwards to get TP / FP / FN.
@@ -100,7 +109,8 @@ Sending this source code to the mentor raises no data issue: the data is on the 
 ```bash
 conda create -n tagdrive python=3.12 && conda activate tagdrive
 pip install -e ".[dev,lidar,prep,coc,train,track,web]"
-pip install -e ../alpamayo2          # clone of github.com/NVlabs/alpamayo2 next to this repo
+# clone of github.com/NVlabs/alpamayo2 next to this repo
+pip install -e ../alpamayo2
 ```
 
 `[web]` alone is enough to start the server and to run the cheap steps that need no torch (it imports no torch). The
@@ -140,8 +150,10 @@ Training is not on the web. P1.3, P1.4 and P2.6 need a GPU; P1.5 and P2.7 only d
 none (they are not in the web either). On a GPU machine, with the same data root:
 
 ```bash
-python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_smoke --steps 160   # stage 1 VLM, stage 2 expert, figures
-python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80          # phase 2 training, figures
+# stage 1 VLM, stage 2 expert, figures
+python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_smoke --steps 160
+# phase 2 training, figures
+python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80
 ```
 
 Optional: `--init-from <phase 1 adapter/ or checkpoint/>` on `p2.6` starts from another phase 1 model (default: P1.3).

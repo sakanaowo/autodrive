@@ -26,7 +26,7 @@ function ScoreRow({ name, s }: { name: string; s: Partial<Scores> }) {
 }
 
 /** T3e: machine tags against human labels on one timeline, with the label video and the scores. */
-export default function T3eView({ runId, clip, files }: StepViewProps) {
+export default function T3eView({ runId, clip, files, onFinished }: StepViewProps) {
   const { tl, error, cursor, setCursor } = useClipView(runId, clip);
   const video = files.find((f) => f.path.endsWith(`/label_videos/${clip}.mp4`)) ?? null;
   const res = useRunJson<Results>(runId, findFile(files, /\/eval\/results\.json$/)?.path ?? null).data;
@@ -59,7 +59,8 @@ export default function T3eView({ runId, clip, files }: StepViewProps) {
       </div>
       <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
         lanes={[lanes.cutIn(tl), lanes.human(tl)]} />
-      <CutInLabelForm runId={runId} clip={clip} cursor={cursor} />
+      {tl.human_error && <p className="muted">{tl.human_error}</p>}
+      <CutInLabelForm runId={runId} clip={clip} cursor={cursor} onJobDone={onFinished} />
 
       {mine && (mine.matches?.length || mine.false_positives?.length || mine.false_negatives?.length) ? (
         <>

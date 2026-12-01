@@ -10,7 +10,16 @@ export interface FileInfo { path: string; kind: "image" | "video" | "json" | "ya
 
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  if (!r.ok) {
+    let msg = `${r.status} ${url}`;
+    try {
+      const d = (await r.json()).detail;
+      if (typeof d === "string") msg = d;
+      else if (d && typeof d === "object" && !Array.isArray(d) && typeof d.message === "string") msg = d.message;
+      else if (d !== undefined) msg = JSON.stringify(d);
+    } catch { /* not JSON: keep the status and url */ }
+    throw new Error(msg);
+  }
   return r.json() as Promise<T>;
 }
 
@@ -48,6 +57,8 @@ export interface Timeline {
   duration_s: number;
   cameras: string[];
   ego: { t_s: number[]; speed_mps: number[]; yaw_deg: number[] };
+  /** set when human_labels/<clip>.yaml cannot be read (the human lane is then empty) */
+  human_error?: string | null;
   lanes: {
     meta_long: Segment[]; meta_lat: Segment[]; cut_in: Segment[]; human_cut_in: Segment[];
     keyframes: Keyframe[]; keyframe_candidates: Keyframe[];

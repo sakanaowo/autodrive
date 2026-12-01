@@ -62,7 +62,7 @@ export default function StepPage({ runId, step, clip, view: View, hasKey = false
         <dd>{step.outputs.length ? step.outputs.map((x) => <code key={x}>{x}</code>) : <span className="muted">không</span>}</dd>
       </dl>
       <JobPanel runId={runId} step={step} hasKey={hasKey} onFinished={onFinished} />
-      {View && clip && files && files.length > 0 && <View key={rev} runId={runId} clip={clip} files={files} />}
+      {View && clip && files && files.length > 0 && <View key={rev} runId={runId} clip={clip} files={files} onFinished={onFinished} />}
       {View && clip && files && files.length > 0 ? (
         <AllFiles runId={runId} files={files} />
       ) : (

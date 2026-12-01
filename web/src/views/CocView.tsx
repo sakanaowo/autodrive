@@ -36,6 +36,9 @@ export function FrameStrip({ runId, item, w = 320 }: { runId: string; item: CocI
   );
 }
 
+/** A decision value the VLM wrote as "None" (no action) reads "không có". */
+const decisionText = (v: string) => (v.trim().toLowerCase() === "none" ? "không có" : v);
+
 export function Decision({ item }: { item: CocItem }) {
   const s = item.structured;
   if (!s) return <p className="muted">Nhãn kiểu repo: chỉ có câu, không có quyết định và thành phần.</p>;
@@ -43,8 +46,8 @@ export function Decision({ item }: { item: CocItem }) {
   return (
     <table className="kv">
       <tbody>
-        <tr><th>Quyết định dọc</th><td>{d.longitudinal}</td></tr>
-        <tr><th>Quyết định ngang</th><td>{d.lateral}{d.lateral_direction !== "none" ? ` (${d.lateral_direction})` : ""}</td></tr>
+        <tr><th>Quyết định dọc</th><td>{decisionText(d.longitudinal)}</td></tr>
+        <tr><th>Quyết định ngang</th><td>{decisionText(d.lateral)}{d.lateral_direction.toLowerCase() !== "none" ? ` (${d.lateral_direction})` : ""}</td></tr>
         <tr><th>Thành phần quan trọng</th>
           <td>{s.critical_components.map((c, i) => (
             <div key={i}>[{c.category}] {c.description}{c.uncertainty !== "none" ? <span className="muted"> (không chắc: {c.uncertainty})</span> : null}</div>
