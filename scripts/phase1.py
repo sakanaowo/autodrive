@@ -48,7 +48,12 @@ def main() -> None:
             kw["pack_ids"] = args.pack_ids
         if name == "p1.2" and args.sample:
             clip, _, t0 = args.sample.rpartition(":")
-            kw["sample"] = (clip, float(t0))
+            try:
+                kw["sample"] = (clip, float(t0))
+            except ValueError:
+                clip = ""
+            if not clip:
+                ap.error(f"--sample must be CLIP_ID:T0_S (e.g. 20260303:2.0), got {args.sample!r}")
         if name in ("p1.3", "p1.4"):
             kw.update(reuse=args.reuse_vlm if name == "p1.3" else args.reuse_expert, model_id=args.model,
                       steps=args.steps)

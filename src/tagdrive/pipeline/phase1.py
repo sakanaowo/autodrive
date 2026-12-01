@@ -67,10 +67,13 @@ def p1_1_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFI
 
 
 def pick_sample(records: list[dict], clip: str, t0_s: float) -> dict:
-    """The record of the clip whose id contains `clip`, at t0 `t0_s`; else the middle record."""
+    """The record of the clip whose id contains `clip`, at t0 `t0_s`; else the middle record of that clip."""
+    mine = [r for r in records if clip in r["clip_id"]]
+    if not mine:
+        raise ValueError(f"no sample of clip {clip!r}")
     t0 = int(round(t0_s * 1e6))
-    hits = [r for r in records if clip in r["clip_id"] and r["t0_us"] == t0]
-    return hits[0] if hits else records[len(records) // 2]
+    hits = [r for r in mine if r["t0_us"] == t0]
+    return hits[0] if hits else sorted(mine, key=lambda r: r["t0_us"])[len(mine) // 2]
 
 
 def default_sample(run: Run, records: list[dict]) -> tuple[str, float]:
@@ -83,7 +86,10 @@ def default_sample(run: Run, records: list[dict]) -> tuple[str, float]:
     if kf_path.exists():
         ok = [k for k in json.loads(kf_path.read_text()) if k.get("status") == "ok"]
         if ok:
-            return clip, ok[0]["t_us"] / 1e6
+            t_us = ok[0]["t_us"]
+            near = min((r for r in records if r["clip_id"] == clip), key=lambda r: abs(r["t0_us"] - t_us),
+                       default=None)  # keyframes need not sit on the t0 grid of P1.1
+            return clip, (near["t0_us"] if near else t_us) / 1e6
     mine = sorted((r for r in records if r["clip_id"] == clip), key=lambda r: r["t0_us"])
     return clip, (mine[len(mine) // 2]["t0_us"] / 1e6 if mine else SHOW_SAMPLE[1])
 

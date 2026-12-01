@@ -5,8 +5,8 @@ import pytest
 
 from helpers import CLIP_ID, make_raw_clip
 from tagdrive.pipeline import Run, StepExists
-from tagdrive.pipeline.phase1 import (SHOW_SAMPLE, default_sample, p1_1_samples, p1_2_conversation, p1_3_train_vlm, p1_4_train_expert,
-                                     p1_5_results)
+from tagdrive.pipeline.phase1 import (SHOW_SAMPLE, default_sample, p1_1_samples, p1_2_conversation, p1_3_train_vlm,
+                                      p1_4_train_expert, p1_5_results, pick_sample)
 from tagdrive.pipeline.preprocess import t1_standard_clip, t4_split
 from tagdrive.train.export import read_samples
 from test_train_export import CKPT
@@ -142,5 +142,13 @@ def test_default_sample_prefers_show_sample_then_keyframe_then_middle(tmp_path):
     kf = run.step_dir("P2.1", "20260401_a")
     kf.mkdir(parents=True)
     (kf / "keyframes.json").write_text(json.dumps([{"t_us": 1_000_000, "status": "dropped"},
-                                                   {"t_us": 2_500_000, "status": "ok"}]))
-    assert default_sample(run, recs) == ("20260401_a", 2.5)
+                                                   {"t_us": 2_000_000, "status": "ok"}]))
+    assert default_sample(run, recs) == ("20260401_a", 2.0)
+    # a keyframe off the t0 grid resolves to the nearest sample of its own clip, never another clip's
+    other = [{"clip_id": "20260501_z", "t0_us": int(t * 1e6)} for t in (1.0, 2.0, 3.0)]
+    (kf / "keyframes.json").write_text(json.dumps([{"t_us": 2_550_000, "status": "ok"}]))
+    both = other + recs
+    pick = pick_sample(both, *default_sample(run, both))
+    assert pick["clip_id"] == "20260401_a" and pick["t0_us"] == 3_000_000
+    with pytest.raises(ValueError):
+        pick_sample(recs, "nope", 1.0)
