@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from tagdrive.fileio import write_atomic
+from tagdrive.fileio import leading_comments, write_atomic
 
 from .schemas import coc_sentence, structured_part
 
@@ -65,9 +65,11 @@ def _structured_text(part: dict) -> dict:
     return {"longitudinal": d["longitudinal"], "lateral": lat, "critical_components": comps}
 
 
-def review_template(labels: list[tuple], existing: dict, reviewer: str | None = None) -> str:
+def review_template(labels: list[tuple], existing: dict, reviewer: str | None = None, header: str = HEADER,
+                    keep_unmatched: bool = False) -> str:
     """review.yaml text for (clip_id, t_us, coc[, structured part]) labels; filled entries of `existing` are kept.
-    A structured label also shows its decision and components (read-only: the reviewer judges all three)."""
+    A structured label also shows its decision and components (read-only: the reviewer judges all three).
+    `keep_unmatched`: entries of `existing` with no label are kept as they are after the rendered ones."""
     entries = []
     for clip_id, t_us, coc, *rest in sorted(labels, key=lambda x: x[:2]):
         old = _find(existing, clip_id, t_us) or {}
@@ -78,8 +80,12 @@ def review_template(labels: list[tuple], existing: dict, reviewer: str | None = 
         if old.get("reviewer"):  # who judged this entry (set by the web), kept apart from the file's reviewer
             e["reviewer"] = old["reviewer"]
         entries.append(e)
+    if keep_unmatched:
+        entries += [e for e in existing["labels"]
+                    if not any(c == e.get("clip_id") and abs(round(float(e["t_s"]) * 1e6) - t) < MATCH_US
+                               for c, t, *_ in labels)]
     body = {"reviewer": reviewer or existing.get("reviewer"), "labels": entries}
-    return HEADER + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
+    return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
 
 
 def labels_of(labels_dir: str | Path) -> list[tuple]:
@@ -127,5 +133,6 @@ def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: 
     entry.update(verdict=verdict, note=note or "", corrected_coc=corrected_coc or "")
     if reviewer:
         entry["reviewer"] = reviewer
-    write_atomic(review_path, review_template(labels, existing))
+    header = leading_comments(review_path) or HEADER  # a person's own comments stay as they wrote them
+    write_atomic(review_path, review_template(labels, existing, header=header, keep_unmatched=True))
     return _find(load_review(review_path), clip_id, t_us)

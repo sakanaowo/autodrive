@@ -36,3 +36,11 @@ def test_save_human_labels_rejects_bad_and_keeps_old_file(tmp_path, bad):
     with pytest.raises(ValueError):
         save_human_labels(p, "c", [SEG, bad])
     assert p.read_text() == before
+
+
+def test_save_human_labels_keeps_existing_comment_block(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("# my edited definitions\n# second\nclip_id: c\nlabeled: false\nlabels: []\n")
+    save_human_labels(p, "c", [SEG])
+    assert p.read_text().startswith("# my edited definitions\n# second\nclip_id: c")
+    assert "# Definitions" not in p.read_text()

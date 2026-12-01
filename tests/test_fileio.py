@@ -25,3 +25,20 @@ def test_write_atomic_leaves_no_partial_file(tmp_path, monkeypatch):
         write_atomic(p, "new\n")
     assert p.read_text() == "old\n"
     assert [x.name for x in tmp_path.iterdir()] == ["a.yaml"]
+
+
+def test_write_atomic_keeps_file_mode(tmp_path):
+    p = tmp_path / "a.yaml"
+    p.write_text("old\n")
+    os.chmod(p, 0o644)
+    write_atomic(p, "new\n")
+    assert oct(p.stat().st_mode & 0o777) == "0o644"
+
+
+def test_write_atomic_new_file_follows_umask(tmp_path):
+    old = os.umask(0o022)
+    try:
+        write_atomic(tmp_path / "b.yaml", "x\n")
+    finally:
+        os.umask(old)
+    assert oct((tmp_path / "b.yaml").stat().st_mode & 0o777) == "0o644"

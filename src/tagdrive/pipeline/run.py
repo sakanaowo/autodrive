@@ -16,6 +16,7 @@ from pathlib import Path
 
 import yaml
 
+from tagdrive.fileio import write_atomic
 from tagdrive.pipeline.steps import BLOCKS, HOW, HOW_VI, MODES, REUSE, SKIPPED, STEPS, Step, step
 
 RUN_ID = re.compile(r"^(\d{4}-\d{2}-\d{2})_(full|smoke)(?:_([b-z]))?$")
@@ -142,7 +143,7 @@ class Run:
         return self.record["clips"]
 
     def _save(self, rec: dict) -> None:
-        self.yaml_path.write_text(yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
+        write_atomic(self.yaml_path, yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
         self.write_steps_json()
         self.write_readmes(rec)
 

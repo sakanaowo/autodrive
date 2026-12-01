@@ -78,3 +78,21 @@ def test_review_template_keeps_entry_reviewer():
     existing = {"reviewer": "me", "labels": [{"clip_id": CLIP, "t_s": 2.0, "verdict": "ok", "reviewer": "web"}]}
     text = review_template([(CLIP, 2_000_000, "s", None)], existing)
     assert yaml.safe_load(text)["labels"][0]["reviewer"] == "web"
+
+
+def test_save_review_entry_keeps_entries_without_label(setup):
+    labels_dir, review = setup
+    data = yaml.safe_load(review.read_text())
+    orphan = {"clip_id": CLIP, "t_s": 9.0, "coc": "old", "verdict": "wrong", "note": "n", "corrected_coc": "c",
+              "reviewer": "bob"}
+    data["labels"].append(orphan)
+    review.write_text(HEADER + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    save_review_entry(review, labels_dir, CLIP, 5_000_000, "ok", "", "", None)
+    assert load_review(review)["labels"][-1] == orphan
+
+
+def test_save_review_entry_keeps_own_header(setup):
+    labels_dir, review = setup
+    review.write_text("# my own notes\n# line 2\n" + review.read_text().replace(HEADER, ""))
+    save_review_entry(review, labels_dir, CLIP, 5_000_000, "ok", "", "", None)
+    assert review.read_text().startswith("# my own notes\n# line 2\nreviewer:")

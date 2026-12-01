@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from .fileio import write_atomic
+from .fileio import leading_comments, write_atomic
 from .schema import Tag
 
 _LABEL_KEYS = {"tag", "start_s", "end_s"}
@@ -84,7 +84,7 @@ def save_human_labels(path: str | Path, clip_id: str, labels: list[dict]) -> Non
     All labels are checked before anything is written, so a bad call leaves the old file untouched."""
     for i, item in enumerate(labels):
         _check_label(item, i)
-    header = "".join(line + "\n" for line in LABEL_TEMPLATE.split("clip_id:")[0].splitlines())
+    header = leading_comments(path) or "".join(line + "\n" for line in LABEL_TEMPLATE.split("clip_id:")[0].splitlines())
     body = yaml.safe_dump({"clip_id": clip_id, "labeled": True, "labels": labels}, sort_keys=False,
                           allow_unicode=True)
     write_atomic(path, header + body)
