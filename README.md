@@ -57,6 +57,97 @@ Each script's docstring lists its steps and options (`--clips`, `--overwrite`, `
   on the train split of T4. The code supports it, but it runs in a single process (an 8B model needs FSDP /
   ZeRO-3, not wired up yet).
 
+## Web
+
+A local web app to load clips, run the cheap steps, look at every step's real data (video, timeline, 8 cameras,
+trajectories, CoC frames), review CoC sentences, label cut-in segments and export sample packs. It listens on
+127.0.0.1 only and has no login.
+
+```bash
+python scripts/serve_web.py                         # http://127.0.0.1:8000
+python scripts/serve_web.py --data /path/to/data --port 8765
+```
+
+- Data root: `--data`, else `$TAGDRIVE_DATA`, else `VF/data` (`tagdrive.pipeline.default_data_root()`).
+- Node is **not needed** to run: the frontend is prebuilt in `src/tagdrive/server/static/` and loads nothing from a
+  CDN, so it works offline. Node is only for developing `web/` (`npm --prefix web ci`, then `npm --prefix web run build`).
+- System dependency **ffmpeg with libx264**. Pipeline videos are MPEG-4 Part 2, which browsers cannot play, so the web
+  transcodes them to H.264 on demand into `<run>/.web/cache/video/`. Without ffmpeg the video slots show
+  "Cần cài ffmpeg để xem video" and the rest still works (`pacman -S ffmpeg`, `apt install ffmpeg`, `brew install ffmpeg`).
+- The OpenAI key is the mentor's own: export `OPENAI_API_KEY` or put it in `tagdrive/.env` (git-ignored). The paid
+  steps P2.2 and P2.3 run only after the page has shown the cost estimate for that run and the user has confirmed it
+  (calls use `store=False`). Without a key the other steps still work.
+- Training steps (P1.3, P1.4, P1.5, P2.6, P2.7) are not in the web; run them with the scripts (see "Training").
+
+What the web writes (everything else is read-only):
+
+- `phase2/04_human_review/review.yaml` (P2.4): one entry per save, the other entries are left as they are.
+- `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` (T3e): the label list of one clip. Before each save
+  the old file is copied to `human_labels/.history/<clip>_<time>.yaml` (comments inside the file body are not kept in
+  the new file; they stay in `.history/`). Re-run T3e afterwards to get TP / FP / FN.
+- `data/exports/`: sample packs from the "Xuất mẫu" page.
+- `<run>/.web/`: caches (video, frames) and job state. It can be deleted any time.
+
+The two human-owned files are written to a temp file and moved with `os.replace`.
+
+## Handoff to the mentor
+
+Sending this source code to the mentor raises no data issue: the data is on the mentor's side. Git holds no data
+(`/data/` is ignored), and the web sends nothing out except P2.2 / P2.3 after the confirm.
+
+### Install
+
+```bash
+conda create -n tagdrive python=3.12 && conda activate tagdrive
+pip install -e ".[dev,lidar,prep,coc,train,track,web]"
+pip install -e ../alpamayo2          # clone of github.com/NVlabs/alpamayo2 next to this repo
+```
+
+`[web]` alone is enough to start the server, but it already pulls `torch` and `scipy`, because the server imports the
+pipeline code. The other extras are for running the steps. `[track]` brings ultralytics (AGPL-3.0). Smoke training
+also needs `peft` and `bitsandbytes`.
+
+Files that are not in git, under the data root:
+
+| File | Used by |
+|---|---|
+| `data/weights/yolo11s.pt` | T3 cut-in tagger (YOLO11s) |
+| `data/hf/Qwen3-VL-8B-Instruct/` | tokenizer + processor (no weights needed) for P1.1, P1.2, pack export |
+| `data/hf/Alpamayo2-Super/config.json` | trajectory tokenizer config |
+
+Exported packs point their trajectory tokenizer config at `data/hf/...`, so the training machine needs `data/hf/`
+too (keep the same relative layout next to the pack).
+
+### Calibration
+
+Calibration is shared per vehicle and split into periods by date: `Calibration_params/<vehicle>_Extrinsics_By_Dates.json`
+holds `periods` with `[valid_from, valid_to)`. VF6_01 has one period, `2026-02-28_2026-03-19` (`valid_from`
+2026-02-28, `valid_to` 2026-03-20 exclusive, so 28/02 to 19/03 inclusive). The date comes from the clip folder name
+(`YYYYMMDD_...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
+`no extrinsics period covers <date>` and write no clip output. The "Thêm clip" page checks this before it accepts a clip.
+
+### Adding a clip
+
+Open "Thêm clip" and give the absolute path of a raw clip folder. The page checks it (8 folders `CAMERA/CAM_P_*`, a NAV
+csv in `OTHERS/`, calibration files that cover the clip's date) and then symlinks it into `data/raw/` (Linux / macOS;
+Windows needs another way). The clip is not copied. Then create a run (`<YYYY-MM-DD>_<full|smoke>`) and run the cheap
+steps from the web, or with the scripts above.
+
+### Training
+
+Training is not on the web. On a GPU machine, with the same data root:
+
+```bash
+python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_smoke --steps 160   # stage 1 VLM, stage 2 expert, figures
+python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80 \
+    [--init-from <phase 1 adapter/ or checkpoint/>]                          # phase 2 training, figures
+```
+
+`--model` sets the base VLM (default `Qwen/Qwen3-VL-8B-Instruct`, downloaded from Hugging Face into
+`~/.cache/huggingface`). `--reuse-vlm`, `--reuse-expert`, `--reuse-train` copy in a result trained elsewhere.
+Mode `smoke` is QLoRA 4-bit on a small pack (shows the flow); mode `full` is a full fine-tune that needs FSDP /
+ZeRO-3 for an 8B model, which is not wired up yet. Sample format and how to load a pack: `docs/training_handoff.md`.
+
 ## Steps
 
 | Block | Steps |
