@@ -1,0 +1,86 @@
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { fileUrl, getFileJson, getTimeline, type Timeline } from "./api";
+
+interface Loaded<T> { data: T | null; error: string | null }
+
+function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]): Loaded<T> {
+  const [state, setState] = useState<Loaded<T>>({ data: null, error: null });
+  useEffect(() => {
+    setState({ data: null, error: null });
+    if (!load) return;
+    let live = true;
+    load().then((data) => live && setState({ data, error: null }))
+      .catch((e: Error) => live && setState({ data: null, error: e.message }));
+    return () => { live = false; };
+  }, deps);
+  return state;
+}
+
+export const useTimeline = (runId: string, clip: string) =>
+  useLoad<Timeline>(() => getTimeline(runId, clip), [runId, clip]);
+
+/** JSON file of the run; `path` null means "not available" (nothing is fetched). */
+export const useRunJson = <T,>(runId: string, path: string | null) =>
+  useLoad<T>(path ? () => getFileJson<T>(runId, path) : null, [runId, path]);
+
+function hashT(): number {
+  const q = window.location.hash.split("?")[1] ?? "";
+  const t = Number(new URLSearchParams(q).get("t"));
+  return Number.isFinite(t) && t >= 0 ? t : 0;
+}
+
+/** Cursor time (s) of a step page, mirrored in the hash as `&t=` so a URL reproduces the view.
+ *  The hash is written with replaceState (no history entry, no hashchange) a little after the last change. */
+export function useCursor(): [number, (t: number) => void] {
+  const [t, setT] = useState(hashT);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const onHash = () => setT(hashT());
+    window.addEventListener("hashchange", onHash);
+    return () => { window.removeEventListener("hashchange", onHash); window.clearTimeout(timer.current); };
+  }, []);
+
+  const set = useCallback((v: number) => {
+    setT(v);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const [path, q = ""] = window.location.hash.split("?");
+      const params = new URLSearchParams(q);
+      params.set("t", v.toFixed(2));
+      history.replaceState(null, "", `${path}?${params.toString()}`);
+    }, 250);
+  }, []);
+  return [t, set];
+}
+
+export function useDebounced<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const id = window.setTimeout(() => setV(value), ms);
+    return () => window.clearTimeout(id);
+  }, [value, ms]);
+  return v;
+}
+
+export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return w;
+}
+
+async function getJsonl<T>(url: string): Promise<T[]> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return (await r.text()).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as T);
+}
+
+/** JSON-lines file of the run (one object per line). */
+export const useRunJsonl = <T,>(runId: string, path: string | null) =>
+  useLoad<T[]>(path ? () => getJsonl<T>(fileUrl(runId, path)) : null, [runId, path]);

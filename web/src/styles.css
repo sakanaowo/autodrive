@@ -32,7 +32,7 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
 .steppage h1 { margin: 0 0 4px; font-size: 22px; }
 .steppage h2 { font-size: 15px; margin: 24px 0 8px; }
 .does { margin: 0 0 16px; color: var(--muted); }
-.meta { display: grid; grid-template-columns: 90px 1fr; gap: 8px 12px; margin: 0; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.meta { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px 12px; margin: 0; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
 .meta dt { color: var(--muted); } .meta dd { margin: 0; }
 .badge { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12.5px; background: var(--line); }
 .badge-run { background: var(--ok); color: #fff; } .badge-reuse { background: var(--accent-bg); color: var(--accent); } .badge-skipped { background: var(--warn); color: #fff; }
@@ -40,3 +40,59 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
 .fileview figcaption { margin-bottom: 6px; font-size: 12.5px; }
 .fileview img, .fileview video { max-width: 100%; max-height: 520px; border: 1px solid var(--line); border-radius: 6px; background: #000; }
 pre.textfile { margin: 0; padding: 12px; max-height: 420px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.45 var(--mono); }
+/* Step views: shared time axis, camera grid, synced video, tables */
+:root { --tone-0: #6b7280; --tone-1: #2456c9; --tone-2: #0f8b8d; --tone-3: #d9622b; --tone-4: #1a7f4b; --tone-5: #c0392b; --tone-6: #7c4dbd; }
+@media (prefers-color-scheme: dark) {
+  :root { --tone-0: #9aa1ad; --tone-1: #7ba3ff; --tone-2: #3cc6c8; --tone-3: #ff9a5c; --tone-4: #4cc38a; --tone-5: #ff7b6b; --tone-6: #b896ff; }
+}
+.view h2.first { margin-top: 0; }
+.timeline { width: 100%; margin: 8px 0 12px; user-select: none; }
+.timeline svg { display: block; cursor: col-resize; touch-action: none; outline: none; }
+.timeline svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.timeline text, .egoplot text { font: 11.5px system-ui, sans-serif; fill: var(--text); }
+.tl-row { fill: var(--panel); stroke: var(--line); }
+.tl-lane-title { fill: var(--muted) !important; }
+.tl-tone-0 { --tone: var(--tone-0); } .tl-tone-1 { --tone: var(--tone-1); } .tl-tone-2 { --tone: var(--tone-2); }
+.tl-tone-3 { --tone: var(--tone-3); } .tl-tone-4 { --tone: var(--tone-4); } .tl-tone-5 { --tone: var(--tone-5); }
+.tl-tone-6 { --tone: var(--tone-6); }
+.tl-seg rect { fill: color-mix(in srgb, var(--tone) 30%, var(--panel)); stroke: var(--tone); }
+.tl-seg.alt rect { fill: color-mix(in srgb, var(--tone) 16%, var(--panel)); }
+.tl-tick line { stroke: var(--tone); stroke-width: 2; }
+.tl-tick path { fill: var(--tone); }
+.tl-tick text { font-weight: 600; fill: var(--tone) !important; }
+.tl-tick.muted line { stroke: var(--muted); stroke-dasharray: 2 2; } .tl-tick.muted path { fill: var(--muted); }
+.tl-axis line { stroke: var(--muted); } .tl-axis text { fill: var(--muted) !important; }
+.tl-cursor line { stroke: var(--err); stroke-width: 2; } .tl-cursor path { fill: var(--err); }
+.tl-cursor text { fill: var(--err) !important; font-weight: 600; }
+.egoplot svg { display: block; margin-bottom: 6px; }
+.plot-grid { stroke: var(--line); }
+.plot-line { fill: none; stroke: var(--tone); stroke-width: 2; }
+.plot-cursor { stroke: var(--err); stroke-width: 2; }
+.plot-dot { fill: var(--tone); stroke: var(--panel); stroke-width: 2; }
+.plot-value { font-weight: 600; fill: var(--tone) !important; }
+.plot-axis { fill: var(--muted) !important; }
+.cameragrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.cameragrid figure, .gallery figure, figure.plain { margin: 0; }
+.cameragrid img { width: 100%; aspect-ratio: 5 / 4; object-fit: cover; display: block; background: #000; border-radius: 6px; }
+.cameragrid figcaption, .gallery figcaption { font-size: 12.5px; margin-top: 2px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.gallery figure { cursor: pointer; padding: 4px; border: 2px solid transparent; border-radius: 8px; }
+.gallery figure.active { border-color: var(--err); }
+.gallery img, figure.plain img { width: 100%; display: block; border-radius: 6px; border: 1px solid var(--line); }
+.media-pair { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; align-items: start; margin: 8px 0; }
+@media (max-width: 1100px) { .media-pair, .cameragrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.syncedvideo { position: relative; }
+.syncedvideo video { width: 100%; display: block; background: #000; border-radius: 6px; }
+.video-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; color: #fff; background: rgba(0, 0, 0, .55); border-radius: 6px; }
+table.kv, table.grid { border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+table.kv th, table.kv td, table.grid th, table.grid td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+table.kv th, table.grid thead th { color: var(--muted); font-weight: 500; }
+table.grid tr.clickable { cursor: pointer; } table.grid tr.clickable:hover { background: var(--bg); }
+table.grid tr.active { background: var(--accent-bg); }
+.chip { font: inherit; font-size: 12.5px; margin: 0 6px 4px 0; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+.chip-ok { border-color: var(--ok); color: var(--ok); } .chip-err { border-color: var(--err); color: var(--err); }
+.allfiles { margin-top: 28px; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.allfiles summary { cursor: pointer; font-weight: 600; }
+.allfiles[open] summary { margin-bottom: 12px; }
+table.grid td.mono { white-space: nowrap; }
+.meta dd code { display: inline-block; max-width: 100%; overflow-wrap: anywhere; margin-bottom: 3px; }

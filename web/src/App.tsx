@@ -2,22 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 import { clipLabel, getRun, getRuns, type RunDetail, type RunSummary } from "./api";
 import Sidebar from "./components/Sidebar";
 import StepPage from "./components/StepPage";
+import { VIEWS } from "./views";
 
-interface Loc { runId: string | null; stepId: string | null; clip: string | null }
+interface Loc { runId: string | null; stepId: string | null; clip: string | null; t: string | null }
 
 function parseHash(): Loc {
   const [path, query = ""] = window.location.hash.replace(/^#/, "").split("?");
   const m = /^\/run\/([^/]+)(?:\/step\/([^/]+))?/.exec(path);
   const dec = (s: string | undefined) => (s ? decodeURIComponent(s) : null);
-  return { runId: dec(m?.[1]), stepId: dec(m?.[2]), clip: new URLSearchParams(query).get("clip") };
+  const q = new URLSearchParams(query);
+  return { runId: dec(m?.[1]), stepId: dec(m?.[2]), clip: q.get("clip"), t: q.get("t") };
 }
 
 function formatHash(l: Loc): string {
   if (!l.runId) return "#/";
   let h = `#/run/${encodeURIComponent(l.runId)}`;
   if (l.stepId) h += `/step/${encodeURIComponent(l.stepId)}`;
-  if (l.clip) h += `?clip=${encodeURIComponent(l.clip)}`;
-  return h;
+  const q = new URLSearchParams();
+  if (l.clip) q.set("clip", l.clip);
+  if (l.t) q.set("t", l.t); // cursor time of the step views (written by useCursor)
+  const qs = q.toString();
+  return qs ? `${h}?${qs}` : h;
 }
 
 export default function App() {
@@ -43,7 +48,7 @@ export default function App() {
   // Default to the newest run
   useEffect(() => {
     if (runs && runs.length && !loc.runId) {
-      window.location.replace(formatHash({ runId: runs[0].run_id, stepId: null, clip: null }));
+      window.location.replace(formatHash({ runId: runs[0].run_id, stepId: null, clip: null, t: null }));
     }
   }, [runs, loc.runId]);
 
@@ -62,7 +67,7 @@ export default function App() {
     const stepId = loc.stepId && run.steps.some((s) => s.id === loc.stepId) ? loc.stepId : run.steps[0]?.id ?? null;
     const clip = loc.clip && run.clips.includes(loc.clip) ? loc.clip : run.clips[0] ?? null;
     if (stepId !== loc.stepId || clip !== loc.clip) {
-      window.location.replace(formatHash({ runId: run.run_id, stepId, clip }));
+      window.location.replace(formatHash({ runId: run.run_id, stepId, clip, t: loc.t }));
     }
   }, [run, loc]);
 
@@ -74,7 +79,7 @@ export default function App() {
         <strong>tagdrive</strong>
         <label>
           Run
-          <select value={loc.runId ?? ""} onChange={(e) => go({ runId: e.target.value, stepId: null, clip: null })}>
+          <select value={loc.runId ?? ""} onChange={(e) => go({ runId: e.target.value, stepId: null, clip: null, t: null })}>
             {(runs ?? []).map((r) => <option key={r.run_id} value={r.run_id}>{r.run_id} ({r.mode})</option>)}
           </select>
         </label>
@@ -92,7 +97,7 @@ export default function App() {
         <main>
           {error && <p className="error">Lỗi: {error}</p>}
           {runs && runs.length === 0 && <p className="muted">Chưa có run nào trong thư mục data.</p>}
-          {run && step && <StepPage runId={run.run_id} step={step} clip={loc.clip ?? undefined} />}
+          {run && step && <StepPage runId={run.run_id} step={step} clip={loc.clip ?? undefined} view={VIEWS[step.id]} />}
         </main>
       </div>
     </div>

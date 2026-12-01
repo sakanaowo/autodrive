@@ -40,3 +40,20 @@ export function statusText(s: StepStatus): string {
   if (s.how === "skipped") return "bỏ qua";
   return "chưa có";
 }
+
+export interface Segment { start_s: number; end_s: number; label: string }
+export interface KeyframeSource { kind: string; tag?: string; start_s?: number; end_s?: number; track_id?: number; side?: string; cls?: string }
+export interface Keyframe { t_s: number; status: string; sources: KeyframeSource[]; clamped_from_s?: number | null }
+export interface Timeline {
+  duration_s: number;
+  cameras: string[];
+  ego: { t_s: number[]; speed_mps: number[]; yaw_deg: number[] };
+  lanes: {
+    meta_long: Segment[]; meta_lat: Segment[]; cut_in: Segment[]; human_cut_in: Segment[];
+    keyframes: Keyframe[]; keyframe_candidates: Keyframe[];
+  };
+}
+
+export const getTimeline = (runId: string, clip: string) =>
+  getJson<Timeline>(`/api/runs/${enc(runId)}/clips/${enc(clip)}/timeline`);
+export const getFileJson = <T,>(runId: string, path: string) => getJson<T>(fileUrl(runId, path));

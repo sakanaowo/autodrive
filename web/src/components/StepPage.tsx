@@ -1,16 +1,28 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { getFiles, statusText, type FileInfo, type Step } from "../api";
+import type { StepViewProps } from "../views/common";
 import FileView from "./FileView";
 
 interface Props {
   runId: string;
   step: Step;
   clip?: string;
-  /** Step-specific view (later tasks); when absent the generic file list is shown. */
-  view?: ReactNode;
+  /** Step-specific view drawing the step's data; the generic file list stays below it, collapsed. */
+  view?: ComponentType<StepViewProps>;
 }
 
-export default function StepPage({ runId, step, clip, view }: Props) {
+/** Collapsed list of every file of the step; the files load only once it is opened. */
+function AllFiles({ runId, files }: { runId: string; files: FileInfo[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="allfiles" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Tất cả file ({files.length})</summary>
+      {open && files.map((f) => <FileView key={f.path} runId={runId} file={f} />)}
+    </details>
+  );
+}
+
+export default function StepPage({ runId, step, clip, view: View }: Props) {
   const [files, setFiles] = useState<FileInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,7 +55,10 @@ export default function StepPage({ runId, step, clip, view }: Props) {
         <dt>Đầu ra</dt>
         <dd>{step.outputs.length ? step.outputs.map((x) => <code key={x}>{x}</code>) : <span className="muted">không</span>}</dd>
       </dl>
-      {view ?? (
+      {View && clip && files && files.length > 0 && <View runId={runId} clip={clip} files={files} />}
+      {View && clip && files && files.length > 0 ? (
+        <AllFiles runId={runId} files={files} />
+      ) : (
         <section>
           <h2>File</h2>
           {error && <p className="error">Lỗi: {error}</p>}
