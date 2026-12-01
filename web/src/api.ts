@@ -1,0 +1,39 @@
+export interface RunSummary { run_id: string; mode: string; clips: string[]; created: string | null }
+export interface StepStatus { how: string | null; date: string | null; source: string | null; note: string | null }
+export interface Step {
+  id: string; block: string; block_title: string; title: string; does: string;
+  inputs: string[]; outputs: string[]; cost: string; human: string[]; per_clip: boolean; home: string;
+  status: StepStatus;
+}
+export interface RunDetail { run_id: string; mode: string; clips: string[]; steps: Step[] }
+export interface FileInfo { path: string; kind: "image" | "video" | "json" | "yaml" | "text" | "other"; size: number }
+
+async function getJson<T>(url: string): Promise<T> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return r.json() as Promise<T>;
+}
+
+const enc = encodeURIComponent;
+
+export const getRuns = () => getJson<RunSummary[]>("/api/runs");
+export const getRun = (runId: string) => getJson<RunDetail>(`/api/runs/${enc(runId)}`);
+export const getFiles = (runId: string, stepId: string, clip?: string) =>
+  getJson<FileInfo[]>(`/api/runs/${enc(runId)}/steps/${enc(stepId)}/files${clip ? `?clip=${enc(clip)}` : ""}`);
+export const fileUrl = (runId: string, path: string) =>
+  `/api/runs/${enc(runId)}/file/${path.split("/").map(enc).join("/")}`;
+export const frameUrl = (runId: string, clip: string, camera: string, t: number, w: number) =>
+  `/api/runs/${enc(runId)}/clips/${enc(clip)}/frame?camera=${enc(camera)}&t=${t}&w=${w}`;
+
+/** "20260303_0900_VF6_01_..." -> "03/03" */
+export function clipLabel(clip: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})/.exec(clip);
+  return m ? `${m[3]}/${m[2]}` : clip;
+}
+
+export function statusText(s: StepStatus): string {
+  if (s.how === "run") return `chạy ${s.date ?? ""}`.trim();
+  if (s.how === "reuse") return `dùng lại ${s.date ?? ""}${s.source ? `, từ ${s.source}` : ""}`.replace(" ,", ",").trim();
+  if (s.how === "skipped") return "bỏ qua";
+  return "chưa có";
+}

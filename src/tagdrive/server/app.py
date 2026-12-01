@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 
 from . import media, runs
 
@@ -15,6 +15,19 @@ def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     app.state.data_root = Path(data_root)
     app.include_router(runs.router)
     app.include_router(media.router)
-    if static_dir is not None and Path(static_dir).is_dir():
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+    if static_dir is not None and (Path(static_dir) / "index.html").is_file():
+        _add_spa(app, Path(static_dir).resolve())
     return app
+
+
+def _add_spa(app: FastAPI, static: Path) -> None:
+    """Serve the built app: a real file under `static` as is, any other non-API path as index.html."""
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(404)
+        target = (static / path).resolve()
+        if path and target.is_relative_to(static) and target.is_file():
+            return FileResponse(target)
+        return FileResponse(static / "index.html")

@@ -1,0 +1,57 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { getFiles, statusText, type FileInfo, type Step } from "../api";
+import FileView from "./FileView";
+
+interface Props {
+  runId: string;
+  step: Step;
+  clip?: string;
+  /** Step-specific view (later tasks); when absent the generic file list is shown. */
+  view?: ReactNode;
+}
+
+export default function StepPage({ runId, step, clip, view }: Props) {
+  const [files, setFiles] = useState<FileInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setFiles(null);
+    setError(null);
+    if (step.per_clip && !clip) { setFiles([]); return; }
+    getFiles(runId, step.id, clip)
+      .then((f) => live && setFiles(f))
+      .catch((e: Error) => live && setError(e.message));
+    return () => { live = false; };
+  }, [runId, step.id, step.per_clip, clip]);
+
+  const st = step.status;
+  return (
+    <article className="steppage">
+      <header>
+        <h1><span className="mono">{step.id}</span> {step.title}</h1>
+        <p className="does">{step.does}</p>
+      </header>
+      <dl className="meta">
+        <dt>Trạng thái</dt>
+        <dd>
+          <span className={`badge badge-${st.how ?? "none"}`}>{statusText(st)}</span>
+          {st.note && <div className="muted">{st.note}</div>}
+        </dd>
+        <dt>Đầu vào</dt>
+        <dd>{step.inputs.length ? step.inputs.map((x) => <code key={x}>{x}</code>) : <span className="muted">không</span>}</dd>
+        <dt>Đầu ra</dt>
+        <dd>{step.outputs.length ? step.outputs.map((x) => <code key={x}>{x}</code>) : <span className="muted">không</span>}</dd>
+      </dl>
+      {view ?? (
+        <section>
+          <h2>File</h2>
+          {error && <p className="error">Lỗi: {error}</p>}
+          {files === null && !error && <p className="muted">Đang tải...</p>}
+          {files && files.length === 0 && <p className="muted">Chưa chạy: chưa có file.</p>}
+          {files?.map((f) => <FileView key={f.path} runId={runId} file={f} />)}
+        </section>
+      )}
+    </article>
+  );
+}
