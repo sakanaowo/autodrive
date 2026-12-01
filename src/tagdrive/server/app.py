@@ -7,17 +7,20 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from . import coc, media, runs, samples, video
+from . import clips, coc, jobs, media, runs, samples, video
 
 
 def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="tagdrive web")
     app.state.data_root = Path(data_root)
+    app.state.jobs = jobs.JobRunner(app.state.data_root)
     app.include_router(runs.router)
     app.include_router(media.router)
     app.include_router(video.router)
     app.include_router(samples.router)
     app.include_router(coc.router)
+    app.include_router(clips.router)
+    app.include_router(jobs.router)
     if static_dir is not None and (Path(static_dir) / "index.html").is_file():
         _add_spa(app, Path(static_dir).resolve())
     return app

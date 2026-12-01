@@ -5,7 +5,7 @@ export interface Step {
   inputs: string[]; outputs: string[]; cost: string; human: string[]; per_clip: boolean; home: string;
   status: StepStatus;
 }
-export interface RunDetail { run_id: string; mode: string; clips: string[]; steps: Step[] }
+export interface RunDetail { run_id: string; mode: string; clips: string[]; steps: Step[]; has_api_key: boolean }
 export interface FileInfo { path: string; kind: "image" | "video" | "json" | "yaml" | "text" | "other"; size: number }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -111,3 +111,40 @@ export async function putReview(runId: string, item: CocItem, r: CocReview): Pro
     throw new Error(msg);
   }
 }
+
+// ---- jobs, runs, clips ---------------------------------------------------------------------------------------
+export interface Job {
+  job_id: string; run_id: string; steps: string[]; status: "running" | "done" | "failed";
+  returncode: number | null; started: string; ended: string | null;
+}
+export interface JobLog { lines: string[]; next: number; status: Job["status"]; returncode: number | null; run_id: string }
+export interface EstimateRow { clip_id: string; t_us: number; images: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
+export interface Estimate { run_id: string; keyframes_hash: string; rows: EstimateRow[]; total_usd: number | null }
+
+async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    let missing: string[] = [];
+    try {
+      const j = await res.json();
+      const d = j.detail;
+      if (typeof d === "string") msg = d;
+      else if (d && typeof d === "object" && !Array.isArray(d)) { msg = d.message ?? msg; missing = d.missing ?? []; }
+      else msg = JSON.stringify(d);
+    } catch { /* keep the status */ }
+    throw Object.assign(new Error(msg), { status: res.status, missing });
+  }
+  return res.json() as Promise<T>;
+}
+
+export const getCurrentJob = () => getJson<Job | null>("/api/jobs/current");
+export const getJobLog = (jobId: string, since: number) => getJson<JobLog>(`/api/jobs/${enc(jobId)}/log?since=${since}`);
+export const startJob = (runId: string, steps: string[], overwrite: boolean) =>
+  send<Job>("POST", `/api/runs/${enc(runId)}/jobs`, { steps, overwrite });
+export const getEstimate = (runId: string) => send<Estimate>("POST", `/api/runs/${enc(runId)}/estimate`);
+export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: number, overwrite: boolean) =>
+  send<Job>("POST", `/api/runs/${enc(runId)}/jobs/api`, { steps, confirm_total_usd: confirmTotalUsd, overwrite });
+export const createRun = (mode: string, clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { mode, clips });
+export const getRawClips = () => getJson<{ clip_id: string }[]>("/api/clips");
+export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });

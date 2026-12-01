@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -59,7 +60,8 @@ def run_detail(request: Request, run_id: str) -> dict:
         "inputs": list(s.inputs), "outputs": list(s.outputs), "cost": s.cost, "human": list(s.human),
         "per_clip": s.per_clip, "home": s.home, "status": step_status(run, s.id),
     } for s in STEPS if s.id not in WEB_HIDDEN]
-    return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "steps": steps}
+    return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "steps": steps,
+            "has_api_key": bool(os.environ.get("OPENAI_API_KEY"))}
 
 
 @router.get("/{run_id}/steps/{step_id}/files")

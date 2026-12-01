@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType } from "react";
 import { getFiles, statusText, type FileInfo, type Step } from "../api";
 import type { StepViewProps } from "../views/common";
 import FileView from "./FileView";
+import JobPanel from "./JobPanel";
 
 interface Props {
   runId: string;
@@ -9,6 +10,11 @@ interface Props {
   clip?: string;
   /** Step-specific view drawing the step's data; the generic file list stays below it, collapsed. */
   view?: ComponentType<StepViewProps>;
+  hasKey?: boolean;
+  /** Bumped when a job ends: the files and the view load again. */
+  rev?: number;
+  /** A job of this step ended: the page reloads the run status and the step's files. */
+  onFinished?: () => void;
 }
 
 /** Collapsed list of every file of the step; the files load only once it is opened. */
@@ -22,7 +28,7 @@ function AllFiles({ runId, files }: { runId: string; files: FileInfo[] }) {
   );
 }
 
-export default function StepPage({ runId, step, clip, view: View }: Props) {
+export default function StepPage({ runId, step, clip, view: View, hasKey = false, rev = 0, onFinished = () => undefined }: Props) {
   const [files, setFiles] = useState<FileInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,7 +41,7 @@ export default function StepPage({ runId, step, clip, view: View }: Props) {
       .then((f) => live && setFiles(f))
       .catch((e: Error) => live && setError(e.message));
     return () => { live = false; };
-  }, [runId, step.id, step.per_clip, clip]);
+  }, [runId, step.id, step.per_clip, clip, rev]);
 
   const st = step.status;
   return (
@@ -55,7 +61,8 @@ export default function StepPage({ runId, step, clip, view: View }: Props) {
         <dt>Đầu ra</dt>
         <dd>{step.outputs.length ? step.outputs.map((x) => <code key={x}>{x}</code>) : <span className="muted">không</span>}</dd>
       </dl>
-      {View && clip && files && files.length > 0 && <View runId={runId} clip={clip} files={files} />}
+      <JobPanel runId={runId} step={step} hasKey={hasKey} onFinished={onFinished} />
+      {View && clip && files && files.length > 0 && <View key={rev} runId={runId} clip={clip} files={files} />}
       {View && clip && files && files.length > 0 ? (
         <AllFiles runId={runId} files={files} />
       ) : (

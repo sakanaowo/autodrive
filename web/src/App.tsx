@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { clipLabel, getRun, getRuns, type RunDetail, type RunSummary } from "./api";
+import AddClipDialog from "./components/AddClipDialog";
+import NewRunDialog from "./components/NewRunDialog";
 import Sidebar from "./components/Sidebar";
 import StepPage from "./components/StepPage";
 import { VIEWS } from "./views";
@@ -30,6 +32,8 @@ export default function App() {
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [run, setRun] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [rev, setRev] = useState(0); // bumped when a job ends: reloads the run status and the step's files
+  const [dialog, setDialog] = useState<"run" | "clip" | null>(null);
 
   const go = useCallback((patch: Partial<Loc>) => {
     window.location.hash = formatHash({ ...parseHash(), ...patch });
@@ -41,9 +45,8 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  useEffect(() => {
-    getRuns().then(setRuns).catch((e: Error) => setError(e.message));
-  }, []);
+  const loadRuns = useCallback(() => getRuns().then(setRuns).catch((e: Error) => setError(e.message)), []);
+  useEffect(() => { loadRuns(); }, [loadRuns]);
 
   // Default to the newest run
   useEffect(() => {
@@ -53,13 +56,12 @@ export default function App() {
   }, [runs, loc.runId]);
 
   useEffect(() => {
-    setRun(null);
-    setError(null);
-    if (!loc.runId) return;
+    if (!loc.runId) { setRun(null); return; }
     let live = true;
-    getRun(loc.runId).then((r) => live && setRun(r)).catch((e: Error) => live && setError(e.message));
+    getRun(loc.runId).then((r) => live && (setRun(r), setError(null))).catch((e: Error) => live && setError(e.message));
     return () => { live = false; };
-  }, [loc.runId]);
+  }, [loc.runId, rev]);
+  useEffect(() => { setRun(null); setError(null); }, [loc.runId]);
 
   // Fill in the default step and clip
   useEffect(() => {
@@ -91,15 +93,24 @@ export default function App() {
             </select>
           </label>
         )}
+        <span className="spacer" />
+        <button className="plain" onClick={() => setDialog("run")}>Run mới</button>
+        <button className="plain" onClick={() => setDialog("clip")}>Thêm clip</button>
       </header>
       <div className="body">
         {run && <Sidebar steps={run.steps} current={loc.stepId} onSelect={(id) => go({ stepId: id })} />}
         <main>
           {error && <p className="error">Lỗi: {error}</p>}
           {runs && runs.length === 0 && <p className="muted">Chưa có run nào trong thư mục data.</p>}
-          {run && step && <StepPage runId={run.run_id} step={step} clip={loc.clip ?? undefined} view={VIEWS[step.id]} />}
+          {run && step && <StepPage runId={run.run_id} step={step} clip={loc.clip ?? undefined} view={VIEWS[step.id]}
+            rev={rev} hasKey={run.has_api_key} onFinished={() => setRev((r) => r + 1)} />}
         </main>
       </div>
+      {dialog === "run" && (
+        <NewRunDialog onClose={() => setDialog(null)}
+          onCreated={(id) => { setDialog(null); loadRuns(); go({ runId: id, stepId: null, clip: null, t: null }); }} />
+      )}
+      {dialog === "clip" && <AddClipDialog onClose={() => setDialog(null)} onAdded={() => undefined} />}
     </div>
   );
 }
