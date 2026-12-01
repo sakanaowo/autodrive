@@ -52,7 +52,7 @@ def _check_existing(path: Path) -> None:
         return
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        ok = isinstance(raw, dict) and isinstance(raw.get("labels") or [], list)
+        ok = isinstance(raw, dict) and (raw.get("labels") is None or isinstance(raw["labels"], list))
     except yaml.YAMLError as e:
         raise ValueError(f"file nhãn hiện tại hỏng: {str(e).splitlines()[0]}") from None
     if not ok:

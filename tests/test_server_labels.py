@@ -140,7 +140,8 @@ def test_touch_s_in_request_maps_to_enter_s_only_when_alone(env):
 
 def test_malformed_existing_file_is_422_and_untouched(env):
     c, _, path = env
-    for text in ("labels: [unclosed\n", f"clip_id: x\nlabels: 5\n", "- just\n- a list\n"):
+    for text in ("labels: [unclosed\n", f"clip_id: x\nlabels: 5\n", "- just\n- a list\n",
+                 *(f"clip_id: x\nlabels: {v}\n" for v in ("0", "false", "''", "{}"))):
         _write(path, text)
         r = c.put(URL, json={"labels": [SEG]})
         assert r.status_code == 422 and r.json()["detail"].startswith("file nhãn hiện tại hỏng")
