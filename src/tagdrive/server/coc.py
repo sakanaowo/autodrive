@@ -1,0 +1,111 @@
+"""CoC labels of a run (P2.2, P2.3) with their human review (P2.4): list for the views, save one review entry."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from tagdrive.coc.config import CocConfig
+from tagdrive.coc.review import MATCH_US, labels_of, load_review, save_review_entry
+from tagdrive.coc.validate import STAGES
+from tagdrive.coc.vlm_input import FrameGap, meta_action_text, select_frames
+from tagdrive.pipeline.phase2 import refresh_review_note
+from tagdrive.pipeline.preprocess import CONFIGS
+from tagdrive.prep.sample import PreparedClip
+from tagdrive.schema import read_jsonl
+
+from .media import FRONT
+from .paths import get_run
+
+router = APIRouter(prefix="/api/runs/{run_id}")
+
+
+class ReviewBody(BaseModel):
+    clip_id: str
+    t_us: int
+    verdict: str | None = None
+    note: str = ""
+    corrected_coc: str = ""
+    reviewer: str | None = None
+
+
+def _stage_rows(run, stage: int) -> dict[str, dict]:
+    path = run.step_dir("P2.3") / f"{STAGES[stage]['output']}.json"
+    if not path.is_file():
+        return {}
+    return {r["row_key"]: r for r in json.loads(path.read_text(encoding="utf-8"))}
+
+
+def _review_of(review: dict, clip_id: str, t_us: int) -> dict:
+    for e in review["labels"]:
+        if e.get("clip_id") == clip_id and abs(round(float(e["t_s"]) * 1e6) - t_us) < MATCH_US:
+            return {"verdict": e.get("verdict"), "note": e.get("note") or "",
+                    "corrected_coc": e.get("corrected_coc") or "", "reviewer": e.get("reviewer") or review["reviewer"]}
+    return {"verdict": None, "note": "", "corrected_coc": "", "reviewer": review["reviewer"]}
+
+
+@router.get("/coc")
+def coc_list(request: Request, run_id: str) -> list[dict]:
+    run = get_run(request, run_id)
+    labels_dir = run.step_dir("P2.2")
+    if not labels_dir.is_dir():
+        raise HTTPException(404, "P2.2 has not run")
+    cfg = CocConfig.from_yaml(CONFIGS / "coc.yaml")
+    review = load_review(run.step_dir("P2.4") / "review.yaml")
+    stages = {s: _stage_rows(run, s) for s in STAGES}
+    clips: dict[str, tuple] = {}
+    out = []
+    for clip_id, t_us, sentence, structured in labels_of(labels_dir):
+        if clip_id not in run.clips:
+            continue
+        if clip_id not in clips:
+            t1 = run.step_dir("T1", clip_id)
+            tags_path = run.step_dir("T2", clip_id) / "tags.jsonl"
+            if not (t1 / "meta.json").is_file():
+                clips[clip_id] = (None, [], 0)
+            else:
+                pc = PreparedClip(t1)
+                clips[clip_id] = (pc, read_jsonl(tags_path) if tags_path.is_file() else [],
+                                  pc.frame_t[FRONT if FRONT in pc.frame_t else pc.cameras[0]][0])
+        pc, tags, origin = clips[clip_id]
+        frames, meta_text = [], ""
+        if pc is not None:
+            try:
+                idx, ft, _ = select_frames(pc, cfg, t_us)
+                frames = [{"idx": int(i), "t_s": round(float((t - origin) / 1e6), 3)} for i, t in zip(idx, ft)]
+            except FrameGap:
+                pass
+            meta_text = meta_action_text(tags, t_us * 1e-6, cfg.rel_s(), cfg.feed_lateral_meta_action).strip()
+        scores, explanations = {}, {}
+        for s, rows in stages.items():
+            row = rows.get(f"{clip_id}_{t_us}") or {}
+            ev = row.get("evaluation") or {}
+            scores[f"stage{s}"] = {k: v for k, v in ev.items() if k != "explanation"}
+            explanations[f"stage{s}"] = ev.get("explanation")
+        item = {"clip_id": clip_id, "t_us": t_us, "t_s": t_us / 1e6, "sentence": sentence, "frames": frames,
+                "meta_action_text": meta_text, "scores": scores, "explanations": explanations,
+                "review": _review_of(review, clip_id, t_us)}
+        if structured is not None:
+            item["structured"] = structured
+        out.append(item)
+    return out
+
+
+@router.put("/review")
+def review_save(request: Request, run_id: str, body: ReviewBody) -> dict:
+    run = get_run(request, run_id)
+    review_dir = run.step_dir("P2.4")
+    if not review_dir.is_dir():
+        raise HTTPException(404, "P2.4 has not run")
+    if body.clip_id not in run.clips:
+        raise HTTPException(422, f"clip {body.clip_id} is not in this run")
+    try:
+        entry = save_review_entry(review_dir / "review.yaml", run.step_dir("P2.2"), body.clip_id, body.t_us,
+                                  body.verdict, body.note, body.corrected_coc, body.reviewer)
+    except (ValueError, KeyError) as e:
+        raise HTTPException(422, str(e.args[0]) if e.args else str(e)) from None
+    refresh_review_note(run)
+    return entry

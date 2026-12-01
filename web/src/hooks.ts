@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { fileUrl, getFileJson, getSample, getSamples, getTimeline, type SampleDetail, type SampleList, type Timeline } from "./api";
+import { fileUrl, getCoc, getFileJson, getSample, getSamples, getTimeline, type CocItem, type SampleDetail, type SampleList, type Timeline } from "./api";
 
 interface Loaded<T> { data: T | null; error: string | null }
 
@@ -95,3 +95,5 @@ export const useSample = (runId: string, phase: 1 | 2, id: string | null) =>
 export const useRunText = (runId: string, path: string | null) =>
   useLoad<string>(path ? () => fetch(fileUrl(runId, path)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))) : null,
     [runId, path]);
+
+export const useCoc = (runId: string) => useLoad<CocItem[]>(() => getCoc(runId), [runId]);

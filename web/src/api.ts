@@ -81,3 +81,33 @@ export const getSample = (runId: string, phase: 1 | 2, id: string) =>
   getJson<SampleDetail>(`/api/runs/${enc(runId)}/samples/${phase}/${id.split("/").map(enc).join("/")}`);
 export const frameByIdxUrl = (runId: string, clip: string, camera: string, idx: number, w: number) =>
   `/api/runs/${enc(runId)}/clips/${enc(clip)}/frame_by_idx?camera=${enc(camera)}&idx=${idx}&w=${w}`;
+
+export interface CocScores { [score: string]: number }
+export interface CocReview { verdict: "ok" | "wrong" | "unsure" | null; note: string; corrected_coc: string; reviewer: string | null }
+export interface CocItem {
+  clip_id: string; t_us: number; t_s: number; sentence: string;
+  structured?: {
+    driving_decision: { longitudinal: string; lateral: string; lateral_direction: string };
+    critical_components: { category: string; description: string; uncertainty: string }[];
+  };
+  frames: { idx: number; t_s: number }[];
+  meta_action_text: string;
+  scores: Record<"stage1" | "stage2" | "stage3", CocScores>;
+  explanations: Record<"stage1" | "stage2" | "stage3", string | null>;
+  review: CocReview;
+}
+
+export const getCoc = (runId: string) => getJson<CocItem[]>(`/api/runs/${enc(runId)}/coc`);
+
+/** Save one review entry; rejects with the server's message (422) when it is refused. */
+export async function putReview(runId: string, item: CocItem, r: CocReview): Promise<void> {
+  const res = await fetch(`/api/runs/${enc(runId)}/review`, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clip_id: item.clip_id, t_us: item.t_us, verdict: r.verdict, note: r.note, corrected_coc: r.corrected_coc, reviewer: r.reviewer }),
+  });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* keep status */ }
+    throw new Error(msg);
+  }
+}

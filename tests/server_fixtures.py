@@ -31,7 +31,8 @@ def old_coc_run(root, times: list[int]):
         (root / CLIP_ID / f"cot_{t}.yaml").write_text(yaml.safe_dump(
             {"event_start_timestamp": t, "final_content": {"ego_behavior_schema": {"effect_on_ego_behavior": f"s{t}"}}}))
     for spec in STAGES.values():
-        rows = [{"row_key": f"{CLIP_ID}_{t}", "ok": True} for t in times]
+        rows = [{"row_key": f"{CLIP_ID}_{t}", "ok": True,
+                 "evaluation": {"visual_evidence_score": 0.9, "explanation": f"stage{spec['segment']} {t}"}} for t in times]
         (root / f"{spec['output']}.json").write_text(json.dumps(rows))
         (root / f"{spec['output']}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     steps = ["coc"] * len(times) + ["stage1", "stage2", "stage3"] * len(times)
