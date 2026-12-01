@@ -166,3 +166,16 @@ table.estimate th, table.estimate td { text-align: left; padding: 3px 12px 3px 0
 .modalbox fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
 .radio { display: block; margin: 4px 0; }
 .pathinput { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
+
+/* Human cut-in labeling form (T3e) */
+.labelform { margin-top: 18px; }
+.labelrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; align-items: end; margin: 0 0 10px; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.labelrow label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); }
+.labelrow label.wide { grid-column: 1 / -1; }
+.labelrow label.inline { flex-direction: row; align-items: center; gap: 6px; }
+.labelrow input, .labelrow select { font: inherit; color: var(--text); }
+.labelrow input[type="number"] { width: 90px; }
+.timefield { display: flex; gap: 6px; align-items: center; }
+.labelform .saverow { margin: 8px 0; flex-wrap: wrap; }
+.labelform .saverow > button:not(.plain) { padding: 5px 14px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+.labelform .saverow > button:disabled { opacity: .5; cursor: not-allowed; }

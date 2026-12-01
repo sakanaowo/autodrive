@@ -2,6 +2,7 @@ import { clipLabel, videoUrl } from "../api";
 import SyncedVideo from "../components/SyncedVideo";
 import Timeline from "../components/Timeline";
 import { useRunJson } from "../hooks";
+import CutInLabelForm from "./CutInLabelForm";
 import { findFile, lanes, num, useClipView, ViewStatus, type StepViewProps } from "./common";
 
 interface Span { start_s: number; end_s: number; track_id?: number; note?: string }
@@ -58,6 +59,7 @@ export default function T3eView({ runId, clip, files }: StepViewProps) {
       </div>
       <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
         lanes={[lanes.cutIn(tl), lanes.human(tl)]} />
+      <CutInLabelForm runId={runId} clip={clip} cursor={cursor} />
 
       {mine && (mine.matches?.length || mine.false_positives?.length || mine.false_negatives?.length) ? (
         <>

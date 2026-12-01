@@ -152,3 +152,15 @@ export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api
 export interface ExportResult { out_dir: string; count: number }
 export const exportSamples = (runId: string, body: { phase: number; ids?: string[]; n?: number }) =>
   send<ExportResult>("POST", `/api/runs/${enc(runId)}/export`, body);
+
+// ---- human cut-in labels (T3e) -------------------------------------------------------------------------------
+export interface CutInLabel {
+  start_s: number; enter_s?: number | null; end_s: number; cls?: string; side?: string; start_observed?: boolean; note?: string;
+}
+export interface CutInLabels { labeled: boolean; labels: CutInLabel[] }
+
+const labelsUrl = (runId: string, clip: string) => `/api/runs/${enc(runId)}/clips/${enc(clip)}/cut_in_labels`;
+export const getCutInLabels = (runId: string, clip: string) => getJson<CutInLabels>(labelsUrl(runId, clip));
+/** Replace the clip's whole label list; rejects with the server's message (422, or 409 while a job runs). */
+export const putCutInLabels = (runId: string, clip: string, labels: CutInLabel[]) =>
+  send<CutInLabels>("PUT", labelsUrl(runId, clip), { labels });

@@ -1,0 +1,142 @@
+import { useEffect, useState } from "react";
+import { getCurrentJob, getCutInLabels, putCutInLabels, startJob, type CutInLabel } from "../api";
+
+/** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
+interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string }
+
+const emptyRow = (): Row => ({ start: "", enter: "", end: "", cls: "car", side: "right", moving: false, note: "" });
+const fmt = (v: number | null | undefined) => (v == null ? "" : (Math.round(v * 100) / 100).toFixed(2));
+const fromLabel = (l: CutInLabel): Row => ({
+  start: fmt(l.start_s), enter: fmt(l.enter_s), end: fmt(l.end_s), cls: l.cls ?? "car", side: l.side ?? "right",
+  moving: l.start_observed === false, note: l.note ?? "",
+});
+
+function toLabel(r: Row, i: number): CutInLabel {
+  const num = (s: string, name: string, required: boolean) => {
+    if (s.trim() === "") {
+      if (required) throw new Error(`Đoạn ${i + 1}: chưa nhập ${name}`);
+      return null;
+    }
+    const v = Number(s);
+    if (!Number.isFinite(v)) throw new Error(`Đoạn ${i + 1}: ${name} không phải số`);
+    return v;
+  };
+  const enter = num(r.enter, "enter", false);
+  return {
+    start_s: num(r.start, "start", true) as number, ...(enter == null ? {} : { enter_s: enter }),
+    end_s: num(r.end, "end", true) as number, cls: r.cls, side: r.side,
+    ...(r.moving ? { start_observed: false } : {}), note: r.note,
+  };
+}
+
+interface Props {
+  runId: string; clip: string;
+  /** Current video time (s), the value "lấy t" copies. */
+  cursor: number;
+}
+
+/** Form to label the clip's cut-ins by hand: start / enter / end per segment, saved to human_labels/<clip>.yaml. */
+export default function CutInLabelForm({ runId, clip, cursor }: Props) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [labeled, setLabeled] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [msg, setMsg] = useState<{ kind: "saved" | "error" | "info"; text: string } | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [job, setJob] = useState<"idle" | "running" | "done">("idle");
+
+  useEffect(() => {
+    let live = true;
+    setLoaded(false); setMsg(null); setDirty(false); setSaved(false); setJob("idle");
+    getCutInLabels(runId, clip)
+      .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setLoaded(true); } })
+      .catch((e: Error) => { if (live) setMsg({ kind: "error", text: `Không tải được nhãn: ${e.message}` }); });
+    return () => { live = false; };
+  }, [runId, clip]);
+
+  const edit = (i: number, patch: Partial<Row>) => {
+    setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
+    setDirty(true); setMsg(null);
+  };
+  const grab = (i: number, key: "start" | "enter" | "end") => edit(i, { [key]: cursor.toFixed(2) });
+
+  const save = () => {
+    let labels: CutInLabel[];
+    try { labels = rows.map(toLabel); } catch (e) { setMsg({ kind: "error", text: (e as Error).message }); return; }
+    putCutInLabels(runId, clip, labels)
+      .then((r) => {
+        setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setDirty(false); setSaved(true);
+        setMsg({ kind: "saved", text: `Đã lưu ${r.labels.length} đoạn.` });
+      })
+      .catch((e: Error) => setMsg({ kind: "error", text: e.message }));
+  };
+
+  const runT3e = () => {
+    startJob(runId, ["t3e"], true).then(() => {
+      setJob("running"); setMsg(null);
+      const id = window.setInterval(() => {
+        getCurrentJob().then((j) => {
+          if (j) return;
+          window.clearInterval(id); setJob("done");
+        }).catch(() => undefined);
+      }, 1200);
+    }).catch((e: Error) => setMsg({ kind: "error", text: e.message }));
+  };
+
+  if (!loaded) return <p className={msg?.kind === "error" ? "error" : "muted"}>{msg?.text ?? "Đang tải nhãn..."}</p>;
+  return (
+    <section className="labelform">
+      <h2>Gán nhãn cut-in (người)</h2>
+      <p className="muted">
+        Tua video tới đúng frame rồi bấm "lấy t". Định nghĩa các mốc: docs/labeling/cut_in.md.
+        {labeled ? " Clip đã gán nhãn." : " Clip chưa gán nhãn: lưu với 0 đoạn nghĩa là clip không có cut-in."}
+      </p>
+      {rows.map((r, i) => (
+        <fieldset key={i} className="labelrow">
+          <legend>Đoạn cut-in {i + 1}</legend>
+          {(["start", "enter", "end"] as const).map((k) => (
+            <label key={k}>{k}
+              <span className="timefield">
+                <input type="number" step="0.01" min="0" value={r[k]} onChange={(e) => edit(i, { [k]: e.target.value })} />
+                <button type="button" className="plain" onClick={() => grab(i, k)}>lấy t</button>
+              </span>
+            </label>
+          ))}
+          <label>loại xe
+            <select value={r.cls} onChange={(e) => edit(i, { cls: e.target.value })}>
+              <option value="car">car</option><option value="bus">bus</option><option value="truck">truck</option>
+            </select>
+          </label>
+          <label>vào từ
+            <select value={r.side} onChange={(e) => edit(i, { side: e.target.value })}>
+              <option value="left">trái</option><option value="right">phải</option>
+            </select>
+          </label>
+          <label className="inline"><input type="checkbox" checked={r.moving} onChange={(e) => edit(i, { moving: e.target.checked })} />
+            đã chuyển động khi mới xuất hiện</label>
+          <label className="wide">ghi chú
+            <input type="text" value={r.note} onChange={(e) => edit(i, { note: e.target.value })} />
+          </label>
+          <button type="button" className="plain" onClick={() => { setRows((rs) => rs.filter((_, k) => k !== i)); setDirty(true); setMsg(null); }}>Xoá đoạn</button>
+        </fieldset>
+      ))}
+      <div className="saverow">
+        <button type="button" className="plain" onClick={() => { setRows((rs) => [...rs, emptyRow()]); setDirty(true); setMsg(null); }}>+ thêm đoạn</button>
+        <button type="button" onClick={save} disabled={!dirty && labeled}>Lưu</button>
+        {msg && <span className={msg.kind === "saved" ? "saved" : msg.kind === "error" ? "error" : "muted"}>{msg.text}</span>}
+        {dirty && !msg && <span className="muted">Chưa lưu</span>}
+      </div>
+      {saved && !dirty && (
+        <div className="saverow">
+          <button type="button" onClick={runT3e} disabled={job === "running"}>Chạy lại T3e</button>
+          <span className="muted">
+            {job === "idle" && "Tính lại điểm với nhãn vừa lưu (mọi clip của run)."}
+            {job === "running" && "T3e đang chạy..."}
+            {job === "done" && "T3e xong."}
+          </span>
+          {job === "done" && <button type="button" onClick={() => window.location.reload()}>Tải lại trang để xem điểm mới</button>}
+        </div>
+      )}
+    </section>
+  );
+}
