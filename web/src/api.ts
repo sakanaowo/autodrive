@@ -22,6 +22,9 @@ export const getFiles = (runId: string, stepId: string, clip?: string) =>
   getJson<FileInfo[]>(`/api/runs/${enc(runId)}/steps/${enc(stepId)}/files${clip ? `?clip=${enc(clip)}` : ""}`);
 export const fileUrl = (runId: string, path: string) =>
   `/api/runs/${enc(runId)}/file/${path.split("/").map(enc).join("/")}`;
+/** mp4 transcoded to H.264 by the server when needed (browsers cannot play the pipeline's mpeg4). */
+export const videoUrl = (runId: string, path: string) =>
+  `/api/runs/${enc(runId)}/video/${path.split("/").map(enc).join("/")}`;
 export const frameUrl = (runId: string, clip: string, camera: string, t: number, w: number) =>
   `/api/runs/${enc(runId)}/clips/${enc(clip)}/frame?camera=${enc(camera)}&t=${t}&w=${w}`;
 

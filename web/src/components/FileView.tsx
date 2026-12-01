@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fileUrl, type FileInfo } from "../api";
+import { fileUrl, videoUrl, type FileInfo } from "../api";
 
 const MAX_TEXT = 200 * 1024;
 
@@ -32,7 +32,7 @@ export default function FileView({ runId, file }: { runId: string; file: FileInf
   let body;
   switch (file.kind) {
     case "image": body = <img src={url} loading="lazy" alt={name} />; break;
-    case "video": body = <video src={url} controls preload="metadata" />; break;
+    case "video": body = <video src={videoUrl(runId, file.path)} controls preload="metadata" />; break;
     case "json":
     case "yaml":
     case "text": body = <TextFile url={url} size={file.size} />; break;

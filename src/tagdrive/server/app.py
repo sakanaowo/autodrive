@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from . import media, runs
+from . import media, runs, video
 
 
 def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
@@ -15,6 +15,7 @@ def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     app.state.data_root = Path(data_root)
     app.include_router(runs.router)
     app.include_router(media.router)
+    app.include_router(video.router)
     if static_dir is not None and (Path(static_dir) / "index.html").is_file():
         _add_spa(app, Path(static_dir).resolve())
     return app
@@ -30,4 +31,6 @@ def _add_spa(app: FastAPI, static: Path) -> None:
         target = (static / path).resolve()
         if path and target.is_relative_to(static) and target.is_file():
             return FileResponse(target)
-        return FileResponse(static / "index.html")
+        if path.startswith("assets/") or Path(path).suffix:
+            raise HTTPException(404)  # a missing asset must not turn into index.html
+        return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})

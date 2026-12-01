@@ -49,6 +49,7 @@ export default function App() {
 
   useEffect(() => {
     setRun(null);
+    setError(null);
     if (!loc.runId) return;
     let live = true;
     getRun(loc.runId).then((r) => live && setRun(r)).catch((e: Error) => live && setError(e.message));

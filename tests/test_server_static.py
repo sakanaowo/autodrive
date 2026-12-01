@@ -23,8 +23,16 @@ def test_api_unknown_is_json_404_and_no_escape(tmp_path):
     r = c.get("/api/nothing")
     assert r.status_code == 404 and r.json()
     (tmp_path / "secret.txt").write_text("s")
-    assert c.get("/..%2Fsecret.txt").text == "<html>app</html>"
+    assert c.get("/..%2Fsecret.txt").status_code == 404
 
 
 def test_without_static_dir(tmp_path):
     assert TestClient(create_app(tmp_path)).get("/").status_code == 404
+
+
+def test_missing_asset_and_extension_paths_404_index_no_cache(tmp_path):
+    c = make_client(tmp_path)
+    assert c.get("/assets/old-hash.js").status_code == 404
+    assert c.get("/favicon.ico").status_code == 404
+    assert c.get("/run/x").status_code == 200
+    assert c.get("/").headers["cache-control"] == "no-cache"
