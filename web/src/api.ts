@@ -156,8 +156,10 @@ export const exportSamples = (runId: string, body: { phase: number; ids?: string
 // ---- human cut-in labels (T3e) -------------------------------------------------------------------------------
 export interface CutInLabel {
   start_s: number; enter_s?: number | null; end_s: number; cls?: string; side?: string; start_observed?: boolean; note?: string;
+  /** keys the form does not edit: sent back unchanged so a save keeps them */
+  [extra: string]: unknown;
 }
-export interface CutInLabels { labeled: boolean; labels: CutInLabel[] }
+export interface CutInLabels { labeled: boolean; labels: CutInLabel[]; has_body_comments: boolean }
 
 const labelsUrl = (runId: string, clip: string) => `/api/runs/${enc(runId)}/clips/${enc(clip)}/cut_in_labels`;
 export const getCutInLabels = (runId: string, clip: string) => getJson<CutInLabels>(labelsUrl(runId, clip));

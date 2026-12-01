@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { getCurrentJob, getCutInLabels, putCutInLabels, startJob, type CutInLabel } from "../api";
+import { getCutInLabels, getJobLog, putCutInLabels, startJob, type CutInLabel } from "../api";
 
 /** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
-interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string }
+interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string; extra: Record<string, unknown> }
 
-const emptyRow = (): Row => ({ start: "", enter: "", end: "", cls: "car", side: "right", moving: false, note: "" });
+const emptyRow = (): Row => ({ start: "", enter: "", end: "", cls: "car", side: "right", moving: false, note: "", extra: {} });
 const fmt = (v: number | null | undefined) => (v == null ? "" : (Math.round(v * 100) / 100).toFixed(2));
+const KNOWN = new Set(["start_s", "enter_s", "end_s", "cls", "side", "start_observed", "note"]);
 const fromLabel = (l: CutInLabel): Row => ({
+  extra: Object.fromEntries(Object.entries(l).filter(([k]) => !KNOWN.has(k))),
   start: fmt(l.start_s), enter: fmt(l.enter_s), end: fmt(l.end_s), cls: l.cls ?? "car", side: l.side ?? "right",
   moving: l.start_observed === false, note: l.note ?? "",
 });
@@ -23,7 +25,7 @@ function toLabel(r: Row, i: number): CutInLabel {
   };
   const enter = num(r.enter, "enter", false);
   return {
-    start_s: num(r.start, "start", true) as number, ...(enter == null ? {} : { enter_s: enter }),
+    ...r.extra, start_s: num(r.start, "start", true) as number, ...(enter == null ? {} : { enter_s: enter }),
     end_s: num(r.end, "end", true) as number, cls: r.cls, side: r.side,
     ...(r.moving ? { start_observed: false } : {}), note: r.note,
   };
@@ -42,14 +44,16 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [msg, setMsg] = useState<{ kind: "saved" | "error" | "info"; text: string } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [comments, setComments] = useState(false);
+  const [tail, setTail] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
-  const [job, setJob] = useState<"idle" | "running" | "done">("idle");
+  const [job, setJob] = useState<"idle" | "running" | "done" | "failed">("idle");
 
   useEffect(() => {
     let live = true;
     setLoaded(false); setMsg(null); setDirty(false); setSaved(false); setJob("idle");
     getCutInLabels(runId, clip)
-      .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setLoaded(true); } })
+      .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setLoaded(true); } })
       .catch((e: Error) => { if (live) setMsg({ kind: "error", text: `Không tải được nhãn: ${e.message}` }); });
     return () => { live = false; };
   }, [runId, clip]);
@@ -65,19 +69,21 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
     try { labels = rows.map(toLabel); } catch (e) { setMsg({ kind: "error", text: (e as Error).message }); return; }
     putCutInLabels(runId, clip, labels)
       .then((r) => {
-        setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setDirty(false); setSaved(true);
+        setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setDirty(false); setSaved(true);
         setMsg({ kind: "saved", text: `Đã lưu ${r.labels.length} đoạn.` });
       })
       .catch((e: Error) => setMsg({ kind: "error", text: e.message }));
   };
 
   const runT3e = () => {
-    startJob(runId, ["t3e"], true).then(() => {
-      setJob("running"); setMsg(null);
+    startJob(runId, ["t3e"], true).then((j) => {
+      setJob("running"); setMsg(null); setTail([]);
       const id = window.setInterval(() => {
-        getCurrentJob().then((j) => {
-          if (j) return;
-          window.clearInterval(id); setJob("done");
+        getJobLog(j.job_id, 0).then((l) => {
+          if (l.status === "running") return;
+          window.clearInterval(id);
+          setJob(l.status === "failed" ? "failed" : "done");
+          setTail(l.lines.slice(-8));
         }).catch(() => undefined);
       }, 1200);
     }).catch((e: Error) => setMsg({ kind: "error", text: e.message }));
@@ -120,6 +126,7 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
           <button type="button" className="plain" onClick={() => { setRows((rs) => rs.filter((_, k) => k !== i)); setDirty(true); setMsg(null); }}>Xoá đoạn</button>
         </fieldset>
       ))}
+      {comments && <p className="muted">Lưu sẽ ghi lại file: chú thích trong thân file không giữ, bản cũ lưu ở human_labels/.history/</p>}
       <div className="saverow">
         <button type="button" className="plain" onClick={() => { setRows((rs) => [...rs, emptyRow()]); setDirty(true); setMsg(null); }}>+ thêm đoạn</button>
         <button type="button" onClick={save} disabled={!dirty && labeled}>Lưu</button>
@@ -133,7 +140,9 @@ export default function CutInLabelForm({ runId, clip, cursor }: Props) {
             {job === "idle" && "Tính lại điểm với nhãn vừa lưu (mọi clip của run)."}
             {job === "running" && "T3e đang chạy..."}
             {job === "done" && "T3e xong."}
+            {job === "failed" && "T3e lỗi."}
           </span>
+          {job === "failed" && <pre className="mono">{tail.join("\n") || "(không có log)"}</pre>}
           {job === "done" && <button type="button" onClick={() => window.location.reload()}>Tải lại trang để xem điểm mới</button>}
         </div>
       )}

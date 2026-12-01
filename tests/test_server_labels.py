@@ -23,10 +23,11 @@ def env(tmp_path):
 
 def test_get_without_file_is_unlabeled(env):
     c, _, path = env
-    assert c.get(URL).json() == {"labeled": False, "labels": []}
+    assert c.get(URL).json() == {"labeled": False, "labels": [], "has_body_comments": False}
     path.parent.mkdir(parents=True)
     path.write_text(LABEL_TEMPLATE.format(clip_id=CLIP_ID))
-    assert c.get(URL).json() == {"labeled": False, "labels": []}
+    got = c.get(URL).json()
+    assert got["labeled"] is False and got["labels"] == []
 
 
 def test_put_two_segments_then_get(env):
@@ -44,7 +45,7 @@ def test_put_two_segments_then_get(env):
 def test_empty_list_is_a_labeled_negative(env):
     c, _, path = env
     assert c.put(URL, json={"labels": []}).status_code == 200
-    assert c.get(URL).json() == {"labeled": True, "labels": []} and is_labeled(path)
+    assert c.get(URL).json() == {"labeled": True, "labels": [], "has_body_comments": False} and is_labeled(path)
 
 
 @pytest.mark.parametrize("bad", [
@@ -87,3 +88,74 @@ def test_old_touch_s_reads_as_enter_s(env):
     path.parent.mkdir(parents=True)
     path.write_text(f"clip_id: {CLIP_ID}\nlabeled: true\nlabels:\n  - {{tag: cut_in, start_s: 3.0, end_s: 7.8, touch_s: 4.77}}\n")
     assert c.get(URL).json()["labels"] == [{"start_s": 3.0, "end_s": 7.8, "enter_s": 4.77}]
+
+
+def _write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_save_archives_previous_file_and_never_overwrites_history(env):
+    c, _, path = env
+    _write(path, f"# head\nclip_id: {CLIP_ID}\nlabeled: true\nlabels: []\n# diagnosis kept in history\n")
+    old = path.read_text()
+    assert c.put(URL, json={"labels": [SEG]}).status_code == 200
+    assert c.put(URL, json={"labels": [SEG, SEG]}).status_code == 200
+    assert c.put(URL, json={"labels": []}).status_code == 200
+    files = sorted((path.parent / ".history").iterdir())
+    assert len(files) == 3 and all(f.name.startswith(f"{CLIP_ID}_") for f in files)
+    assert sum(f.read_text() == old for f in files) == 1  # the original, byte for byte
+
+
+def test_failed_save_archives_nothing(env):
+    c, _, path = env
+    assert c.put(URL, json={"labels": [SEG]}).status_code == 200
+    assert c.put(URL, json={"labels": [{**SEG, "end_s": 1.0}]}).status_code == 422
+    assert not (path.parent / ".history").exists() or len(list((path.parent / ".history").iterdir())) == 0
+
+
+def test_unknown_keys_carried_and_touch_s_mapped(env):
+    c, _, path = env
+    _write(path, f"clip_id: {CLIP_ID}\nlabeled: true\nlabels:\n"
+                 "  - {tag: cut_in, start_s: 3.0, end_s: 7.8, touch_s: 4.77, track_id: 5, who: ann}\n"
+                 "  - {tag: cut_in, start_s: 9.0, end_s: 10.0, touch_s: 9.5, track_id: 6}\n")
+    both = c.put(URL, json={"labels": [{"start_s": 3.0, "end_s": 7.8, "enter_s": 5.0},
+                                       {"start_s": 9.0, "end_s": 10.0}]}).json()["labels"]
+    assert both[0]["enter_s"] == 5.0 and "touch_s" not in both[0]
+    assert both[0]["track_id"] == 5 and both[0]["who"] == "ann"
+    assert both[1]["enter_s"] == 9.5 and both[1]["track_id"] == 6 and "touch_s" not in both[1]
+    assert "touch_s" not in path.read_text()
+
+
+def test_has_body_comments(env):
+    c, _, path = env
+    assert c.get(URL).json()["has_body_comments"] is False
+    _write(path, f"# head\nclip_id: {CLIP_ID}\nlabeled: true\nlabels:\n  - {{tag: cut_in, start_s: 1.0, end_s: 2.0}}  # ý định\n")
+    assert c.get(URL).json()["has_body_comments"] is True
+    c.put(URL, json={"labels": [SEG]})
+    assert c.get(URL).json()["has_body_comments"] is False
+
+
+def test_slot_is_released_after_save_and_after_failure(env):
+    c, app, _ = env
+    assert c.put(URL, json={"labels": [{**SEG, "end_s": 1.0}]}).status_code == 422
+    assert app.state.jobs.current() is None
+    assert c.put(URL, json={"labels": [SEG]}).status_code == 200 and app.state.jobs.current() is None
+
+
+def test_t3e_results_ignore_history_dir(tmp_path):
+    import json
+    from tagdrive.pipeline.preprocess import t3e_eval
+    make_raw_clip(tmp_path / "raw", seconds=0.2)
+    run = Run.open(tmp_path, RUN_ID, [CLIP_ID])
+    from tagdrive.schema import write_jsonl
+    write_jsonl([], run.prepare("T3", CLIP_ID) / "tags.jsonl")
+    labels = run.step_dir("T3e") / "human_labels" / f"{CLIP_ID}.yaml"
+    _write(labels, f"clip_id: {CLIP_ID}\nlabeled: true\nlabels:\n  - {{tag: cut_in, start_s: 1.0, end_s: 2.0}}\n")
+    t3e_eval(run, overwrite=True, video=False)
+    res = run.step_dir("T3e") / "results.json"
+    before = res.read_text()
+    _write(labels.parent / ".history" / f"{CLIP_ID}_20260101-000000.yaml",
+           f"clip_id: {CLIP_ID}\nlabeled: true\nlabels:\n  - {{tag: cut_in, start_s: 5.0, end_s: 6.0}}\n")
+    t3e_eval(run, overwrite=True, video=False)
+    assert json.loads(res.read_text()) == json.loads(before)
