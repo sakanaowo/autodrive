@@ -25,7 +25,6 @@ from tagdrive.schema import read_jsonl
 from tagdrive.train.collate import Phase1Collator
 from tagdrive.train.export import pack_phase1, read_samples
 from tagdrive.train.phase2 import export_phase2
-from tagdrive.train.phase2_train import KIND, train_phase2
 from tagdrive.train.tokens import DEFAULT_CONFIG
 from tagdrive.train.viz import plot_phase2_answers, plot_phase2_loss
 from tagdrive.viz import plot_keyframes
@@ -289,6 +288,8 @@ def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, ini
     else:
         meta, all_records = read_samples(src)
         dataset, records = src, [r for r in all_records if meta["clips"][r["clip_id"]]["split"] == "train"]
+    from tagdrive.train.phase2_train import KIND, train_phase2  # imports torch: kept out of module import
+
     kind = KIND[run.mode]
     _, every = read_samples(src)
     if reuse is not None:

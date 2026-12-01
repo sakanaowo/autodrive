@@ -26,8 +26,8 @@ prep = ["scipy", "pyarrow"]
 coc = ["openai>=2", "pydantic>=2", "torch", "python-dotenv>=1.0"]
 # train-ready samples + collate (tagdrive.train); also needs alpamayo2_super (pip install -e ../alpamayo2)
 train = ["torch", "transformers", "hydra-core", "pillow", "einops"]
-# local web app (tagdrive.server). The server imports tagdrive.pipeline, which imports torch and scipy at module level
-web = ["fastapi", "uvicorn[standard]", "scipy", "torch"]
+# local web app (tagdrive.server); imports scipy via tagdrive.prep, never torch (tests/test_server_import.py)
+web = ["fastapi", "uvicorn[standard]", "scipy"]
 dev = ["pytest", "httpx"]
 
 [tool.setuptools.dynamic]

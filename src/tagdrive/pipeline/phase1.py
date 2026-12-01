@@ -13,8 +13,6 @@ import numpy as np
 from tagdrive.data.calib import camera_calib_from_period
 from tagdrive.train.collate import Phase1Collator
 from tagdrive.train.export import evenly_spaced, export_phase1, pack_phase1, read_samples, resolve
-from tagdrive.train.stage1 import train_stage1
-from tagdrive.train.stage2 import errors, train_stage2
 from tagdrive.train.tokens import DEFAULT_CONFIG, TrajTokenizer
 from tagdrive.train.viz import (conversation_text, draw_answer, draw_input, plot_phase1_loss, plot_phase1_trajectories,
                                 tokens_text)
@@ -165,6 +163,8 @@ def p1_3_train_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None,
                      f"{len(trained)} mẫu, mode {run.mode}, `{kind}/`")
         print(f"P1.3: dùng lại {reuse} ({len(trained)} mẫu, {kind}/)")
         return
+    from tagdrive.train.stage1 import train_stage1  # imports torch: kept out of module import (web server)
+
     out = run.prepare("P1.3", overwrite=overwrite)
     collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
     train_stage1(collator, records, out, run.mode, model_id, steps)
@@ -175,6 +175,8 @@ def p1_4_train_expert(run: Run, overwrite: bool = False, reuse: Path | None = No
                       steps: int = 160, inner: int = 8, processor: str | None = None) -> None:
     """Stage 2 on the samples of P1.3 (`tagdrive.train.stage2`), the VLM frozen; then errors.json from the
     predictions. `reuse`: a stage 2 output folder to copy in instead; its samples.txt must be P1.3's."""
+    from tagdrive.train.stage2 import errors, train_stage2  # imports torch: kept out of module import
+
     ids = read_ids(run.step_dir("P1.3") / "samples.txt")
     if reuse is not None:
         if read_ids(reuse / "samples.txt") != ids:

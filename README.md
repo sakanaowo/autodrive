@@ -103,9 +103,10 @@ pip install -e ".[dev,lidar,prep,coc,train,track,web]"
 pip install -e ../alpamayo2          # clone of github.com/NVlabs/alpamayo2 next to this repo
 ```
 
-`[web]` alone is enough to start the server, but it already pulls `torch` and `scipy`, because the server imports the
-pipeline code. The other extras are for running the steps. `[track]` brings ultralytics (AGPL-3.0). Smoke training
-also needs `peft` and `bitsandbytes`.
+`[web]` alone is enough to start the server and to run the cheap steps that need no torch (it imports no torch). The
+other extras are for running the steps: `[track]` brings ultralytics (AGPL-3.0), `[train]` and `[coc]` bring torch. Smoke
+training also needs `peft` and `bitsandbytes`. `pip install -e ../alpamayo2` is required before P1.1 to P1.4 and
+P2.5 / P2.6 (trajectory tokens, conversation, action space), also when only exporting packs from the web.
 
 Files that are not in git, under the data root:
 
@@ -135,13 +136,15 @@ steps from the web, or with the scripts above.
 
 ### Training
 
-Training is not on the web. On a GPU machine, with the same data root:
+Training is not on the web. P1.3, P1.4 and P2.6 need a GPU; P1.5 and P2.7 only draw figures from the outputs and need
+none (they are not in the web either). On a GPU machine, with the same data root:
 
 ```bash
 python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_smoke --steps 160   # stage 1 VLM, stage 2 expert, figures
-python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80 \
-    [--init-from <phase 1 adapter/ or checkpoint/>]                          # phase 2 training, figures
+python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80          # phase 2 training, figures
 ```
+
+Optional: `--init-from <phase 1 adapter/ or checkpoint/>` on `p2.6` starts from another phase 1 model (default: P1.3).
 
 `--model` sets the base VLM (default `Qwen/Qwen3-VL-8B-Instruct`, downloaded from Hugging Face into
 `~/.cache/huggingface`). `--reuse-vlm`, `--reuse-expert`, `--reuse-train` copy in a result trained elsewhere.
