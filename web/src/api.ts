@@ -57,3 +57,27 @@ export interface Timeline {
 export const getTimeline = (runId: string, clip: string) =>
   getJson<Timeline>(`/api/runs/${enc(runId)}/clips/${enc(clip)}/timeline`);
 export const getFileJson = <T,>(runId: string, path: string) => getJson<T>(fileUrl(runId, path));
+
+export interface SampleItem { id: string; clip_id: string; t0_s: number; cot?: string | null; cot_source?: string | null }
+export interface SkippedSample { clip_id: string; t0_us: number; t0_s: number; reason: string; vlm_cot?: string }
+export interface SampleList {
+  count: number;
+  checks_summary: Record<string, unknown>;
+  items: SampleItem[];
+  skipped?: SkippedSample[];
+}
+export interface SampleDetail {
+  id: string; clip_id: string; t0_s: number; cameras: string[];
+  frames: Record<string, { idx: number; t_s: number }[]>;
+  history_xyz: number[][]; future_xyz: number[][]; decoded_future_xyz: number[][] | null;
+  history_tokens: number[]; future_tokens: number[];
+  cot?: string | null;
+  checks: Record<string, number>;
+}
+
+export const getSamples = (runId: string, phase: 1 | 2) =>
+  getJson<SampleList>(`/api/runs/${enc(runId)}/samples?phase=${phase}`);
+export const getSample = (runId: string, phase: 1 | 2, id: string) =>
+  getJson<SampleDetail>(`/api/runs/${enc(runId)}/samples/${phase}/${id.split("/").map(enc).join("/")}`);
+export const frameByIdxUrl = (runId: string, clip: string, camera: string, idx: number, w: number) =>
+  `/api/runs/${enc(runId)}/clips/${enc(clip)}/frame_by_idx?camera=${enc(camera)}&idx=${idx}&w=${w}`;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { fileUrl, getFileJson, getTimeline, type Timeline } from "./api";
+import { fileUrl, getFileJson, getSample, getSamples, getTimeline, type SampleDetail, type SampleList, type Timeline } from "./api";
 
 interface Loaded<T> { data: T | null; error: string | null }
 
@@ -84,3 +84,14 @@ async function getJsonl<T>(url: string): Promise<T[]> {
 /** JSON-lines file of the run (one object per line). */
 export const useRunJsonl = <T,>(runId: string, path: string | null) =>
   useLoad<T[]>(path ? () => getJsonl<T>(fileUrl(runId, path)) : null, [runId, path]);
+
+export const useSamples = (runId: string, phase: 1 | 2) =>
+  useLoad<SampleList>(() => getSamples(runId, phase), [runId, phase]);
+
+export const useSample = (runId: string, phase: 1 | 2, id: string | null) =>
+  useLoad<SampleDetail>(id ? () => getSample(runId, phase, id) : null, [runId, phase, id]);
+
+/** Text file of the run. */
+export const useRunText = (runId: string, path: string | null) =>
+  useLoad<string>(path ? () => fetch(fileUrl(runId, path)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))) : null,
+    [runId, path]);

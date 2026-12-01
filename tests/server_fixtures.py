@@ -9,9 +9,12 @@ import yaml
 from helpers import CLIP_ID, make_raw_clip
 from tagdrive.coc.validate import STAGES
 from tagdrive.pipeline import Run
-from tagdrive.pipeline.phase2 import p2_1_keyframes, p2_2_coc_vlm, p2_3_vlm_validation, p2_4_human_review
+from tagdrive.pipeline.phase1 import p1_1_samples
+from tagdrive.pipeline.phase2 import (p2_1_keyframes, p2_2_coc_vlm, p2_3_vlm_validation, p2_4_human_review,
+                                      p2_5_samples)
 from tagdrive.pipeline.preprocess import t1_standard_clip, t2_meta_action
 from tagdrive.schema import Tag, write_jsonl
+from test_train_export import CKPT
 
 RUN_ID = "2026-12-01_smoke"
 
@@ -40,7 +43,7 @@ def old_coc_run(root, times: list[int]):
 
 
 def make_server_run(tmp_path: Path) -> tuple[Path, Run]:
-    """data_root with raw clip + run 2026-12-01_smoke: T1, T2, a fake T3 tag, P2.1, P2.2-P2.4 reused; a tiny mp4."""
+    """data_root with raw clip + run 2026-12-01_smoke: T1, T2, a fake T3 tag, P2.1, P2.2-P2.4 reused, P1.1 and P2.5 samples; a tiny mp4."""
     pytest.importorskip("alpamayo2_super")
     make_raw_clip(tmp_path / "raw", seconds=10.0, nav_end_s=18.0)
     run = Run.open(tmp_path, RUN_ID, [CLIP_ID])
@@ -53,6 +56,10 @@ def make_server_run(tmp_path: Path) -> tuple[Path, Run]:
     p2_2_coc_vlm(run, reuse=old)
     p2_3_vlm_validation(run, reuse=old)
     p2_4_human_review(run, reuse=old)
+    cfg = tmp_path / "traj_config.json"
+    cfg.write_text(json.dumps(CKPT))
+    p1_1_samples(run, config=cfg, pack_size=2)
+    p2_5_samples(run, config=cfg)
     (run.step_dir("T3", CLIP_ID) / "annotated.mp4").write_bytes(bytes(range(256)) * 4)
     return tmp_path, run
 
