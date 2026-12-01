@@ -74,6 +74,9 @@ function SampleDetailView({ runId, phase, d }: { runId: string; phase: Phase; d:
         <div>
           <h2>Quỹ đạo</h2>
           <TrajectoryPlot history={d.history_xyz} future={d.future_xyz} decoded={d.decoded_future_xyz} />
+          {d.decoded_error && (
+            <p className="muted">Không giải mã được token tương lai: {d.decoded_error}. Hình chỉ có quỹ đạo thật.</p>
+          )}
         </div>
         <div>
           <h2>Kiểm tra của mẫu</h2>

@@ -32,7 +32,8 @@ def test_phase1_list_and_detail(client):
     assert abs(d["frames"]["CAM_P_F"][-1]["t_s"] - d["t0_s"]) < 0.1
     assert d["checks"]["saturated_tokens"] == 0
     dec = d["decoded_future_xyz"]
-    assert dec is None or (len(dec) == 64 and abs(dec[-1][0] - d["future_xyz"][-1][0]) < 0.2)
+    assert dec is not None and d["decoded_error"] is None
+    assert len(dec) == 64 and abs(dec[-1][0] - d["future_xyz"][-1][0]) < 0.2
 
 
 def test_frames_of_a_sample_are_served(client):
@@ -59,3 +60,32 @@ def test_unknown_sample_run_or_phase_is_404(client):
     assert client.get(f"{BASE}/3/{CLIP_ID}/2500000").status_code == 404
     assert client.get(BASE, params={"phase": 3}).status_code == 404
     assert client.get("/api/runs/nope/samples", params={"phase": 1}).status_code == 404
+
+
+def test_decode_failure_keeps_the_sample(client, monkeypatch):
+    from tagdrive.server import samples
+    item = client.get(BASE, params={"phase": 1}).json()["items"][0]
+
+    def boom(self, *a, **k):
+        raise RuntimeError("bad tokens")
+
+    monkeypatch.setattr(samples.TrajTokenizer, "decode_future", boom)
+    r = client.get(f"{BASE}/1/{item['id']}")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["decoded_future_xyz"] is None and "bad tokens" in d["decoded_error"]
+    assert len(d["future_xyz"]) == 64
+
+
+def test_tokenizer_load_failure_is_reported(client, monkeypatch):
+    from tagdrive.server import samples
+    samples._tokenizer.cache_clear()
+
+    def boom(settings):
+        raise ImportError("no hydra")
+
+    monkeypatch.setattr(samples, "TrajTokenizer", boom)
+    item = client.get(BASE, params={"phase": 1}).json()["items"][0]
+    d = client.get(f"{BASE}/1/{item['id']}").json()
+    assert d["decoded_future_xyz"] is None and "no hydra" in d["decoded_error"]
+    samples._tokenizer.cache_clear()

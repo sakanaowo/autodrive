@@ -69,7 +69,7 @@ export interface SampleList {
 export interface SampleDetail {
   id: string; clip_id: string; t0_s: number; cameras: string[];
   frames: Record<string, { idx: number; t_s: number }[]>;
-  history_xyz: number[][]; future_xyz: number[][]; decoded_future_xyz: number[][] | null;
+  history_xyz: number[][]; future_xyz: number[][]; decoded_future_xyz: number[][] | null; decoded_error: string | null;
   history_tokens: number[]; future_tokens: number[];
   cot?: string | null;
   checks: Record<string, number>;
