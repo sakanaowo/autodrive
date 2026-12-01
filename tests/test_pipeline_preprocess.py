@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from helpers import CLIP_ID, make_raw_clip
+from tagdrive.evaluate import is_labeled
 from tagdrive.pipeline import HumanFile, Run, StepExists
 from tagdrive.pipeline.preprocess import t1_standard_clip, t2_meta_action, t3e_eval, t4_split
 from tagdrive.schema import Tag, read_jsonl, write_jsonl
@@ -70,8 +71,29 @@ def test_t3e_template_for_unlabeled_clip(run):
     write_jsonl([], run.prepare("T3", CLIP_ID) / "tags.jsonl")
     t3e_eval(run, video=False)
     labels = yaml.safe_load((run.step_dir("T3e") / "human_labels" / f"{CLIP_ID}.yaml").read_text())
-    assert labels == {"clip_id": CLIP_ID, "labels": []}
+    assert labels == {"clip_id": CLIP_ID, "labeled": False, "labels": []}
     assert "khung trống" in run.record["steps"]["T3e"]["note"]
+
+
+def test_t3e_leaves_unlabeled_clips_out(run):
+    write_jsonl([Tag(CLIP_ID, "cut_in", 3.5, 7.5, 0.9, "cut_in_tracker@test", {})], run.prepare("T3", CLIP_ID) / "tags.jsonl")
+    t3e_eval(run, video=False)
+    res = json.loads((run.step_dir("T3e") / "results.json").read_text())
+    assert (res["total"]["tp"], res["total"]["fp"], res["total"]["fn"]) == (0, 0, 0)
+    assert res["unlabeled"] == [CLIP_ID]
+    assert res["clips"][CLIP_ID] == {"labeled": False, "preds": 1}
+    assert not is_labeled(run.step_dir("T3e") / "human_labels" / f"{CLIP_ID}.yaml")
+    assert not is_labeled(run.path / "missing.yaml")
+
+
+def test_t3e_old_label_file_without_key_counts(run):
+    write_jsonl([Tag(CLIP_ID, "cut_in", 3.5, 7.5, 0.9, "cut_in_tracker@test", {})], run.prepare("T3", CLIP_ID) / "tags.jsonl")
+    out = run.prepare("T3e")
+    (out / "human_labels").mkdir()
+    (out / "human_labels" / f"{CLIP_ID}.yaml").write_text(yaml.safe_dump({"clip_id": CLIP_ID, "labels": []}))
+    t3e_eval(run, overwrite=True, video=False)
+    res = json.loads((out / "results.json").read_text())
+    assert res["total"]["fp"] == 1 and res["unlabeled"] == []
 
 
 def test_t4_only_in_full(tmp_path):

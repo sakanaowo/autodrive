@@ -12,7 +12,7 @@ import pandas as pd
 import yaml
 
 from tagdrive.data.loaders import image_folder
-from tagdrive.evaluate import LABEL_TEMPLATE, EvalResult, evaluate, load_labels
+from tagdrive.evaluate import LABEL_TEMPLATE, EvalResult, evaluate, is_labeled, load_labels
 from tagdrive.prep.check import plot_calib, plot_sample
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
@@ -165,8 +165,13 @@ def t3e_eval(run: Run, overwrite: bool = False, labels_from: Path | None = None,
             videos.mkdir(exist_ok=True)
             write_label_video(run.raw(clip) / "CAMERA" / FRONT, videos / f"{clip}.mp4")
 
-    total, per_clip = EvalResult(), {}
+    total, per_clip, unlabeled = EvalResult(), {}, []
     for clip in run.clips:
+        if not is_labeled(labels_dir / f"{clip}.yaml"):
+            n = sum(g.tag == tag for g in read_jsonl(run.step_dir("T3", clip) / "tags.jsonl"))
+            per_clip[clip] = {"labeled": False, "preds": n}
+            unlabeled.append(clip)
+            continue
         labels = [g for g in load_labels(labels_dir / f"{clip}.yaml") if g.tag == tag]
         preds = [g for g in read_jsonl(run.step_dir("T3", clip) / "tags.jsonl") if g.tag == tag]
         r = evaluate(preds, labels, min_tiou)
@@ -175,10 +180,11 @@ def t3e_eval(run: Run, overwrite: bool = False, labels_from: Path | None = None,
         total.false_positives += r.false_positives
         total.false_negatives += r.false_negatives
     res = {"tag": tag, "min_tiou": min_tiou, "time_axis": f"giây từ frame {FRONT} đầu tiên", "total": _result(total),
-           "clips": per_clip}
+           "clips": per_clip, "unlabeled": unlabeled}
     (out / "results.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
     print(f"T3e: TP {total.tp}  FP {total.fp}  FN {total.fn}  "
-          f"precision {_round(total.precision)}  recall {_round(total.recall)}")
+          f"precision {_round(total.precision)}  recall {_round(total.recall)}"
+          + (f"  (chưa gán nhãn, không tính: {len(unlabeled)} clip)" if unlabeled else ""))
     note = []
     if copied:
         note.append(f"nhãn người chép từ `{labels_from}`: {', '.join(clip_label(c) for c in copied)}")

@@ -33,6 +33,7 @@ LABEL_TEMPLATE = """\
 #   end_s    when the whole vehicle is inside the ego lane
 #   cls, side, note: optional (side = where it comes from: left / right)
 clip_id: {clip_id}
+labeled: false   # set to true once you have labeled this clip (an empty list then means: no cut-ins)
 labels: []
 #  - {{tag: cut_in, start_s: 0.0, enter_s: 0.0, end_s: 0.0, cls: car, side: right, note: ""}}
 """
@@ -42,6 +43,14 @@ def temporal_iou(a0: float, a1: float, b0: float, b1: float) -> float:
     inter = max(0.0, min(a1, b1) - max(a0, b0))
     union = max(a1, b1) - min(a0, b0)
     return inter / union if union > 0 else 0.0
+
+
+def is_labeled(path: str | Path) -> bool:
+    """False for a missing file or `labeled: false`; a file without the key (older files) counts as labeled."""
+    p = Path(path)
+    if not p.is_file():
+        return False
+    return bool((yaml.safe_load(p.read_text()) or {}).get("labeled", True))
 
 
 def load_labels(path: str | Path) -> list[Tag]:
