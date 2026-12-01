@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from .fileio import write_atomic
 from .schema import Tag
 
 _LABEL_KEYS = {"tag", "start_s", "end_s"}
@@ -66,6 +67,27 @@ def load_labels(path: str | Path) -> list[Tag]:
         attrs = {k: v for k, v in item.items() if k not in _LABEL_KEYS}
         labels.append(Tag(clip_id, item["tag"], float(item["start_s"]), float(item["end_s"]), 1.0, "human", attrs))
     return labels
+
+
+def _check_label(item: dict, i: int) -> None:
+    missing = _LABEL_KEYS - set(item)
+    if missing:
+        raise ValueError(f"label {i}: missing {sorted(missing)}")
+    if item["end_s"] < item["start_s"]:
+        raise ValueError(f"label {i}: end_s < start_s")
+    if item.get("enter_s") is not None and not item["start_s"] <= item["enter_s"] <= item["end_s"]:
+        raise ValueError(f"label {i}: enter_s outside start_s..end_s")
+
+
+def save_human_labels(path: str | Path, clip_id: str, labels: list[dict]) -> None:
+    """Write a clip's label file as `labeled: true` with `labels`, keeping the template's comment header.
+    All labels are checked before anything is written, so a bad call leaves the old file untouched."""
+    for i, item in enumerate(labels):
+        _check_label(item, i)
+    header = "".join(line + "\n" for line in LABEL_TEMPLATE.split("clip_id:")[0].splitlines())
+    body = yaml.safe_dump({"clip_id": clip_id, "labeled": True, "labels": labels}, sort_keys=False,
+                          allow_unicode=True)
+    write_atomic(path, header + body)
 
 
 @dataclass

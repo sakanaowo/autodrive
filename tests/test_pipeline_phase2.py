@@ -157,3 +157,21 @@ def test_p2_5_to_p2_7_with_a_reused_train_run(run, tmp_path):
     (train / "samples.txt").write_text("other/1\n")
     with pytest.raises(ValueError, match="train set"):
         p2_6_train(run, overwrite=True, reuse=train)
+
+
+def test_refresh_review_note(run):
+    from tagdrive.coc.review import save_review_entry
+    from tagdrive.pipeline.phase2 import refresh_review_note
+    t = ok_times(run)[0]
+    (run.step_dir("P2.2") / CLIP_ID).mkdir(parents=True, exist_ok=True)
+    (run.step_dir("P2.2") / CLIP_ID / f"cot_{t}.yaml").write_text(yaml.safe_dump(
+        {"event_start_timestamp": t, "final_content": {"ego_behavior_schema": {"effect_on_ego_behavior": "s"}}}))
+    p2_4_human_review(run)
+    assert "0/1 câu đã duyệt (chưa có)" in run.record["steps"]["P2.4"]["note"]
+    save_review_entry(run.step_dir("P2.4") / "review.yaml", run.step_dir("P2.2"), CLIP_ID, t, "ok", "", "", "web")
+    note = refresh_review_note(run)
+    assert note == run.record["steps"]["P2.4"]["note"]
+    assert note.startswith("tạo khung trống để người duyệt; 1/1 câu đã duyệt (ok 1); sửa trên web ")
+    again = refresh_review_note(run)
+    assert again.count("sửa trên web") == 1 and again.count("câu đã duyệt") == 1
+    assert run.record["steps"]["P2.4"]["how"] == "run"

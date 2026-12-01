@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -191,6 +192,36 @@ def p2_3_vlm_validation(run: Run, overwrite: bool = False, reuse: Path | None = 
 
 
 # ---- P2.4 ----------------------------------------------------------------------------------------------------
+def review_count_clause(review: dict, labels: list[tuple]) -> str:
+    """`x/y câu đã duyệt (ok n, wrong n)`: how many labels have a verdict, split by verdict."""
+    missing = unreviewed(review, labels)
+    verdicts = [e.get("verdict") for e in review["labels"] if e.get("verdict")]
+    summary = ", ".join(f"{v} {verdicts.count(v)}" for v in ("ok", "wrong", "unsure") if v in verdicts)
+    return f"{len(labels) - len(missing)}/{len(labels)} câu đã duyệt ({summary or 'chưa có'})"
+
+
+_COUNT_CLAUSE = re.compile(r"\d+/\d+ câu đã duyệt \([^)]*\)")
+_WEB_SUFFIX = re.compile(r"; sửa trên web \d{4}-\d{2}-\d{2}")
+
+
+def refresh_review_note(run: Run) -> str:
+    """Recompute the count clause of P2.4's note in run.yaml after a review edit on the web, and mark the date.
+    Keeps the rest of the record (how, source, date); records a new RUN step if P2.4 has none. Returns the note."""
+    clause = review_count_clause(load_review(run.step_dir("P2.4") / "review.yaml"), labels_of(run.step_dir("P2.2")))
+    today = dt.date.today().isoformat()
+    rec = (run.record.get("steps") or {}).get("P2.4")
+    if rec is None:
+        note = f"{clause}; sửa trên web {today}"
+        run.record_step("P2.4", RUN, note=note)
+        return note
+    old = _WEB_SUFFIX.sub("", rec.get("note") or "")
+    note = _COUNT_CLAUSE.sub(clause, old) if _COUNT_CLAUSE.search(old) else (f"{old}; {clause}" if old else clause)
+    note += f"; sửa trên web {today}"
+    # keep how / source / date as recorded; only the note changes
+    run.record_step("P2.4", rec["how"], source=rec.get("source"), date=rec.get("date"), note=note)
+    return note
+
+
 def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = None) -> None:
     """review.yaml, written by a person. An existing one is never touched; else copy `<reuse>/review.yaml`, else
     write the empty skeleton listing the labels of P2.2. Reports labels still without a verdict."""
@@ -208,9 +239,7 @@ def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = No
         note = "tạo khung trống để người duyệt"
     review = load_review(path)
     missing = unreviewed(review, labels)
-    verdicts = [e.get("verdict") for e in review["labels"] if e.get("verdict")]
-    summary = ", ".join(f"{v} {verdicts.count(v)}" for v in ("ok", "wrong", "unsure") if v in verdicts)
-    note += f"; {len(labels) - len(missing)}/{len(labels)} câu đã duyệt ({summary or 'chưa có'})"
+    note += "; " + review_count_clause(review, labels)
     print(f"P2.4: {note}")
     for c, t in missing:
         print(f"  chưa duyệt: {clip_label(c)} {t / 1e6:.2f} s")

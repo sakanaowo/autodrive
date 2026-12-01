@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+from tagdrive.fileio import write_atomic
+
 from .schemas import coc_sentence, structured_part
 
 VERDICTS = {"ok", "wrong", "unsure"}
@@ -73,6 +75,8 @@ def review_template(labels: list[tuple], existing: dict, reviewer: str | None = 
         if rest and rest[0] is not None:
             e["vlm_structured"] = _structured_text(rest[0])
         e.update(verdict=old.get("verdict"), note=old.get("note") or "", corrected_coc=old.get("corrected_coc") or "")
+        if old.get("reviewer"):  # who judged this entry (set by the web), kept apart from the file's reviewer
+            e["reviewer"] = old["reviewer"]
         entries.append(e)
     body = {"reviewer": reviewer or existing.get("reviewer"), "labels": entries}
     return HEADER + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
@@ -102,3 +106,26 @@ def write_review_skeleton(labels_dir: str | Path, path: str | Path, reviewer: st
 def unreviewed(review: dict, labels: list[tuple]) -> list[tuple[str, int]]:
     """(clip_id, t_us) of labels without a verdict (missing from the file or verdict null)."""
     return [(c, t) for c, t, *_ in labels if (_find(review, c, t) or {}).get("verdict") is None]
+
+
+def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: str, t_us: int, verdict: str | None,
+                      note: str, corrected_coc: str, reviewer: str | None) -> dict:
+    """Set verdict / note / corrected_coc of one label and rewrite the file atomically. The file is read right before
+    the write, so entries a person changed meanwhile are kept. Returns the saved entry.
+    ValueError: verdict not in VERDICTS (and not None). KeyError: no such keyframe in `labels_dir`."""
+    if verdict is not None and verdict not in VERDICTS:
+        raise ValueError(f"verdict {verdict!r}, expected one of {sorted(VERDICTS)} or None")
+    labels = labels_of(labels_dir)
+    if not any(c == clip_id and abs(t - t_us) < MATCH_US for c, t, *_ in labels):
+        raise KeyError(f"no label for {clip_id} at {t_us} us in {labels_dir}")
+    review_path = Path(review_path)
+    existing = load_review(review_path)
+    entry = _find(existing, clip_id, t_us)
+    if entry is None:
+        entry = {"clip_id": clip_id, "t_s": round(t_us / 1e6, 2)}
+        existing["labels"].append(entry)
+    entry.update(verdict=verdict, note=note or "", corrected_coc=corrected_coc or "")
+    if reviewer:
+        entry["reviewer"] = reviewer
+    write_atomic(review_path, review_template(labels, existing))
+    return _find(load_review(review_path), clip_id, t_us)
