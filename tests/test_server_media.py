@@ -52,7 +52,7 @@ def test_timeline(client):
     t = body["ego"]["t_s"]
     assert t == sorted(t) and t[0] == 0.0 and len(t) == len(body["ego"]["speed_mps"]) == len(body["ego"]["yaw_deg"])
     lanes = body["lanes"]
-    assert set(lanes) == {"meta_long", "meta_lat", "cut_in", "human_cut_in", "keyframes"}
+    assert set(lanes) == {"meta_long", "meta_lat", "cut_in", "human_cut_in", "keyframes", "keyframe_candidates"}
     assert [(s["start_s"], s["end_s"]) for s in lanes["cut_in"]] == [(2.5, 6.0)]
     assert lanes["cut_in"][0]["label"].startswith("cut_in")
     assert lanes["keyframes"][0]["t_s"] == 2.5 and "status" in lanes["keyframes"][0]
@@ -69,3 +69,22 @@ def test_timeline_human_labels(client, server_run):
         {"tag": "cut_in", "start_s": 3.0, "end_s": 7.0}]}))
     lane = client.get(f"{BASE}/timeline").json()["lanes"]["human_cut_in"]
     assert [(s["start_s"], s["end_s"]) for s in lane] == [(3.0, 7.0)]
+
+
+def test_timeline_keyframe_candidates_keep_dropped_ones(client):
+    lanes = client.get(f"{BASE}/timeline").json()["lanes"]
+    cands = lanes["keyframe_candidates"]
+    assert all(set(c) == {"t_s", "status", "sources", "clamped_from_s"} for c in cands)
+    assert any(c["status"] == "outside_window" for c in cands)
+    assert [c["t_s"] for c in cands if c["status"] == "ok"] == [k["t_s"] for k in lanes["keyframes"]] == [2.5]
+
+
+def test_prepared_clip_built_once_for_repeated_frames(client, monkeypatch):
+    from tagdrive.server import media
+    media._prepared.cache_clear()
+    calls = []
+    real = media.PreparedClip
+    monkeypatch.setattr(media, "PreparedClip", lambda d: calls.append(d) or real(d))
+    for t in (3.0, 4.0):
+        assert client.get(f"{BASE}/frame", params={"camera": "CAM_P_F", "t": t}).status_code == 200
+    assert len(calls) == 1

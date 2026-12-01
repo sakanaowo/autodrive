@@ -42,3 +42,9 @@ def test_write_atomic_new_file_follows_umask(tmp_path):
     finally:
         os.umask(old)
     assert oct((tmp_path / "b.yaml").stat().st_mode & 0o777) == "0o644"
+
+
+def test_write_atomic_accepts_bytes(tmp_path):
+    p = tmp_path / "a.bin"
+    write_atomic(p, bytes(range(256)))
+    assert p.read_bytes() == bytes(range(256))

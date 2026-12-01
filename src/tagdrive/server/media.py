@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -12,6 +11,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from tagdrive.fileio import write_atomic
 from tagdrive.evaluate import is_labeled, load_labels
 from tagdrive.pipeline import Run
 from tagdrive.prep.sample import PreparedClip
@@ -26,6 +26,11 @@ LAST_FRAME_SLACK_US = 100_000  # a time up to 0.1 s after the last frame still m
 JPEG_QUALITY = 85
 
 
+@lru_cache(maxsize=8)
+def _prepared(clip_dir: str, meta_mtime_ns: int) -> PreparedClip:
+    return PreparedClip(Path(clip_dir))
+
+
 def _clip(request: Request, run_id: str, clip: str) -> tuple[Run, PreparedClip]:
     run = get_run(request, run_id)
     if clip not in run.clips:
@@ -33,7 +38,7 @@ def _clip(request: Request, run_id: str, clip: str) -> tuple[Run, PreparedClip]:
     clip_dir = run.step_dir("T1", clip)
     if not (clip_dir / "meta.json").is_file():
         raise HTTPException(404, "clip not prepared")
-    return run, PreparedClip(clip_dir)
+    return run, _prepared(str(clip_dir), (clip_dir / "meta.json").stat().st_mtime_ns)
 
 
 def _camera(pc: PreparedClip, camera: str) -> np.ndarray:
@@ -42,33 +47,22 @@ def _camera(pc: PreparedClip, camera: str) -> np.ndarray:
     return pc.frame_t[camera]
 
 
-def _write_bytes_atomic(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
-
-
 def _frame_response(run: Run, pc: PreparedClip, clip: str, camera: str, idx: int, w: int) -> FileResponse:
     w = max(64, min(1920, w))
     cache = run.path / ".web" / "cache" / "frames" / clip / f"{camera}_{idx}_{w}.jpg"
-    if not cache.is_file():
-        try:
-            rgb = pc.read_image(camera, idx)
-        except FileNotFoundError:
-            raise HTTPException(404, "frame file missing") from None
-        h = max(1, round(rgb.shape[0] * w / rgb.shape[1]))
-        small = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_AREA)
-        ok, buf = cv2.imencode(".jpg", cv2.cvtColor(small, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-        if not ok:
-            raise HTTPException(500, "jpeg encode failed")
-        _write_bytes_atomic(cache, buf.tobytes())
+    if cache.is_file():
+        return FileResponse(cache, media_type="image/jpeg")
+    try:
+        rgb = pc.read_image(camera, idx)
+    except FileNotFoundError:
+        raise HTTPException(404, "frame file missing") from None
+    h = max(1, round(rgb.shape[0] * w / rgb.shape[1]))
+    small = cv2.resize(rgb, (w, h), interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(small, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    if not ok:
+        raise HTTPException(500, "jpeg encode failed")
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(cache, buf.tobytes())
     return FileResponse(cache, media_type="image/jpeg")
 
 
@@ -129,10 +123,12 @@ def timeline(request: Request, run_id: str, clip: str) -> dict:
     meta = run.step_dir("T2", clip) / "tags.jsonl"
     human = run.step_dir("T3e") / "human_labels" / f"{clip}.yaml"
     keyframes_path = run.step_dir("P2.1", clip) / "keyframes.json"
-    keyframes = []
+    candidates = []
     if keyframes_path.is_file():
-        keyframes = [{"t_s": k["t_us"] / 1e6, "status": k["status"], "sources": k["sources"]}
-                     for k in json.loads(keyframes_path.read_text()) if k["status"] == "ok"]  # skipped ones sit at t=0
+        candidates = [{"t_s": k["t_us"] / 1e6, "status": k["status"], "sources": k["sources"],
+                       "clamped_from_s": None if k.get("clamped_from_us") is None else k["clamped_from_us"] / 1e6}
+                      for k in json.loads(keyframes_path.read_text())]
+    keyframes = [{k: c[k] for k in ("t_s", "status", "sources")} for c in candidates if c["status"] == "ok"]
     human_lane = []
     if is_labeled(human):
         human_lane = [{"start_s": g.start_s, "end_s": g.end_s, "label": g.tag}
@@ -147,5 +143,6 @@ def timeline(request: Request, run_id: str, clip: str) -> dict:
             "cut_in": _segments(run.step_dir("T3", clip) / "tags.jsonl", name="cut_in"),
             "human_cut_in": human_lane,
             "keyframes": keyframes,
+            "keyframe_candidates": candidates,
         },
     }
