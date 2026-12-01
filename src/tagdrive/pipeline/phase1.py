@@ -73,14 +73,29 @@ def pick_sample(records: list[dict], clip: str, t0_s: float) -> dict:
     return hits[0] if hits else records[len(records) // 2]
 
 
-def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, float] = SHOW_SAMPLE,
+def default_sample(run: Run, records: list[dict]) -> tuple[str, float]:
+    """Sample shown in P1.2 when none is asked for: `SHOW_SAMPLE` if the run has that clip; else the first usable
+    P2.1 keyframe of the first clip; else the middle sample of the first clip."""
+    if any(c.startswith(SHOW_SAMPLE[0]) for c in run.clips):
+        return SHOW_SAMPLE
+    clip = run.clips[0]
+    kf_path = run.step_dir("P2.1", clip) / "keyframes.json"
+    if kf_path.exists():
+        ok = [k for k in json.loads(kf_path.read_text()) if k.get("status") == "ok"]
+        if ok:
+            return clip, ok[0]["t_us"] / 1e6
+    mine = sorted((r for r in records if r["clip_id"] == clip), key=lambda r: r["t0_us"])
+    return clip, (mine[len(mine) // 2]["t0_us"] / 1e6 if mine else SHOW_SAMPLE[1])
+
+
+def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, float] | None = None,
                       processor: str | None = None) -> None:
     """One P1.1 sample through the real collate (all cameras): the conversation and token sequence as text,
-    the input images and the answer as figures."""
+    the input images and the answer as figures. `sample` = (clip id or part of it, t0 s); default per run."""
     out = run.prepare("P1.2", overwrite=overwrite)
     src = run.step_dir("P1.1")
     collator = Phase1Collator.from_pretrained(src, processor or str(run.data_root / VLM))
-    record = pick_sample(collator.records, *sample)
+    record = pick_sample(collator.records, *(sample or default_sample(run, collator.records)))
     meta = collator.meta
     arrays = np.load(src / record["arrays"])
     batch = collator([record])

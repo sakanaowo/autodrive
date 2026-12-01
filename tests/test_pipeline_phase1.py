@@ -5,7 +5,7 @@ import pytest
 
 from helpers import CLIP_ID, make_raw_clip
 from tagdrive.pipeline import Run, StepExists
-from tagdrive.pipeline.phase1 import (p1_1_samples, p1_2_conversation, p1_3_train_vlm, p1_4_train_expert,
+from tagdrive.pipeline.phase1 import (SHOW_SAMPLE, default_sample, p1_1_samples, p1_2_conversation, p1_3_train_vlm, p1_4_train_expert,
                                      p1_5_results)
 from tagdrive.pipeline.preprocess import t1_standard_clip, t4_split
 from tagdrive.train.export import read_samples
@@ -129,3 +129,18 @@ def test_p1_3_p1_4_reuse_checks_the_samples(setup):
     (s2 / "samples.txt").write_text(ids[0] + "\n")
     with pytest.raises(ValueError, match="P1.3"):
         p1_4_train_expert(run, overwrite=True, reuse=s2)
+
+
+def test_default_sample_prefers_show_sample_then_keyframe_then_middle(tmp_path):
+    for c in ("20260303_x", "20260401_a"):
+        (tmp_path / "raw" / c).mkdir(parents=True)
+    recs = [{"clip_id": "20260401_a", "t0_us": int(t * 1e6)} for t in (1.0, 2.0, 3.0)]
+    assert default_sample(Run.open(tmp_path, "2026-12-01_smoke", ["20260303_x"]), recs) == SHOW_SAMPLE
+
+    run = Run.open(tmp_path, "2026-12-02_smoke", ["20260401_a"])
+    assert default_sample(run, recs) == ("20260401_a", 2.0)  # no P2.1: middle sample
+    kf = run.step_dir("P2.1", "20260401_a")
+    kf.mkdir(parents=True)
+    (kf / "keyframes.json").write_text(json.dumps([{"t_us": 1_000_000, "status": "dropped"},
+                                                   {"t_us": 2_500_000, "status": "ok"}]))
+    assert default_sample(run, recs) == ("20260401_a", 2.5)

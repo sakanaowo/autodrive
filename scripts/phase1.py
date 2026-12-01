@@ -4,7 +4,7 @@
 Usage:
   python scripts/phase1.py all --run 2026-11-26_smoke [--overwrite]
   python scripts/phase1.py p1.1 --run 2026-11-26_smoke --pack-ids ../data/runs/stage1/samples.txt
-  python scripts/phase1.py p1.2 --run 2026-11-26_smoke
+  python scripts/phase1.py p1.2 --run 2026-11-26_smoke [--sample 20260303:2.0]
   python scripts/phase1.py p1.3 p1.4 --run 2026-11-26_smoke --reuse-vlm ../data/runs/stage1 --reuse-expert ../data/runs/stage2
   python scripts/phase1.py p1.3 --run 2026-12-01_smoke --steps 160        # trains: GPU, QLoRA in mode smoke
 
@@ -34,6 +34,7 @@ def main() -> None:
     ap.add_argument("--pack-ids", type=Path, help="p1.1: samples.txt of a reused train run; the pack holds those")
     ap.add_argument("--reuse-vlm", type=Path, help="p1.3: stage 1 output folder to copy in instead of training")
     ap.add_argument("--reuse-expert", type=Path, help="p1.4: stage 2 output folder to copy in instead of training")
+    ap.add_argument("--sample", help="p1.2: CLIP_ID:T0_S, the sample to show (default: chosen per run)")
     ap.add_argument("--model", default="Qwen/Qwen3-VL-8B-Instruct", help="p1.3, p1.4: VLM weights (HF id or folder)")
     ap.add_argument("--steps", type=int, default=160, help="p1.3, p1.4: train steps")
     args = ap.parse_args()
@@ -45,6 +46,9 @@ def main() -> None:
         kw = {"overwrite": args.overwrite}
         if name == "p1.1":
             kw["pack_ids"] = args.pack_ids
+        if name == "p1.2" and args.sample:
+            clip, _, t0 = args.sample.rpartition(":")
+            kw["sample"] = (clip, float(t0))
         if name in ("p1.3", "p1.4"):
             kw.update(reuse=args.reuse_vlm if name == "p1.3" else args.reuse_expert, model_id=args.model,
                       steps=args.steps)
