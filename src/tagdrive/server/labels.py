@@ -46,26 +46,17 @@ def _has_body_comments(path: Path) -> bool:
     return any(INLINE_COMMENT.search(line) for line in body.splitlines())
 
 
-def _existing(path: Path) -> list[dict]:
+def _check_existing(path: Path) -> None:
+    """ValueError when the current file cannot be read as a label file (a save would silently replace it)."""
     if not path.is_file():
-        return []
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return [x for x in (raw.get("labels") or []) if isinstance(x, dict)]
-
-
-def _carry_unknown(labels: list[dict], old: list[dict]) -> list[dict]:
-    """Keep the unknown keys of each existing entry (by index, only when the count is unchanged, so a deleted or
-    added entry cannot shift them onto another one); `touch_s` only fills a missing enter_s."""
-    if len(labels) != len(old):
-        return labels
-    for new, prev in zip(labels, old):
-        for k, v in prev.items():
-            if k == "touch_s":
-                if "enter_s" not in new and isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-                    new["enter_s"] = round(float(v), 2)
-            elif k not in KNOWN and k not in new:
-                new[k] = v
-    return labels
+        return
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        ok = isinstance(raw, dict) and isinstance(raw.get("labels") or [], list)
+    except yaml.YAMLError as e:
+        raise ValueError(f"file nhãn hiện tại hỏng: {str(e).splitlines()[0]}") from None
+    if not ok:
+        raise ValueError("file nhãn hiện tại hỏng: không phải danh sách labels")
 
 
 def _archive(path: Path) -> None:
@@ -85,6 +76,8 @@ def _archive(path: Path) -> None:
 def _clean(item: dict, i: int) -> dict:
     """One label as stored: known keys only, values checked; ValueError (-> 422) otherwise."""
     out: dict = {"tag": TAG}
+    if item.get("enter_s") is None and item.get("touch_s") is not None:  # older name of enter_s
+        item = {**item, "enter_s": item["touch_s"]}
     for key in ("start_s", "end_s", "enter_s"):
         v = item.get(key)
         if v is None:
@@ -138,7 +131,8 @@ def put_labels(request: Request, run_id: str, clip: str, body: LabelsBody) -> di
     except JobBusy:
         raise HTTPException(409, "đang có một việc chạy, lưu sau khi nó xong") from None
     try:
-        labels = _carry_unknown([_clean(x, i) for i, x in enumerate(body.labels)], _existing(path))
+        _check_existing(path)
+        labels = [_clean(x, i) for i, x in enumerate(body.labels)]
         path.parent.mkdir(parents=True, exist_ok=True)
         for i, item in enumerate(labels):
             _check_label(item, i)

@@ -114,17 +114,38 @@ def test_failed_save_archives_nothing(env):
     assert not (path.parent / ".history").exists() or len(list((path.parent / ".history").iterdir())) == 0
 
 
-def test_unknown_keys_carried_and_touch_s_mapped(env):
+def test_unknown_keys_follow_their_entry_not_the_index(env):
     c, _, path = env
     _write(path, f"clip_id: {CLIP_ID}\nlabeled: true\nlabels:\n"
-                 "  - {tag: cut_in, start_s: 3.0, end_s: 7.8, touch_s: 4.77, track_id: 5, who: ann}\n"
-                 "  - {tag: cut_in, start_s: 9.0, end_s: 10.0, touch_s: 9.5, track_id: 6}\n")
-    both = c.put(URL, json={"labels": [{"start_s": 3.0, "end_s": 7.8, "enter_s": 5.0},
-                                       {"start_s": 9.0, "end_s": 10.0}]}).json()["labels"]
-    assert both[0]["enter_s"] == 5.0 and "touch_s" not in both[0]
-    assert both[0]["track_id"] == 5 and both[0]["who"] == "ann"
-    assert both[1]["enter_s"] == 9.5 and both[1]["track_id"] == 6 and "touch_s" not in both[1]
+                 "  - {tag: cut_in, start_s: 1.0, end_s: 2.0, track_id: 1}\n"
+                 "  - {tag: cut_in, start_s: 3.0, end_s: 4.0, track_id: 2}\n"
+                 "  - {tag: cut_in, start_s: 5.0, end_s: 6.0, track_id: 3}\n")
+    got = c.get(URL).json()["labels"]
+    assert [x["track_id"] for x in got] == [1, 2, 3]
+    new = [got[0], got[2], {"start_s": 7.0, "end_s": 8.0}]  # form style: B deleted, D added
+    out = c.put(URL, json={"labels": new}).json()["labels"]
+    assert [x.get("track_id") for x in out] == [1, 3, None]
+    # an API client that omits the extras loses them (the old file is in .history/)
+    out = c.put(URL, json={"labels": [{"start_s": 1.0, "end_s": 2.0}]}).json()["labels"]
+    assert "track_id" not in out[0]
+
+
+def test_touch_s_in_request_maps_to_enter_s_only_when_alone(env):
+    c, _, path = env
+    out = c.put(URL, json={"labels": [{"start_s": 3.0, "end_s": 7.8, "touch_s": 4.77},
+                                      {"start_s": 9.0, "end_s": 10.0, "enter_s": 9.5, "touch_s": 9.1}]}).json()["labels"]
+    assert out[0]["enter_s"] == 4.77 and out[1]["enter_s"] == 9.5
     assert "touch_s" not in path.read_text()
+
+
+def test_malformed_existing_file_is_422_and_untouched(env):
+    c, _, path = env
+    for text in ("labels: [unclosed\n", f"clip_id: x\nlabels: 5\n", "- just\n- a list\n"):
+        _write(path, text)
+        r = c.put(URL, json={"labels": [SEG]})
+        assert r.status_code == 422 and r.json()["detail"].startswith("file nhãn hiện tại hỏng")
+        assert path.read_text() == text
+    assert c.app.state.jobs.current() is None
 
 
 def test_has_body_comments(env):
