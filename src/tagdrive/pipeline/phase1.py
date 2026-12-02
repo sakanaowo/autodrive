@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from tagdrive.data.calib import camera_calib_from_period
+from tagdrive.fileio import write_atomic
 from tagdrive.train.collate import Phase1Collator
 from tagdrive.train.export import evenly_spaced, export_phase1, pack_phase1, read_samples, resolve
 from tagdrive.train.tokens import DEFAULT_CONFIG, TrajTokenizer
@@ -98,7 +99,8 @@ def default_sample(run: Run, records: list[dict]) -> tuple[str, float]:
 def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, float] | None = None,
                       processor: str | None = None) -> None:
     """One P1.1 sample through the real collate (all cameras): the conversation and token sequence as text,
-    the input images and the answer as figures. `sample` = (clip id or part of it, t0 s); default per run."""
+    the input images and the answer as figures, and a summary of the token counts. `sample` = (clip id or part of
+    it, t0 s); default per run."""
     out = run.prepare("P1.2", overwrite=overwrite)
     src = run.step_dir("P1.1")
     collator = Phase1Collator.from_pretrained(src, processor or str(run.data_root / VLM))
@@ -121,10 +123,14 @@ def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, floa
     draw_input(record, arrays, collator, batch, out / f"{name}_input.png", title)
     draw_answer(record, arrays, collator, batch, TrajTokenizer(meta["traj_tokenizer"]), calib, checks,
                 clip.get("split", "không chia (mode smoke)"), out / f"{name}_answer.png", title)
+    ids = batch["input_ids"][0]
     n_loss = int((batch["labels"][0] != -100).sum())
-    print(f"P1.2: mẫu {name}: {batch['input_ids'].shape[1]} token, {n_loss} token tính loss")
+    summary = {"total_tokens": len(ids), "image_tokens": int((ids == collator.processor.image_token_id).sum()),
+               "loss_tokens": n_loss}
+    write_atomic(out / f"{name}_summary.json", json.dumps(summary) + "\n")
+    print(f"P1.2: mẫu {name}: {len(ids)} token, {n_loss} token tính loss")
     run.record_step("P1.2", RUN, note=f"mẫu clip {clip_label(record['clip_id'])}, t0 {t0:.1f} s; "
-                    f"{batch['input_ids'].shape[1]} token, {n_loss} token tính loss")
+                    f"{len(ids)} token, {n_loss} token tính loss")
 
 
 def train_set(run: Run) -> tuple[Path, list[dict]]:

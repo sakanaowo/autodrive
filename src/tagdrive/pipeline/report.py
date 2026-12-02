@@ -6,20 +6,25 @@ import csv
 import json
 import logging
 import operator
+import re
 from collections import Counter, defaultdict
+from functools import partial
+from math import fsum, isfinite
 from pathlib import Path
 from statistics import fmean
-from typing import Callable, Iterator, Literal, NotRequired, TypedDict
+from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
 import yaml
 
+from tagdrive.coc.review import load_review
 from tagdrive.prep.split import SPLITS
+from tagdrive.train.export import read_samples
 
 from .run import Run
 
 log = logging.getLogger(__name__)
 
-Unit = Literal["", "s", "m", "usd", "count", "ratio"]
+Unit = Literal["", "s", "m", "usd", "count", "ratio", "mb"]
 Op = Literal["==", "<=", ">="]
 
 
@@ -55,6 +60,10 @@ _QUALITY_PARAMS = {
 _LONG = "ego.long."
 _LAT = "ego.lat."
 _US_PER_S = 1_000_000
+_BYTES_PER_MB = 1_000_000
+_TOKEN_FIELDS = ("total_tokens", "image_tokens", "loss_tokens")
+_TOKEN_HEADER = re.compile(r"(\d+) token, (\d+) vị trí tính loss")
+_IMAGE_TOKEN_ROW = re.compile(r"^\s*\d+\s*-\s*\d+\s+(\d+)\s+image(?:\s|$)")
 
 
 def _report(metrics: list[Metric], checks: list[Check] | None = None) -> StepReport:
@@ -75,11 +84,11 @@ def _check(key: str, value: int | float, unit: Unit, op: Op = "==", threshold: i
             "op": op, "threshold": threshold, "params": params if params is not None else {}}
 
 
-def _read_json(path: Path) -> dict:
+def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _tag_rows(path: Path) -> Iterator[dict]:
+def _jsonl_rows(path: Path) -> Iterator[dict]:
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             if line.strip():
@@ -142,7 +151,7 @@ def _report_t2(run: Run) -> StepReport:
         total_us += duration_us
         by_tag = defaultdict(list)
         by_axis = {_LONG: [], _LAT: []}
-        for row in _tag_rows(run.step_dir("T2", clip) / "tags.jsonl"):
+        for row in _jsonl_rows(run.step_dir("T2", clip) / "tags.jsonl"):
             tag = row["tag"]
             axis = tag.rpartition(".")[0] + "."
             if axis not in by_axis:
@@ -176,7 +185,7 @@ def _report_t3(run: Run) -> StepReport:
     duration_s = 0.0
     for clip in clips:
         out = run.step_dir("T3", clip)
-        for row in _tag_rows(out / "tags.jsonl"):
+        for row in _jsonl_rows(out / "tags.jsonl"):
             if row["tag"] == "cut_in":
                 tags += 1
                 duration_s += row["end_s"] - row["start_s"]
@@ -233,8 +242,158 @@ def _report_t4(run: Run) -> StepReport:
     return _report(metrics, [_check("no_empty_split", min(clips[s] for s in SPLITS), "count", ">=", 1)])
 
 
+def _sample_metrics(out: Path) -> list[Metric]:
+    checks = _read_json(out / "checks.json")
+    skipped = Counter(row["reason"] for row in checks.get("skipped", []))
+    metrics = [_metric("samples", checks["num_samples"])]
+    metrics.extend(_metric(f"skipped.{reason}", count) for reason, count in sorted(skipped.items()))
+    error = checks["future_xy_err_max_m"]
+    if error is not None:
+        metrics.extend([_metric("decode_err_median_m", error["median"], "m"),
+                        _metric("decode_err_max_m", error["max"], "m")])
+    return metrics
+
+
+def _report_p1_1(run: Run) -> StepReport:
+    return _report(_sample_metrics(run.step_dir("P1.1")))
+
+
+def _legacy_token_summary(path: Path) -> dict[str, int]:
+    with path.open(encoding="utf-8") as stream:
+        header = _TOKEN_HEADER.search(stream.readline())
+        if header is None:
+            raise ValueError(f"{path.name} is missing the token counts in its header")
+        total, loss = map(int, header.groups())
+        image = sum(int(match[1]) for line in stream if (match := _IMAGE_TOKEN_ROW.match(line)))
+    return {"total_tokens": total, "image_tokens": image, "loss_tokens": loss}
+
+
+def _report_p1_2(run: Run) -> StepReport:
+    out = run.step_dir("P1.2")
+    # Overwrite can leave outputs for earlier sample names in the step directory.
+    paths = list(out.glob("*_summary.json")) or list(out.glob("*_tokens.txt"))
+    if not paths:
+        return _unavailable()
+    path = max(paths, key=lambda path: (path.stat().st_mtime_ns, path.name))
+    summary = _read_json(path) if path.suffix == ".json" else _legacy_token_summary(path)
+    counts = [summary[key] for key in _TOKEN_FIELDS]
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("Token counts must be non-negative integers")
+    return _report([_metric(key, count) for key, count in zip(_TOKEN_FIELDS, counts)],
+                   [_check("loss_tokens", summary["loss_tokens"], "count", threshold=130)])
+
+
+def _report_exports(run: Run, phase: int) -> StepReport:
+    base = run.data_root / "exports" / run.run_id
+    name_format = re.compile(rf"phase{phase}_(\d{{8}}-\d{{6}})(?:_(\d+))?")
+    exports = []
+    for path in base.glob(f"phase{phase}_*"):
+        match = name_format.fullmatch(path.name)
+        # The exporter writes dataset.json last, after copying the files and writing samples.jsonl.
+        if match and (path / "dataset.json").is_file():
+            exports.append((match[1], int(match[2] or 1), path))
+    if not exports:
+        return _unavailable()
+
+    _, _, latest = max(exports)
+    _, records = read_samples(latest)
+    size = sum(path.stat().st_size for path in latest.rglob("*") if path.is_file())
+    return _report([_metric("exports", len(exports)), _metric("last_samples", len(records)),
+                    _metric("last_size_mb", size / _BYTES_PER_MB, "mb")])
+
+
+def _report_p2_1(run: Run) -> StepReport:
+    clips = run.clips
+    if not clips:
+        return _unavailable()
+
+    statuses = Counter()
+    for clip in clips:
+        rows = _read_json(run.step_dir("P2.1", clip) / "keyframes.json")
+        if not isinstance(rows, list):
+            raise ValueError("keyframes.json must contain a list")
+        statuses.update(row["status"] for row in rows)
+    metrics = [_metric("keyframes", statuses.pop("ok", 0))]
+    metrics.extend(_metric(f"dropped.{status}", count) for status, count in sorted(statuses.items()))
+    return _report(metrics)
+
+
+def _report_p2_2(run: Run) -> StepReport:
+    out = run.step_dir("P2.2")
+    traces = sum(path.is_file() for path in out.glob("*/cot_*.yaml"))
+    input_tokens = output_tokens = 0
+    costs = []
+    try:
+        for row in _jsonl_rows(out / "usage.jsonl"):
+            if row["step"] != "coc" or (usage := row.get("usage")) is None:
+                continue
+            input_tokens += usage["prompt_tokens"]
+            output_tokens += usage["response_tokens"]
+            if (cost := usage.get("cost_usd")) is not None:
+                costs.append(cost)
+    except FileNotFoundError:
+        if not traces:
+            return _unavailable()
+    return _report([_metric("traces", traces), _metric("input_tokens", input_tokens),
+                    _metric("output_tokens", output_tokens), _metric("cost_usd", fsum(costs), "usd")])
+
+
+def _report_p2_3(run: Run) -> StepReport:
+    out = run.step_dir("P2.3")
+    found = False
+    metrics = []
+    for stage in range(1, 4):
+        scores = defaultdict(list)
+        for path in sorted(out.glob(f"coc_eval_stage{stage}_*.json")):
+            found = True
+            rows = _read_json(path)
+            if not isinstance(rows, list):
+                raise ValueError(f"{path.name} must contain a list")
+            for row in rows:
+                # Current outputs nest scores under evaluation. Failed evaluations have no scores.
+                evaluation = row.get("evaluation", row)
+                if evaluation is None:
+                    continue
+                for field, value in evaluation.items():
+                    if field.endswith("_score"):
+                        if type(value) not in (int, float) or not isfinite(value):
+                            raise ValueError(f"{path.name}: invalid score for {field}")
+                        scores[field].append(value)
+        metrics.extend(_metric(f"stage{stage}.{field}", fmean(values), "ratio")
+                       for field, values in sorted(scores.items()))
+    return _report(metrics) if found else _unavailable()
+
+
+def _report_p2_4(run: Run) -> StepReport:
+    path = run.step_dir("P2.4") / "review.yaml"
+    if not path.is_file():
+        return _unavailable()
+    labels = load_review(path)["labels"]
+    verdicts = Counter(label.get("verdict") for label in labels)
+    return _report([
+        _metric("reviewed", len(labels) - verdicts[None]), _metric("total", len(labels)),
+        _metric("ok", verdicts["ok"]), _metric("wrong", verdicts["wrong"]), _metric("unsure", verdicts["unsure"]),
+        _metric("corrected", sum(bool(label.get("corrected_coc")) for label in labels)),
+    ])
+
+
+def _report_p2_5(run: Run) -> StepReport:
+    out = run.step_dir("P2.5")
+    metrics = _sample_metrics(out)
+    used = _read_json(out / "dataset.json")["used"]
+    sources = Counter(row["cot_source"] for row in used)
+    # The sample writer uses "vlm" for VLM sentences with an ok verdict.
+    if "vlm" in sources:
+        sources["vlm_ok"] += sources.pop("vlm")
+    metrics.extend(_metric(f"source.{source}", count) for source, count in sorted(sources.items()))
+    return _report(metrics)
+
+
 _REPORTERS: dict[str, Callable[[Run], StepReport]] = {
     "raw": _report_raw, "T1": _report_t1, "T2": _report_t2, "T3": _report_t3, "T3e": _report_t3e, "T4": _report_t4,
+    "P1.1": _report_p1_1, "P1.2": _report_p1_2, "E1": partial(_report_exports, phase=1),
+    "P2.1": _report_p2_1, "P2.2": _report_p2_2, "P2.3": _report_p2_3, "P2.4": _report_p2_4, "P2.5": _report_p2_5,
+    "E2": partial(_report_exports, phase=2),
 }
 
 

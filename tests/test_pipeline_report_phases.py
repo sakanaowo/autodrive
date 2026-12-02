@@ -1,0 +1,199 @@
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import yaml
+
+from tagdrive.pipeline import Run, phase1
+from tagdrive.pipeline.report import step_report
+
+
+UNAVAILABLE = {"available": False, "metrics": [], "checks": []}
+
+
+@pytest.fixture
+def run(tmp_path):
+    clips = ["clip_a", "clip_b"]
+    for clip in clips:
+        (tmp_path / "raw" / clip).mkdir(parents=True)
+    return Run.open(tmp_path, "2026-12-02_smoke", clips)
+
+
+def _write(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _json(path, value):
+    _write(path, json.dumps(value))
+
+
+def _values(report):
+    assert report["available"] is True
+    return {m["key"]: m["value"] for m in report["metrics"]}
+
+
+def test_p1_2_loss_tokens_check(run):
+    summary = run.step_dir("P1.2") / "sample_summary.json"
+    for loss_tokens in (130, 129):
+        values = {"total_tokens": 6192, "image_tokens": 5760, "loss_tokens": loss_tokens}
+        _json(summary, values)
+        report = step_report(run, "P1.2")
+        assert _values(report) == values
+        assert report["checks"] == [{"key": "loss_tokens", "op": "==", "threshold": 130,
+                                     "passed": loss_tokens == 130, "value": loss_tokens,
+                                     "unit": "count", "params": {}}]
+
+
+def test_p1_2_legacy_tokens_txt(run):
+    _write(run.step_dir("P1.2") / "sample_tokens.txt", (
+        "# Chuỗi token của mẫu clip_a/2000000: 6192 token, 130 vị trí tính loss (các vị trí khác có nhãn -100)\n"
+        "\n       vị trí  số token  loại               loss  nội dung\n"
+        "     0-9              10  text                     image in the prompt\n"
+        "    10-2889         2880  image                    <|image_pad|> (token ảnh)\n"
+        "  2890-5769         2880  image                    <|image_pad|> (token ảnh)\n"
+        "  6064-6191          128  future trajectory  có    bin [0, 1]\n"
+        "\n# 128 token tương lai\n[0, 1]\n"
+    ))
+    report = step_report(run, "P1.2")
+    assert _values(report) == {"total_tokens": 6192, "image_tokens": 5760, "loss_tokens": 130}
+    assert report["checks"][0]["passed"] is True
+
+
+def test_p1_2_writes_summary(run, monkeypatch):
+    src = run.step_dir("P1.1")
+    record = {"id": "clip_a/2000000", "clip_id": "clip_a", "t0_us": 2_000_000, "arrays": "sample.npz"}
+    _json(src / "checks.json", {"per_sample": {record["id"]: {}}})
+    _json(src / "calibration.json", {})
+    np.savez(src / record["arrays"])
+
+    class Collator:
+        records = [record]
+        meta = {"clips": {"clip_a": {"prepared_dir": "."}}, "traj_tokenizer": {}}
+        processor = SimpleNamespace(image_token_id=3, apply_chat_template=lambda *args, **kwargs: "chat")
+
+        def messages(self, record):
+            return []
+
+        def __call__(self, records):
+            return {"input_ids": np.array([[1, 3, 3, 2, 4]]), "labels": np.array([[-100, -100, -100, 2, 4]])}
+
+    monkeypatch.setattr(phase1.Phase1Collator, "from_pretrained", lambda *args: Collator())
+    for name in ("camera_calib_from_period", "draw_input", "draw_answer", "TrajTokenizer"):
+        monkeypatch.setattr(phase1, name, lambda *args: None)
+    monkeypatch.setattr(phase1, "conversation_text", lambda *args: "chat")
+    monkeypatch.setattr(phase1, "tokens_text", lambda *args: "tokens")
+
+    phase1.p1_2_conversation(run, sample=("clip_a", 2.0))
+    summary = run.step_dir("P1.2") / "clip_a_t0_2.0s_summary.json"
+    assert json.loads(summary.read_text(encoding="utf-8")) == {
+        "total_tokens": 5, "image_tokens": 2, "loss_tokens": 2,
+    }
+
+
+def test_p1_1_and_p2_5_skipped_reasons(run):
+    saturated = {"clip_id": "clip_a", "t0_us": 1, "reason": "saturated_tokens"}
+    rejected = {"clip_id": "clip_b", "t0_us": 2, "reason": "verdict_wrong"}
+    checks = {"num_samples": 3, "future_xy_err_max_m": {"median": 0.2, "max": 0.5},
+              "saturated_tokens": 0, "per_sample": {}}
+    _json(run.step_dir("P1.1") / "checks.json", {**checks, "skipped": [saturated, saturated]})
+    out = run.step_dir("P2.5")
+    _json(out / "checks.json", {**checks, "skipped": [saturated, rejected]})
+    _json(out / "dataset.json", {"skipped": [rejected], "used": [
+        {"cot_source": source} for source in ("vlm_ok", "vlm", "human_corrected")
+    ]})
+    common = {"samples": 3, "decode_err_median_m": 0.2, "decode_err_max_m": 0.5}
+    p1 = step_report(run, "P1.1")
+    p2 = step_report(run, "P2.5")
+    assert _values(p1) == {**common, "skipped.saturated_tokens": 2}
+    assert _values(p2) == {**common, "skipped.saturated_tokens": 1, "skipped.verdict_wrong": 1,
+                          "source.vlm_ok": 2, "source.human_corrected": 1}
+    assert p1["checks"] == p2["checks"] == []
+
+
+def test_p1_1_empty_legacy_checks(run):
+    _json(run.step_dir("P1.1") / "checks.json", {"num_samples": 0, "future_xy_err_max_m": None,
+                                                 "saturated_tokens": 0, "per_sample": {}})
+    assert _values(step_report(run, "P1.1")) == {"samples": 0}
+
+
+def test_p2_1_dropped_by_status(run):
+    for clip, statuses in zip(run.clips, [("ok", "outside_window"), ("ok", "outside_window", "camera_gap")]):
+        _json(run.step_dir("P2.1", clip) / "keyframes.json", [
+            {"t_us": t, "sources": [], "clamped_from_us": None, "status": status}
+            for t, status in enumerate(statuses)
+        ])
+    assert _values(step_report(run, "P2.1")) == {"keyframes": 2, "dropped.outside_window": 2, "dropped.camera_gap": 1}
+
+
+def test_p2_2_cost_sum(run):
+    out = run.step_dir("P2.2")
+    for clip in run.clips:
+        _write(out / clip / "cot_1.yaml", "{}")
+    (out / "clip_a" / "cot_2.yaml").mkdir()
+    usage = {"prompt_tokens": 10, "response_tokens": 5, "reasoning_tokens": 2, "cached_input_tokens": 3}
+    rows = [{"clip_id": "clip_a", "t_us": t, "step": step, "usage": {**usage, "cost_usd": cost}}
+            for t, (step, cost) in enumerate([("coc", 0.06), ("stage1", 0.9), ("coc", 0.04)])]
+    rows.append({"clip_id": "clip_a", "t_us": 4, "step": "coc", "usage": None})
+    _write(out / "usage.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+    assert _values(step_report(run, "P2.2")) == {"traces": 2, "input_tokens": 20, "output_tokens": 10, "cost_usd": 0.10}
+
+
+def test_p2_3_stage_score_means(run):
+    out = run.step_dir("P2.3")
+    _json(out / "coc_eval_stage1_evidence.json", [
+        {"evaluation": {"visual_evidence_score": 0.25}, "event_timestamp": 2},
+        {"evaluation": {"visual_evidence_score": 0.75, "scene_factor_hallucination_score": 0.25}},
+        {"evaluation": None, "ok": False},
+    ])
+    _json(out / "coc_eval_stage2_behavior.json", [{"behavior_match_score": 0.75}, {"behavior_match_score": 1}])
+    _json(out / "coc_eval_stage3_causal.json", [{"causal_consistency_score": 1, "decision_supported_by_video": 0.25}])
+    report = step_report(run, "P2.3")
+    assert _values(report) == {"stage1.visual_evidence_score": 0.5, "stage1.scene_factor_hallucination_score": 0.25,
+                               "stage2.behavior_match_score": 0.875, "stage3.causal_consistency_score": 1}
+    assert report["checks"] == []
+
+
+def test_p2_4_counts(run):
+    path = run.step_dir("P2.4") / "review.yaml"
+    assert step_report(run, "P2.4") == UNAVAILABLE
+    labels = [{"verdict": verdict, "corrected_coc": correction} for verdict, correction in
+              [("ok", ""), ("ok", None), ("wrong", "A corrected sentence"), ("unsure", ""), (None, "")]]
+    _write(path, yaml.safe_dump({"reviewer": "test", "labels": labels}))
+    assert _values(step_report(run, "P2.4")) == {
+        "reviewed": 4, "total": 5, "ok": 2, "wrong": 1, "unsure": 1, "corrected": 1,
+    }
+
+
+@pytest.mark.parametrize("phase", [1, 2])
+def test_export_unavailable_then_available(run, phase):
+    node = f"E{phase}"
+    assert step_report(run, node) == UNAVAILABLE
+    base = run.data_root / "exports" / run.run_id
+    for name, n in [("20261202-073000_9", 1), ("20261201-073000", 1), ("20261202-073000_10", 2)]:
+        pack = base / f"phase{phase}_{name}"
+        _json(pack / "dataset.json", {"num_samples": 999})
+        _write(pack / "samples.jsonl", '{"id": "sample"}\n' * n)
+        _write(pack / "clips" / "clip_a" / "calibration.json", "{}")
+    other_phase = base / f"phase{3 - phase}_20261202-103000"
+    other_run = base.with_name("2026-12-02_smoke_b") / f"phase{phase}_20261202-103000"
+    for other in (other_phase, other_run):
+        _json(other / "dataset.json", {})
+        _write(other / "samples.jsonl", "")
+    (base / f"phase{phase}_20261202-100000").mkdir()  # Writing an export has not reached its manifest yet.
+    latest = base / f"phase{phase}_20261202-073000_10"
+    size = sum(p.stat().st_size for p in latest.rglob("*") if p.is_file())
+    report = step_report(run, node)
+    assert _values(report) == {"exports": 3, "last_samples": 2, "last_size_mb": size / 1_000_000}
+
+
+@pytest.mark.parametrize("node, artifact", [
+    ("P1.1", "checks.json"), ("P1.2", "sample_summary.json"), ("P1.2", "sample_tokens.txt"),
+    ("P2.2", "usage.jsonl"), ("P2.3", "coc_eval_stage1_evidence.json"), ("P2.4", "review.yaml"),
+])
+def test_corrupt_artifacts_are_reported(run, node, artifact):
+    _write(run.step_dir(node) / artifact, "{")
+    report = step_report(run, node)
+    assert report == {**UNAVAILABLE, "error": report["error"]}
+    assert report["error"]

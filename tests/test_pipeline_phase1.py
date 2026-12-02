@@ -67,11 +67,13 @@ def test_p1_2_writes_text_and_figures(setup):
     out = run.step_dir("P1.2")
     names = sorted(p.name for p in out.iterdir() if p.name != "README.md")
     assert names == ["03-03_t0_5.0s_answer.png", "03-03_t0_5.0s_conversation.txt", "03-03_t0_5.0s_input.png",
-                     "03-03_t0_5.0s_tokens.txt"]
+                     "03-03_t0_5.0s_summary.json", "03-03_t0_5.0s_tokens.txt"]
     conv = (out / "03-03_t0_5.0s_conversation.txt").read_text()
     assert f"image: raw/{CLIP_ID}/CAMERA/CAM_P_F/" in conv and "<|traj_future|> ×128" in conv
     tokens = (out / "03-03_t0_5.0s_tokens.txt").read_text()
     assert "130 vị trí tính loss" in tokens and "future trajectory" in tokens
+    summary = json.loads((out / "03-03_t0_5.0s_summary.json").read_text())
+    assert summary["loss_tokens"] == 130 and summary["total_tokens"] > summary["image_tokens"] > 0
     assert "![03-03_t0_5.0s_input.png](03-03_t0_5.0s_input.png)" in (out / "README.md").read_text()
 
 
