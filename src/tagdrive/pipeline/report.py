@@ -11,17 +11,19 @@ import re
 from collections import Counter, defaultdict
 from functools import lru_cache, partial
 from math import fsum, isfinite
+from os.path import dirname
 from pathlib import Path
 from statistics import fmean
+from time import monotonic
 from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
 from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.constants import PHASE1_LOSS_TOKENS
-from tagdrive.train.export import read_samples
+from tagdrive.train.export import read_samples, resolve
 
-from .exports import SAMPLE_STEPS, completed_packs, export_history, manifest_stamp, preview_export_pack
+from .exports import SAMPLE_STEPS, completed_packs, export_history, manifest_stamp, path_mtimes, preview_export_pack
 from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
 from .steps import BY_ID, REUSE, RUN
@@ -313,13 +315,34 @@ def _report_p1_2(run: Run) -> StepReport:
                    [_check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS)])
 
 
-@lru_cache(maxsize=128)
-def _export_readiness(out: Path, base: Path, phase: int,
-                      stamp: tuple[int | None, ...]) -> tuple[int, int, float | str]:
+_EXPORT_CACHE_BUCKET_S = 30
+
+
+@lru_cache(maxsize=8)
+def _export_inputs(out: Path, manifest: tuple[int | None, ...]) -> tuple[dict, list[dict], tuple[Path, ...]]:
     try:
         meta, records = read_samples(out)
     except FileNotFoundError:
-        return 0, 0, 0
+        return {}, [], ()
+
+    # Derive the actual parent directories once per manifest, including legacy image layouts.
+    folders = defaultdict(set)
+    for record in records:
+        folders[record["clip_id"]].update(dirname(image) for images in record["images"].values() for image in images)
+
+    paths = set()
+    for clip_id, directories in folders.items():
+        clip = meta["clips"][clip_id]
+        source = resolve(out, clip["source_dir"])
+        paths.update(source / directory for directory in directories)
+        paths.add(resolve(out, clip["prepared_dir"]) / "calibration.json")
+    return meta, records, tuple(sorted(paths))
+
+
+@lru_cache(maxsize=128)
+def _export_readiness(out: Path, base: Path, phase: int, manifest: tuple[int | None, ...],
+                      input_mtimes: tuple[int | None, ...], bucket: int) -> tuple[int, int, float | str]:
+    meta, records, _ = _export_inputs(out, manifest)
     if not records:
         return 0, 0, 0
     try:
@@ -334,8 +357,10 @@ def _report_exports(run: Run, phase: int) -> StepReport:
     out = run.step_dir(SAMPLE_STEPS[phase])
     base = run.data_root / "exports" / run.run_id
     exports = len(export_history(run, phase))
-    stamp = manifest_stamp(out, "dataset.json", "samples.jsonl")
-    samples, clips, size = _export_readiness(out, base, phase, stamp)
+    manifest = manifest_stamp(out, "dataset.json", "samples.jsonl")
+    _, _, paths = _export_inputs(out, manifest)
+    bucket = int(monotonic() // _EXPORT_CACHE_BUCKET_S)
+    samples, clips, size = _export_readiness(out, base, phase, manifest, path_mtimes(paths), bucket)
     try:
         skipped = len(_read_json(out / "checks.json").get("skipped", []))
     except FileNotFoundError:

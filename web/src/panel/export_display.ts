@@ -26,7 +26,8 @@ export function exportTimestamp(created: string): string {
 const MB_PER_GB = 1000;
 
 export function formatStorageSize(megabytes: number, lang: string) {
-  const inGigabytes = megabytes >= MB_PER_GB;
+  const roundedMb = Math.round(megabytes * 10) / 10;
+  const inGigabytes = roundedMb >= MB_PER_GB;
   const digits = inGigabytes ? 2 : 1;
   const format = new Intl.NumberFormat(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return {

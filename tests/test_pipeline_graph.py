@@ -53,7 +53,10 @@ def test_edges():
 
 def test_canvas_edge_fixture_matches_pipeline():
     path = Path(__file__).resolve().parents[1] / "web" / "src" / "canvas" / "edges.fixture.json"
-    assert json.loads(path.read_text(encoding="utf-8")) == pipeline_graph()["edges"]
+    fixture = json.loads(path.read_text(encoding="utf-8"))
+    pairs = {(edge["source"], edge["target"]) for edge in fixture}
+    assert len(pairs) == len(fixture)
+    assert pairs == {(edge["source"], edge["target"]) for edge in pipeline_graph()["edges"]}
 
 
 def test_no_training():

@@ -325,6 +325,9 @@ const en: Record<keyof typeof vi, string> = {
   "unit.gb": "{value} GB",
   "image.loading": "Loading image {image}",
   "image.error": "Could not load image",
+  "image.error_for": "Could not load image {image}",
+  "image.retry": "Retry",
+  "image.retry_for": "Retry loading image {image}",
   "unit.kb": "{value} KB",
 
   "term.t0": "t0",

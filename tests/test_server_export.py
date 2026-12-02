@@ -182,6 +182,37 @@ def test_preview_reports_missing_unique_images(client):
     assert not (data_root / "exports").exists()
 
 
+def test_report_size_refreshes_when_a_source_image_is_removed_and_restored(client, monkeypatch):
+    c, data_root = client
+    monkeypatch.setattr("tagdrive.pipeline.report.monotonic", lambda: 12, raising=False)
+    source_dir = Run.open(data_root, RUN_ID).step_dir("P1.1")
+    meta, records = read_samples(source_dir)
+    sample = records[0]
+    source = resolve(source_dir, meta["clips"][sample["clip_id"]]["source_dir"])
+    image = source / next(iter(sample["images"].values()))[0]
+    content = image.read_bytes()
+
+    def size():
+        response = c.get(f"/api/runs/{RUN_ID}/report")
+        assert response.status_code == 200
+        node = response.json()["nodes"]["E1"]
+        assert node["available"]
+        return next(metric["value"] for metric in node["metrics"] if metric["key"] == "est_size_mb")
+
+    params = {"phase": 1, "scope": "all"}
+    initial = size()
+    assert initial > 0
+    assert initial == c.get(PREVIEW, params=params).json()["est_size_mb"]
+    image.unlink()
+    assert size() == ""
+    preview = c.get(PREVIEW, params=params)
+    assert preview.status_code == 422
+    assert preview.json()["detail"] == {"code": "missing_source_images", "count": 1}
+
+    image.write_bytes(content)
+    assert size() == initial == c.get(PREVIEW, params=params).json()["est_size_mb"]
+
+
 def test_history_and_report_cache_package_scan(client, monkeypatch):
     c, _ = client
     path = Path(c.post(URL, json={"phase": 1, "n": 1}).json()["out_dir"])

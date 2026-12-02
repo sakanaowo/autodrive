@@ -323,6 +323,9 @@ const vi = {
   "unit.gb": "{value} GB",
   "image.loading": "Đang tải ảnh {image}",
   "image.error": "Không tải được ảnh",
+  "image.error_for": "Không tải được ảnh {image}",
+  "image.retry": "Thử lại",
+  "image.retry_for": "Thử tải lại ảnh {image}",
   "unit.kb": "{value} KB",
 
   "term.t0": "t0",

@@ -209,6 +209,8 @@ def test_p2_4_counts(run):
 
 @pytest.mark.parametrize("phase,source", [(1, "P1.1"), (2, "P2.5")])
 def test_export_readiness_and_history(run, phase, source, monkeypatch):
+    now = 0.0
+    monkeypatch.setattr("tagdrive.pipeline.report.monotonic", lambda: now, raising=False)
     node = f"E{phase}"
     assert step_report(run, node)["available"] is False
     out = run.step_dir(source)
@@ -222,8 +224,10 @@ def test_export_readiness_and_history(run, phase, source, monkeypatch):
     _write(out / "samples.jsonl", "".join(json.dumps(row) + "\n" for row in records))
     for record in records:
         _write(out / record["arrays"], "array")
-    _write(out.parent / "prepared" / "calibration.json", "{}")
-    _write(out.parent / "raw" / "frame.jpg", "frame")
+    calibration = out.parent / "prepared" / "calibration.json"
+    source_image = out.parent / "raw" / "frame.jpg"
+    _write(calibration, "{}")
+    _write(source_image, "frame")
     _json(out / "checks.json", {"skipped": [{"reason": "a"}, {"reason": "b"}]})
     expected = _values(step_report(run, node))
     assert {k: v for k, v in expected.items() if k != "est_size_mb"} == {
@@ -232,16 +236,20 @@ def test_export_readiness_and_history(run, phase, source, monkeypatch):
     assert expected["est_size_mb"] > ((out / "samples.jsonl").stat().st_size + 29) / 1_000_000
 
     scanned = []
+    watched = []
     original = Path.stat
 
     def track_assets(self, *args, **kwargs):
-        if self.suffix in (".npz", ".jpg") or self.name == "calibration.json":
+        if self.suffix in (".npz", ".jpg"):
             scanned.append(self)
+        if self in (calibration, source_image.parent):
+            watched.append(self)
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", track_assets)
     assert _values(step_report(run, node)) == expected
     assert scanned == []
+    assert sorted(watched) == sorted([calibration, source_image.parent])
 
     _write(out / records[0]["arrays"], "larger array")
     with (out / "samples.jsonl").open("a") as manifest:
@@ -250,6 +258,17 @@ def test_export_readiness_and_history(run, phase, source, monkeypatch):
     assert scanned
     assert updated == {**expected, "est_size_mb": pytest.approx(expected["est_size_mb"] + 0.000007)}
 
+    _write(calibration, '{"a":0}')
+    calibrated = _values(step_report(run, node))
+    assert calibrated["est_size_mb"] == pytest.approx(updated["est_size_mb"] + 0.000010)
+
+    source_image.write_text("frame_more")
+    now = 29.99
+    assert _values(step_report(run, node)) == calibrated
+    now = 30.0
+    refreshed = _values(step_report(run, node))
+    assert refreshed["est_size_mb"] == pytest.approx(calibrated["est_size_mb"] + 0.000010)
+
     base = run.data_root / "exports" / run.run_id
     pack = base / f"phase{phase}_20261202-073000"
     _json(pack / "dataset.json", {})
@@ -257,7 +276,7 @@ def test_export_readiness_and_history(run, phase, source, monkeypatch):
     _json(base / f"phase{phase}_20261202-073001" / "dataset.json", {})  # damaged, no samples.jsonl
     _json(base / f"phase{3 - phase}_20261202-073000" / "dataset.json", {})
     report = step_report(run, node)
-    assert _values(report) == {**updated, "exports": 1}
+    assert _values(report) == {**refreshed, "exports": 1}
     assert [metric["key"] for metric in report["metrics"]] == list(expected)
     assert report["metrics"][3]["unit"] == "mb"
 

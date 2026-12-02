@@ -30,6 +30,8 @@ test("export dates show the server's local day and time for old and new packs", 
 test("storage sizes use one decimal below 1000 MB and two decimals from 1 GB", () => {
   assert.deepEqual(formatStorageSize(0, "en"), { unit: "mb", value: "0.0" });
   assert.deepEqual(formatStorageSize(999.94, "en"), { unit: "mb", value: "999.9" });
+  assert.deepEqual(formatStorageSize(999.95, "en"), { unit: "gb", value: "1.00" });
+  assert.deepEqual(formatStorageSize(999.96, "vi"), { unit: "gb", value: "1,00" });
   assert.deepEqual(formatStorageSize(1000, "en"), { unit: "gb", value: "1.00" });
   assert.deepEqual(formatStorageSize(1645.23, "vi"), { unit: "gb", value: "1,65" });
   assert.deepEqual(formatStorageSize(12.34, "vi"), { unit: "mb", value: "12,3" });

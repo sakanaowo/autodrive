@@ -45,3 +45,38 @@ test("removes stale queued images and keeps an active slot until the request set
   await Promise.resolve();
   assert.deepEqual(started, ["active", "current"]);
 });
+
+test("a timed-out request releases its slot and its successor gets a fresh timeout", async () => {
+  const enqueue = createImageQueue(1, 20);
+  const events: string[] = [];
+  enqueue((signal) => new Promise((_resolve, reject) => {
+    events.push("slow");
+    signal.addEventListener("abort", () => {
+      events.push(signal.reason.name);
+      reject(signal.reason);
+    }, { once: true });
+  }));
+  enqueue(async (signal) => {
+    signal.throwIfAborted();
+    events.push("next");
+  });
+  assert.deepEqual(events, ["slow"]);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.deepEqual(events, ["slow", "TimeoutError", "next"]);
+});
+
+test("cancelling an active request aborts its signal promptly", async () => {
+  const enqueue = createImageQueue(1);
+  const events: string[] = [];
+  const cancel = enqueue((signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => {
+      events.push(signal.reason.name);
+      reject(signal.reason);
+    }, { once: true });
+  }));
+  enqueue(async () => { events.push("next"); });
+  cancel();
+  assert.deepEqual(events, ["AbortError"]);
+  await Promise.resolve();
+  assert.deepEqual(events, ["AbortError", "next"]);
+});

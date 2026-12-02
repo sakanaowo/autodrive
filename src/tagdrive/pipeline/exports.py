@@ -7,7 +7,7 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterator, Literal, NotRequired, TypedDict
+from typing import Iterable, Iterator, Literal, NotRequired, TypedDict
 
 from tagdrive.train.export import BYTES_PER_MB, FORMAT, pack_files, preview_pack, read_samples
 
@@ -40,14 +40,18 @@ def preview_export_pack(directory: Path, base: Path, phase: int, meta: dict, pic
     return preview_pack(directory, meta, picked, out_dir=base / ".export_preview", export_metadata=metadata)
 
 
-def manifest_stamp(path: Path, *manifests: str) -> tuple[int | None, ...]:
+def path_mtimes(paths: Iterable[Path]) -> tuple[int | None, ...]:
     def mtime(file: Path) -> int | None:
         try:
             return file.stat().st_mtime_ns
         except FileNotFoundError:
             return None
 
-    return (mtime(path), *(mtime(path / name) for name in manifests))
+    return tuple(mtime(path) for path in paths)
+
+
+def manifest_stamp(path: Path, *manifests: str) -> tuple[int | None, ...]:
+    return path_mtimes((path, *(path / name for name in manifests)))
 
 
 def completed_packs(run: Run, phase: int) -> Iterator[tuple[Path, dt.datetime, int]]:
