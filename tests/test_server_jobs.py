@@ -55,6 +55,7 @@ def test_job_runs_and_logs(run):
     wait_done(runner)
     state = json.loads((run.path / ".web" / "jobs" / f"{job['job_id']}.json").read_text())
     assert state["status"] == "done" and state["returncode"] == 0 and state["ended"]
+    assert len(state["started"].partition(".")[2]) == 6
     lines = runner.log(job["job_id"], 0)
     assert lines[1:] == ["a", "b"] and runner.log(job["job_id"], 2) == ["b"]
     assert runner.current() is None

@@ -200,7 +200,9 @@ class Run:
             raise ValueError(f"step {step_id} does not run in mode {self.mode}")
         if how == REUSE and not source:
             raise ValueError("a reused step needs its source")
-        entry = {"how": how, "date": date or dt.date.today().isoformat()}
+        now = dt.datetime.now()
+        entry = {"how": how, "date": date or now.date().isoformat(),
+                 "recorded_at": now.isoformat(timespec="microseconds")}
         if how != REUSE:
             entry["commit"] = git_commit()
         if source:

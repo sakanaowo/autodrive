@@ -145,19 +145,28 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
         });
       }
     }
-    const steps: StepNode[] = placed.map(({ step, position }) => ({
-      id: step.id,
-      type: "step",
-      position,
-      ...fixedSize(CARD_WIDTH, CARD_HEIGHT),
-      handles: CARD_HANDLES,
-      selected: step.id === selected,
-      data: { step, report: report?.nodes[step.id] },
-      ariaRole: "button",
-      domAttributes: { "aria-pressed": step.id === selected, "aria-roledescription": undefined },
-    }));
+    const steps: StepNode[] = placed.map(({ step, position }) => {
+      const nodeReport = report?.nodes[step.id];
+      const status = nodeReport ? ` ${t(`status.${nodeReport.status}`)}` : "";
+      return {
+        id: step.id,
+        type: "step",
+        position,
+        ...fixedSize(CARD_WIDTH, CARD_HEIGHT),
+        handles: CARD_HANDLES,
+        selected: step.id === selected,
+        data: { step, report: nodeReport },
+        ariaLabel: `${step.id} ${t(`node.${step.id}.name`)}${status}`,
+        ariaRole: "button",
+        domAttributes: {
+          "aria-pressed": step.id === selected,
+          "aria-roledescription": undefined,
+          "aria-description": nodeReport?.error ? t("panel.result_unreadable") : undefined,
+        },
+      };
+    });
     return [...lanes, ...placeholders, ...steps];
-  }, [graph, placed, report, selected]);
+  }, [graph, placed, report, selected, t]);
 
   const edges = useMemo<CanvasEdge[]>(() => graph.edges
     .filter(({ source, target }) => stepIds.has(source) && stepIds.has(target))

@@ -38,6 +38,10 @@ export default function NodeCard({ data: { step, report } }: NodeProps<StepNode>
           <span className="pipeline-card-id">{step.id}</span>
           {step.cost && <span title={t(`legend.${step.cost}`)}><PipelineIcon kind={step.cost} /></span>}
           {isExport && <span title={t("legend.export")}><PipelineIcon kind="export" /></span>}
+          {report?.error && (
+            <span className="pipeline-report-warning" role="img" aria-label={t("panel.result_unreadable")}
+              title={t("panel.result_unreadable")} />
+          )}
           {report && report.failed_checks > 0 && (
             <span className="pipeline-failed-checks" aria-label={t("legend.failed_checks", { count: report.failed_checks })}
               title={t("legend.failed_checks", { count: report.failed_checks })}>{report.failed_checks}</span>

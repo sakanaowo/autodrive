@@ -1,6 +1,10 @@
+import json
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from tagdrive.pipeline.graph import DATA_NODES, TRAINING, pipeline_graph
+from tagdrive.pipeline.steps import STEPS
 from tagdrive.server.app import create_app
 
 
@@ -48,6 +52,26 @@ def test_no_training():
     graph = pipeline_graph()
     assert TRAINING.isdisjoint(node["id"] for node in graph["nodes"])
     assert TRAINING.isdisjoint(endpoint for edge in graph["edges"] for endpoint in edge.values())
+
+
+def test_p2_1_graph_lists_keyframe_outcomes():
+    node = next(node for node in pipeline_graph()["nodes"] if node["id"] == "P2.1")
+    assert set(node["metrics"]) == {"keyframes", "dropped.outside_window", "dropped.invalid_sample", "dropped.frames"}
+
+
+def test_p1_2_graph_uses_phase1_loss_token_count():
+    from tagdrive.train.constants import PHASE1_LOSS_TOKENS
+
+    node = next(node for node in pipeline_graph()["nodes"] if node["id"] == "P1.2")
+    assert node["checks"][0]["threshold"] == PHASE1_LOSS_TOKENS == 130
+
+
+def test_panel_step_artifacts_match_pipeline_steps():
+    path = Path(__file__).resolve().parents[1] / "web" / "src" / "panel" / "steps.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        step.id: {"inputs": list(step.inputs), "outputs": list(step.outputs)}
+        for step in STEPS if step.id not in TRAINING
+    }
 
 
 def test_get_pipeline(tmp_path):

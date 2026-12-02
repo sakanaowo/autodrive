@@ -51,8 +51,7 @@ def _job(run, second, status, steps, *, pid=None, suffix="abcdef"):
 
 
 def test_status_priority(run):
-    run.record_step("T1", "run")
-    steps = run.record["steps"]
+    steps = {"T1": {"how": "run", "date": "2026-12-02"}}
     _job(run, 2, "failed", ["t1"])
     _job(run, 1, "done", ["T1"])
     _job(run, 3, "done", ["t2"])
@@ -64,6 +63,27 @@ def test_status_priority(run):
     _job(run, 6, "failed", ["t1"])
     _job(run, 5, "running", ["t1"], pid=os.getpid())
     assert node_status(run, "T1", list_jobs(run.path), steps) == "running"
+
+
+def test_failed_job_keeps_steps_recorded_after_job_started(run):
+    _job(run, 5, "failed", ["t1", "t2", "t3", "t3e", "p1.1", "p2.1"])
+    record = run.record
+    record["steps"].update({
+        "T1": {"how": "run", "recorded_at": "2026-12-02T09:00:06"},
+        "T2": {"how": "reuse", "recorded_at": "2026-12-02T09:00:05.001"},
+        "T3": {"how": "run", "recorded_at": "2026-12-02T09:00:04"},
+        "T3e": {"how": "run", "recorded_at": "2026-12-02T09:00:05"},
+        "P1.1": {"how": "run", "date": "2026-12-02"},
+        "P2.1": {"how": "run", "recorded_at": "bad timestamp"},
+    })
+    run._save(record)
+
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    nodes = response.json()["nodes"]
+    assert {key: nodes[key]["status"] for key in ("T1", "T2", "T3", "T3e", "P1.1", "P2.1")} == {
+        "T1": "run", "T2": "reuse", "T3": "failed", "T3e": "failed", "P1.1": "failed", "P2.1": "failed",
+    }
 
 
 def test_smoke_t4_na(run):
@@ -104,8 +124,10 @@ def test_waiting_human_t3e(run):
 def test_report_route(run, monkeypatch):
     _job(run, 1, "failed", ["t1"])
     _job(run, 2, "running", ["t2"], pid=os.getpid())
-    run.record_step("T1", "run")
     run.record_step("T3", "reuse", source="old_run")
+    record = run.record
+    record["steps"]["T1"] = {"how": "run", "date": "2026-12-02"}
+    run._save(record)
     _json(run.step_dir("P1.2") / "sample_summary.json",
           {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 129})
     read_record = Run.record.fget

@@ -113,13 +113,13 @@ function AppContent() {
         if (!live || jobRef.current !== previous) return;
         jobRef.current = next;
         setCurrentJob(next);
-        if (previous?.run_id && previous.job_id !== next?.job_id) {
-          const { run_id } = previous;
-          setDataRevisions((revisions) => ({ ...revisions, [run_id]: (revisions[run_id] ?? 0) + 1 }));
+        const finishedRunId = previous?.job_id !== next?.job_id ? previous?.run_id : undefined;
+        if (finishedRunId) {
+          setDataRevisions((revisions) => ({ ...revisions, [finishedRunId]: (revisions[finishedRunId] ?? 0) + 1 }));
         }
-        if (previous?.run_id || next?.run_id) refreshReport();
+        if (runId && (next?.run_id === runId || finishedRunId === runId)) refreshReport();
       } catch {
-        if (live && jobRef.current?.run_id) refreshReport();
+        if (live && runId && jobRef.current?.run_id === runId) refreshReport();
       } finally {
         if (live) timer = window.setTimeout(poll, 2000);
       }
@@ -127,7 +127,7 @@ function AppContent() {
 
     void poll();
     return () => { live = false; window.clearTimeout(timer); };
-  }, []);
+  }, [runId]);
 
   useEffect(() => {
     if (!runId) return;

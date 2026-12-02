@@ -119,12 +119,19 @@ def test_p1_1_empty_legacy_checks(run):
 
 
 def test_p2_1_dropped_by_status(run):
-    for clip, statuses in zip(run.clips, [("ok", "outside_window"), ("ok", "outside_window", "camera_gap")]):
+    for clip, statuses in zip(run.clips, [
+        ("ok", "outside_window", "invalid_sample: t0 1000000 us: trajectory window outside egomotion",
+         "frames: CAM_P_F frame for 1000000 us is 200 ms old (> 100 ms)"),
+        ("ok", "outside_window", "invalid_sample: t0 3000000 us: image window outside CAM_P_F camera frames",
+         "frames: CAM_P_F no frame at or before 3000000 us"),
+    ]):
         _json(run.step_dir("P2.1", clip) / "keyframes.json", [
             {"t_us": t, "sources": [], "clamped_from_us": None, "status": status}
             for t, status in enumerate(statuses)
         ])
-    assert _values(step_report(run, "P2.1")) == {"keyframes": 2, "dropped.outside_window": 2, "dropped.camera_gap": 1}
+    assert _values(step_report(run, "P2.1")) == {
+        "keyframes": 2, "dropped.outside_window": 2, "dropped.invalid_sample": 2, "dropped.frames": 2,
+    }
 
 
 def test_p2_2_cost_sum(run):

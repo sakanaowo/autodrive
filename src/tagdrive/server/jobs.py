@@ -125,9 +125,11 @@ class JobRunner:
         with self._lock:
             if self.current() is not None:
                 raise JobBusy("đang có một việc chạy")
-            job_id = f"{dt.datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+            started = dt.datetime.now()
+            job_id = f"{started:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
             job = {"job_id": job_id, "run_id": run_id, "argv": argv, "steps": steps or [], "status": "running",
-                   "returncode": None, "started": _now(), "ended": None, "pid": None}
+                   "returncode": None, "started": started.isoformat(timespec="microseconds"),
+                   "ended": None, "pid": None}
             self._write(job)
             self._current = job_id
             self._own.add(job_id)

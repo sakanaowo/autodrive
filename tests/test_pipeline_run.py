@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 
 import pytest
@@ -131,7 +132,10 @@ def test_record_step_and_readme_view(data):
     run.record_step("P1.3", "reuse", source="data/runs/stage1", date="2026-11-26")
     run.record_step("T2", "run", note="so khớp bản cũ")
     e = run.record["steps"]
-    assert e["P1.3"] == {"how": "reuse", "date": "2026-11-26", "source": "data/runs/stage1"}
+    assert {key: e["P1.3"][key] for key in ("how", "date", "source")} == {
+        "how": "reuse", "date": "2026-11-26", "source": "data/runs/stage1",
+    }
+    assert dt.datetime.fromisoformat(e["P1.3"]["recorded_at"]) <= dt.datetime.fromisoformat(e["T2"]["recorded_at"])
     assert e["T2"]["how"] == "run" and "commit" in e["T2"]
     with pytest.raises(ValueError):
         run.record_step("P1.4", "reuse")  # no source

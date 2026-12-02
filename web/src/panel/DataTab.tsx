@@ -13,6 +13,7 @@ import T2View from "../views/T2View";
 import T3View from "../views/T3View";
 import T3eView from "../views/T3eView";
 import { ClipIssues, findFile, ViewStatus, type StepViewProps } from "../views/common";
+import ReportError from "./ReportError";
 
 interface DataViewProps extends StepViewProps {
   clips: string[];
@@ -116,7 +117,7 @@ interface Props {
 }
 
 function DataContent({
-  runId, nodeId, clips, clip, dataRevision, onSaved, onRun, runDisabledReason, noResult,
+  runId, nodeId, clips, clip, report, dataRevision, onSaved, onRun, runDisabledReason, noResult,
 }: Props & { clip: string; noResult: boolean }) {
   const t = useT();
   const [files, setFiles] = useState<FileInfo[]>();
@@ -145,17 +146,13 @@ function DataContent({
       : <p className="muted">{t("panel.loading")}</p>;
   }
 
-  return <View
-    runId={runId}
-    clips={clips}
-    clip={clip}
-    files={files ?? []}
-    revision={dataRevision}
-    noResult={noResult}
-    onSaved={onSaved}
-    onRun={onRun}
-    runDisabledReason={runDisabledReason}
-  />;
+  return (
+    <>
+      {nodeId === "T3e" && noResult && !report?.error && <ViewStatus noResult />}
+      <View runId={runId} clips={clips} clip={clip} files={files ?? []} revision={dataRevision}
+        noResult={noResult} onSaved={onSaved} onRun={onRun} runDisabledReason={runDisabledReason} />
+    </>
+  );
 }
 
 export default function DataTab({ runId, nodeId, clips, clip, report, reportLoading, dataRevision, busy,
@@ -181,9 +178,10 @@ export default function DataTab({ runId, nodeId, clips, clip, report, reportLoad
           </select>
         </label>
       )}
-      {phase ? <ExportView runId={runId} initialPhase={phase} revision={dataRevision} jobBusy={busy} onExported={onSaved} />
+      {report?.error && <ReportError error={report.error} />}
+      {phase ? <ExportView runId={runId} phase={phase} revision={dataRevision} jobBusy={busy} onExported={onSaved} />
         : reportLoading && nodeId !== "raw" ? <ViewStatus />
-        : !showData ? <ViewStatus noResult />
+        : !showData ? !report?.error && <ViewStatus noResult />
         : showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
         <DataContent
           key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, contentRevision])}
@@ -191,6 +189,7 @@ export default function DataTab({ runId, nodeId, clips, clip, report, reportLoad
           nodeId={nodeId}
           clips={clips}
           clip={selectedClip}
+          report={report}
           onSaved={onSaved}
           onRun={onRun}
           runDisabledReason={runDisabledReason}

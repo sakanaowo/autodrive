@@ -93,13 +93,6 @@ export function clipLabel(clip: string): string {
   return m ? `${m[3]}/${m[2]}` : clip;
 }
 
-export function statusText(s: StepStatus): string {
-  if (s.how === "run") return `chạy ${s.date ?? ""}`.trim();
-  if (s.how === "reuse") return `dùng lại ${s.date ?? ""}${s.source ? `, từ ${s.source}` : ""}`.replace(" ,", ",").trim();
-  if (s.how === "skipped") return "bỏ qua";
-  return "chưa có";
-}
-
 export interface Segment { start_s: number; end_s: number; label: string }
 export interface KeyframeSource { kind: string; tag?: string; start_s?: number; end_s?: number; track_id?: number; side?: string; cls?: string }
 export interface Keyframe { t_s: number; status: string; sources: KeyframeSource[]; clamped_from_s?: number | null }

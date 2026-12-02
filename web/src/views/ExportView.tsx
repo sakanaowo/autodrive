@@ -7,17 +7,16 @@ type Pick = "all" | "n" | "ids";
 
 interface Props {
   runId: string;
-  initialPhase: 1 | 2;
+  phase: 1 | 2;
   revision?: number;
   jobBusy?: boolean;
   onExported?: () => void;
 }
 
 /** Pack the samples of a phase into a self-contained folder. */
-export default function ExportView({ runId, initialPhase, revision, jobBusy, onExported }: Props) {
+export default function ExportView({ runId, phase, revision, jobBusy, onExported }: Props) {
   const t = useT();
   const format = useDataFormatting();
-  const [phase, setPhase] = useState<0 | 1 | 2>(initialPhase);
   const [pick, setPick] = useState<Pick>("all");
   const [n, setN] = useState(4);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -29,7 +28,6 @@ export default function ExportView({ runId, initialPhase, revision, jobBusy, onE
   useEffect(() => {
     setList(null);
     setError(undefined);
-    if (phase === 0) return;
     let live = true;
     getSamples(runId, phase).then((samples) => {
       if (!live) return;
@@ -66,48 +64,31 @@ export default function ExportView({ runId, initialPhase, revision, jobBusy, onE
   return (
     <section className="view">
       <h3>{t("data.export.title")}</h3>
-      <p>{t("data.export.help", { dataset: "dataset.json", samples: "samples.jsonl", arrays: "arrays/" })}</p>
       <div className="actions">
-        <label>{t("data.export.phase")}{" "}
-          <select value={phase} disabled={busy} onChange={(event) => {
-            setPhase(Number(event.target.value) as 0 | 1 | 2);
-            setChecked(new Set());
-            setResult(null);
-          }}>
-            <option value={0}>0</option><option value={1}>1</option><option value={2}>2</option>
-          </select>
-        </label>
+        <label><input type="radio" name="sample_selection" checked={pick === "all"} onChange={() => setPick("all")} /> {t("data.export.all")}{list ? ` (${format(count, "count")})` : ""}</label>
+        <label><input type="radio" name="sample_selection" checked={pick === "n"} onChange={() => setPick("n")} /> {t("data.export.even")}{" "}
+          <input type="number" min={1} max={count || undefined} value={n} disabled={pick !== "n"}
+            onChange={(e) => setN(Number(e.target.value))} style={{ width: 70 }} /></label>
+        <label><input type="radio" name="sample_selection" checked={pick === "ids"} onChange={() => setPick("ids")} /> {t("data.export.manual")}{pick === "ids" ? ` (${format(checked.size, "count")})` : ""}</label>
       </div>
-      {phase === 0 && <p className="muted">{t("data.export.no_phase_zero")}</p>}
-      {phase !== 0 && (
-        <>
-          <div className="actions">
-            <label><input type="radio" name="sample_selection" checked={pick === "all"} onChange={() => setPick("all")} /> {t("data.export.all")}{list ? ` (${format(count, "count")})` : ""}</label>
-            <label><input type="radio" name="sample_selection" checked={pick === "n"} onChange={() => setPick("n")} /> {t("data.export.even")}{" "}
-              <input type="number" min={1} max={count || undefined} value={n} disabled={pick !== "n"}
-                onChange={(e) => setN(Number(e.target.value))} style={{ width: 70 }} /></label>
-            <label><input type="radio" name="sample_selection" checked={pick === "ids"} onChange={() => setPick("ids")} /> {t("data.export.manual")}{pick === "ids" ? ` (${format(checked.size, "count")})` : ""}</label>
-          </div>
-          {pick === "ids" && list && (
-            <table className="grid">
-              <thead><tr><th /><th>{t("data.clip")}</th><th>t0 (s)</th>{phase === 2 && <th>{t("data.export.source")}</th>}</tr></thead>
-              <tbody>
-                {list.items.map((it) => (
-                  <tr key={it.id}>
-                    <td><input type="checkbox" checked={checked.has(it.id)} onChange={() => toggle(it.id)} /></td>
-                    <td title={it.clip_id}>{clipLabel(it.clip_id)}</td>
-                    <td>{format(it.t0_s)}</td>
-                    {phase === 2 && <td>{it.cot_source ?? "–"}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <div className="actions"><button className="plain" type="button" disabled={!!disabledReason} title={disabledReason} onClick={run}>
-            {t(busy ? "data.export.in_progress" : "action.export")}
-          </button></div>
-        </>
+      {pick === "ids" && list && (
+        <table className="grid">
+          <thead><tr><th /><th>{t("data.clip")}</th><th>t0 (s)</th>{phase === 2 && <th>{t("data.export.source")}</th>}</tr></thead>
+          <tbody>
+            {list.items.map((it) => (
+              <tr key={it.id}>
+                <td><input type="checkbox" checked={checked.has(it.id)} onChange={() => toggle(it.id)} /></td>
+                <td title={it.clip_id}>{clipLabel(it.clip_id)}</td>
+                <td>{format(it.t0_s)}</td>
+                {phase === 2 && <td>{it.cot_source ?? "–"}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
+      <div className="actions"><button className="plain" type="button" disabled={!!disabledReason} title={disabledReason} onClick={run}>
+        {t(busy ? "data.export.in_progress" : "action.export")}
+      </button></div>
       {error && (error.status === 404
         ? <p className="muted">{t("data.export.no_samples", { phase, step: phase === 1 ? "P1.1" : "P2.5" })}</p>
         : <p className="error" role="alert">{t("data.export.error", { error: error.message })}</p>)}

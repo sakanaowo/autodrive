@@ -11,13 +11,14 @@ export function useReportFormatting() {
     number: new Intl.NumberFormat(lang, { maximumFractionDigits: 2 }),
     count: new Intl.NumberFormat(lang, { maximumFractionDigits: 0 }),
     ratio: new Intl.NumberFormat(lang, { style: "percent", minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    usd: new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    fixed: new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
   }), [lang]);
 
-  function formatValue(value: number | string, unit: ReportUnit | "ms" | "mps" | "deg") {
+  function formatValue(value: number | string, unit: ReportUnit | "ms" | "mps" | "deg" | "score") {
     if (typeof value === "string") return value || "—";
     if (unit === "count" || unit === "ratio") return formatters[unit].format(value);
-    const formatted = (unit === "usd" ? formatters.usd : formatters.number).format(value);
+    if (unit === "score") return formatters.fixed.format(value);
+    const formatted = (unit === "usd" ? formatters.fixed : formatters.number).format(value);
     return unit === "" ? formatted : t(`unit.${unit}`, { value: formatted });
   }
 

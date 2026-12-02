@@ -2,6 +2,7 @@ import type { NodeReport } from "../api";
 import { useTermText } from "../components/Term";
 import { useT } from "../i18n";
 import { PanelSource } from "./DefinitionPanel";
+import ReportError from "./ReportError";
 import { useReportFormatting } from "./reportFormatting";
 
 export default function OverviewTab({ nodeId, report }: { nodeId: string; report?: NodeReport }) {
@@ -9,6 +10,7 @@ export default function OverviewTab({ nodeId, report }: { nodeId: string; report
   const { formatValue, formatThreshold } = useReportFormatting();
   const withTerms = useTermText();
 
+  if (report?.error) return <ReportError error={report.error} />;
   if (!report?.available) return <p className="muted">{t("panel.no_result")}</p>;
 
   return (
@@ -18,7 +20,7 @@ export default function OverviewTab({ nodeId, report }: { nodeId: string; report
           {report.metrics.map(({ key, value, unit }, index) => (
             <div className="metric-card" key={`${key}:${index}`}>
               <dt>{withTerms(t(`metric.${nodeId}.${key}`))}</dt>
-              <dd>{formatValue(value, unit)}</dd>
+              <dd>{formatValue(value, nodeId === "P2.3" ? "score" : unit)}</dd>
             </div>
           ))}
         </dl>

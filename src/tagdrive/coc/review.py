@@ -88,7 +88,7 @@ def review_template(labels: list[tuple], existing: dict, reviewer: str | None = 
                     if not any(c == e.get("clip_id") and abs(round(float(e["t_s"]) * 1e6) - t) < MATCH_US
                                for c, t, *_ in labels)]
     body = {"reviewer": reviewer or existing.get("reviewer"), "labels": entries}
-    return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=120)
+    return header + yaml.safe_dump(body, sort_keys=False, allow_unicode=True, width=float("inf"))
 
 
 def labels_of(labels_dir: str | Path) -> list[tuple]:
@@ -182,7 +182,7 @@ def _splice(text: str, clip_id: str, t_us: int, fields: dict, new_entry: dict) -
         return None
 
     def render(entry: dict, indent: int) -> list[str]:
-        dumped = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=120)
+        dumped = yaml.safe_dump([entry], sort_keys=False, allow_unicode=True, width=float("inf"))
         return [" " * indent + ln for ln in dumped.splitlines(keepends=True)]
 
     if hits:

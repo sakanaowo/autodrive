@@ -27,7 +27,6 @@ export default function T3eView({ runId, clip, files, revision = 0, noResult, on
 
   return (
     <section className="view">
-      {noResult && <ViewStatus noResult />}
       {video ? (
         <figure className="data-media data-video">
           <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />

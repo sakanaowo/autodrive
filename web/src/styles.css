@@ -143,6 +143,12 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
   font-weight: 600;
   line-height: 1.15;
 }
+.pipeline-report-warning {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+}
 .pipeline-failed-checks {
   padding: 1px 5px;
   border: 1px solid currentColor;

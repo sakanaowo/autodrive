@@ -18,9 +18,10 @@ from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.data.loaders.image_folder import clip_date
 from tagdrive.prep.split import SPLITS
+from tagdrive.train.constants import PHASE1_LOSS_TOKENS
 from tagdrive.train.export import read_samples
 
-from .graph import DATA_NODES
+from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
 from .steps import BY_ID, REUSE, RUN
 
@@ -54,11 +55,6 @@ class StepReport(TypedDict):
 
 
 _OPERATORS = {"==": operator.eq, "<=": operator.le, ">=": operator.ge}
-_QUALITY_PARAMS = {
-    "nav_poor": ("pos_std_max_m", "heading_std_max_deg"),
-    "speed_mismatch": ("speed_diff_max_mps", "speed_mismatch_min_s"),
-    "camera_gap": ("camera_gap_factor",),
-}
 _LONG = "ego.long."
 _LAT = "ego.lat."
 _US_PER_S = 1_000_000
@@ -317,7 +313,7 @@ def _report_p1_2(run: Run) -> StepReport:
     if any(type(count) is not int or count < 0 for count in counts):
         raise ValueError("Token counts must be non-negative integers")
     return _report([_metric(key, count) for key, count in zip(_TOKEN_FIELDS, counts)],
-                   [_check("loss_tokens", summary["loss_tokens"], "count", threshold=130)])
+                   [_check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS)])
 
 
 def _completed_exports(run: Run, phase: int) -> Iterator[tuple[str, int, Path]]:
@@ -354,7 +350,7 @@ def _report_p2_1(run: Run, clips: list[str]) -> StepReport:
         rows = _read_json(run.step_dir("P2.1", clip) / "keyframes.json")
         if not isinstance(rows, list):
             raise ValueError("keyframes.json must contain a list")
-        statuses.update(row["status"] for row in rows)
+        statuses.update(row["status"].split(":", 1)[0] for row in rows)
     metrics = [_metric("keyframes", statuses.pop("ok", 0))]
     metrics.extend(_metric(f"dropped.{status}", count) for status, count in sorted(statuses.items()))
     return _report(metrics)
@@ -473,6 +469,19 @@ def step_report(run: Run, node_id: str, *, clips: list[str] | None = None) -> St
         return {**_unavailable(), "error": error}
 
 
+def _recorded_after_job(entry: object, job: dict) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    recorded_at = str(entry.get("recorded_at") or "")
+    started = str(job.get("started") or "")
+    if min(len(recorded_at), len(started)) <= 10:  # A date alone cannot order two events on the same day.
+        return False
+    try:
+        return dt.datetime.fromisoformat(recorded_at) > dt.datetime.fromisoformat(started)
+    except (TypeError, ValueError):
+        return False
+
+
 def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
                 clips: list[str] | None = None, report: StepReport | None = None) -> str:
     """Resolve a data node's status from parsed steps, clips and job states."""
@@ -485,10 +494,11 @@ def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
     )]
     if any(job.get("status") == "running" for job in matching_jobs):
         return "running"
-    # list_jobs puts the latest state write first when timestamps have only second precision.
+    # list_jobs puts the latest state write first when timestamps tie.
     latest = max(matching_jobs, key=lambda job: (str(job.get("started") or ""), str(job.get("ended") or "")),
                  default={})
-    if latest.get("status") == "failed":
+    entry = steps.get(node_id) if isinstance(steps, dict) else None
+    if latest.get("status") == "failed" and not _recorded_after_job(entry, latest):
         return "failed"
 
     if node_id == "raw":
@@ -514,6 +524,5 @@ def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
         if node_id == "T3e" and metrics.get("unlabeled_clips", 0) > 0:
             return "waiting_human"
 
-    entry = steps.get(node_id) if isinstance(steps, dict) else None
     how = entry.get("how") if isinstance(entry, dict) else None
     return how if how in (RUN, REUSE) else "not_run"

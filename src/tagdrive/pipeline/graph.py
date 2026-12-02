@@ -6,6 +6,7 @@ from tagdrive.coc.prompts import STAGES
 from tagdrive.pipeline.steps import API, HUMAN, MODES, STEPS
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.split import SPLITS
+from tagdrive.train.constants import PHASE1_LOSS_TOKENS
 
 LANES: tuple[str, ...] = ("phase0", "preprocess", "phase1", "phase2")
 DATA_NODES: tuple[str, ...] = (
@@ -30,8 +31,6 @@ _ACTION_LABELS = {
 }
 _EXPORT_METRICS = ("exports", "last_samples", "last_size_mb")
 _DECODE_METRICS = ("decode_err_median_m", "decode_err_max_m")
-# Phase1Collator supervises the future trajectory bins and the start/end markers.
-_PHASE1_LOSS_TOKENS = 128 + 2
 _METRICS = {
     "raw": ("clips", "dates", "vehicles"),
     "T1": ("clips", "valid_t0", "poor_intervals", "duration_s"),
@@ -44,7 +43,7 @@ _METRICS = {
     "P1.1": ("samples", "skipped.saturated_tokens", *_DECODE_METRICS),
     "P1.2": ("total_tokens", "image_tokens", "loss_tokens"),
     "E1": _EXPORT_METRICS,
-    "P2.1": ("keyframes", "dropped.outside_window"),
+    "P2.1": ("keyframes", "dropped.outside_window", "dropped.invalid_sample", "dropped.frames"),
     "P2.2": ("traces", "input_tokens", "output_tokens", "cost_usd"),
     "P2.3": tuple(f"stage{stage}.{key}" for stage, prompt in STAGES.items()
                   for key in sorted(prompt.EVAL_KEYS) if key.endswith("_score")),
@@ -68,7 +67,7 @@ def _checks_by_node() -> dict[str, list[dict]]:
                for key, params in _QUALITY_PARAMS.items()],
         "T2": [_check("coverage", "s")],
         "T4": [_check("no_empty_split", "count", ">=", 1)],
-        "P1.2": [_check("loss_tokens", "count", threshold=_PHASE1_LOSS_TOKENS)],
+        "P1.2": [_check("loss_tokens", "count", threshold=PHASE1_LOSS_TOKENS)],
     }
 
 

@@ -26,6 +26,18 @@ def setup(tmp_path):
     return labels_dir, review
 
 
+@pytest.mark.parametrize("existing", [True, False], ids=["splice", "new-file"])
+def test_save_review_entry_keeps_long_note_on_one_line(setup, existing):
+    labels_dir, review = setup
+    if not existing:
+        review = review.with_name("new_review.yaml")
+    note = ("The front camera shows the nearby vehicle slowing before entering the lane. " * 3).strip()
+    save_review_entry(review, labels_dir, CLIP, 5_000_000, "ok", note, "", None)
+
+    assert f"  note: {note}" in review.read_text(encoding="utf-8").splitlines()
+    assert review_for(load_review(review), CLIP, 5_000_000)["note"] == note
+
+
 def test_save_review_entry_changes_only_that_entry(setup):
     labels_dir, review = setup
     saved = save_review_entry(review, labels_dir, CLIP, 5_000_000, "wrong", "bad turn", "fixed", "web")

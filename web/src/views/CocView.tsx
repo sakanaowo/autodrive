@@ -126,7 +126,7 @@ export function ScoreTable({ item }: { item: CocItem }) {
                 {scores.map(([name, value]) => {
                   const key = `data.coc_score.${name}`;
                   const label = t(key);
-                  const score = typeof value === "boolean" ? t(value ? "data.yes" : "data.no") : format(value);
+                  const score = typeof value === "boolean" ? t(value ? "data.yes" : "data.no") : format(value, "score");
                   return <tr key={name}><th>{label === key ? name : label}</th><td className="mono">{score}</td></tr>;
                 })}
               </tbody></table>
