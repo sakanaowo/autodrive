@@ -1,0 +1,57 @@
+from fastapi.testclient import TestClient
+
+from tagdrive.pipeline.graph import DATA_NODES, TRAINING, pipeline_graph
+from tagdrive.server.app import create_app
+
+
+def test_nodes_and_lanes():
+    graph = pipeline_graph()
+    assert graph["lanes"] == [
+        {"id": "phase0"}, {"id": "preprocess"}, {"id": "phase1"}, {"id": "phase2"},
+    ]
+    assert graph["sinks"] == [{"lane": "phase1"}, {"lane": "phase2"}]
+    assert [node["id"] for node in graph["nodes"]] == list(DATA_NODES)
+    assert {node["id"]: node["lane"] for node in graph["nodes"]} == {
+        "raw": "preprocess", "T1": "preprocess", "T2": "preprocess", "T3": "preprocess",
+        "T3e": "preprocess", "T4": "preprocess", "P1.1": "phase1", "P1.2": "phase1",
+        "E1": "phase1", "P2.1": "phase2", "P2.2": "phase2", "P2.3": "phase2",
+        "P2.4": "phase2", "P2.5": "phase2", "E2": "phase2",
+    }
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    kinds = {"raw": "source", "E1": "export", "E2": "export"}
+    costs = {"P2.2": "api", "P2.3": "api", "T3e": "human", "P2.4": "human"}
+    for node_id, node in nodes.items():
+        assert set(node) == {"id", "lane", "kind", "cost", "per_clip", "modes"}
+        assert node["kind"] == kinds.get(node_id, "step")
+        assert node["cost"] == costs.get(node_id, "")
+    assert nodes["T4"]["modes"] == ["full"]
+
+
+def test_edges():
+    graph = pipeline_graph()
+    assert {(edge["source"], edge["target"]) for edge in graph["edges"]} == {
+        ("raw", "T1"), ("raw", "T3"),
+        ("T1", "T2"), ("T1", "T4"), ("T1", "P1.1"), ("T1", "P2.1"),
+        ("T1", "P2.2"), ("T1", "P2.3"), ("T1", "P2.5"),
+        ("T2", "P2.1"), ("T2", "P2.2"),
+        ("T3", "T3e"), ("T3", "P2.1"),
+        ("T4", "P1.1"), ("T4", "P2.5"),
+        ("P1.1", "P1.2"), ("P1.1", "E1"), ("P2.1", "P2.2"),
+        ("P2.2", "P2.3"), ("P2.2", "P2.4"), ("P2.2", "P2.5"),
+        ("P2.4", "P2.5"), ("P2.5", "E2"),
+    }
+
+
+def test_no_training():
+    graph = pipeline_graph()
+    assert TRAINING.isdisjoint(node["id"] for node in graph["nodes"])
+    assert TRAINING.isdisjoint(endpoint for edge in graph["edges"] for endpoint in edge.values())
+
+
+def test_get_pipeline(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    response = client.get("/api/pipeline")
+
+    assert response.status_code == 200
+    assert len(response.json()["nodes"]) == 15
+    assert response.json() == pipeline_graph()

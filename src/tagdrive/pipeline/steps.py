@@ -133,7 +133,7 @@ STEPS: tuple[Step, ...] = (
         "VLM (`gpt-6.1-terra`) viết Chain of Causation có cấu trúc: quyết định lái + thành phần quan trọng",
         ("keyframe P2.1", "16 ảnh `CAM_P_F` (2 Hz)", "meta-action dạng chữ", "prompt CoC có cấu trúc"),
         ("<clip>/cot_<t>.yaml", "usage.jsonl", "run.yaml"),
-        view=("*/cot_*.yaml", "run.yaml"), needs=("P2.1",), cost=API,
+        view=("*/cot_*.yaml", "run.yaml"), needs=("T1", "T2", "P2.1"), cost=API,
     ),
     Step(
         "P2.3", "phase2", "03_vlm_validation", "VLM tự kiểm tra",
@@ -141,7 +141,7 @@ STEPS: tuple[Step, ...] = (
         ("câu CoC của P2.2", "cùng bộ ảnh"),
         ("coc_eval_stage1_evidence.json(l)", "coc_eval_stage2_behavior.json(l)", "coc_eval_stage3_causal.json(l)",
          "usage.jsonl"),
-        view=("coc_eval_stage*.json",), needs=("P2.2",), cost=API,
+        view=("coc_eval_stage*.json",), needs=("T1", "P2.2"), cost=API,
     ),
     Step(
         "P2.4", "phase2", "04_human_review", "Người duyệt",
@@ -155,7 +155,7 @@ STEPS: tuple[Step, ...] = (
         "chọn câu train (câu người sửa > câu VLM được duyệt `ok`), ghép với trường của mẫu lái",
         ("câu CoC P2.2", "kết quả duyệt P2.4", "clip chuẩn T1"),
         ("samples.jsonl", "arrays/", "dataset.json", "checks.json", "pack/ (smoke)"),
-        view=("checks.json",), needs=("T1", "P2.2", "P2.4"),
+        view=("checks.json",), needs=("T1", "T4", "P2.2", "P2.4"),
     ),
     Step(
         "P2.6", "phase2", "06_train", "Train phase 2",

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from . import clips, coc, export, jobs, labels, media, runs, samples, video
+from . import clips, coc, export, jobs, labels, media, pipeline, runs, samples, video
 
 
 def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
@@ -26,6 +26,7 @@ def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     app.include_router(labels.router)
     app.include_router(jobs.router)
     app.include_router(export.router)
+    app.include_router(pipeline.router)
     if static_dir is not None and (Path(static_dir) / "index.html").is_file():
         _add_spa(app, Path(static_dir).resolve())
     return app
