@@ -65,9 +65,8 @@ Each script's docstring lists its steps and options (`--clips`, `--overwrite`, `
 
 ## Web
 
-A local web app to load clips, run the cheap steps, look at every step's real data (video, timeline, 8 cameras,
-trajectories, CoC frames), review CoC sentences, label cut-in segments and export sample packs. It listens on
-127.0.0.1 only and has no login.
+The web app listens on `127.0.0.1`. See [Handoff to the mentor](#handoff-to-the-mentor) for the dependencies
+needed to run the pipeline steps.
 
 ```bash
 # http://127.0.0.1:8000
@@ -75,29 +74,44 @@ python scripts/serve_web.py
 python scripts/serve_web.py --data /path/to/data --port 8765
 ```
 
-- Data root: `--data`, else `$TAGDRIVE_DATA`, else `VF/data` (`tagdrive.pipeline.default_data_root()`).
-- Node is **not needed** to run: the frontend is prebuilt in `src/tagdrive/server/static/` and loads nothing from a
-  CDN, so it works offline. Node is only for developing `web/` (`npm --prefix web ci`, then `npm --prefix web run build`).
-- System dependency **ffmpeg with libx264**. Pipeline videos are MPEG-4 Part 2, which browsers cannot play, so the web
-  transcodes them to H.264 on demand into `<run>/.web/cache/video/`. Without ffmpeg the video slots show
-  "Cần cài ffmpeg để xem video" and the rest still works (`pacman -S ffmpeg`, `apt install ffmpeg`, `brew install ffmpeg`).
-- The OpenAI key is the mentor's own: export `OPENAI_API_KEY` or put it in `tagdrive/.env` (git-ignored). The paid
-  steps P2.2 and P2.3 run only after the page has shown the cost estimate for that run and the user has confirmed it
-  (calls use `store=False`). Without a key the other steps still work.
-- Training steps (P1.3, P1.4, P1.5, P2.6, P2.7) are not in the web; run them with the scripts (see "Training").
+- Choose **Pipeline definition** (Định nghĩa pipeline) in the **Run** selector to see the pipeline and its
+  dependencies. Click a node to see the step's purpose, inputs, outputs and checks.
+- Select a run ID to see status colours and failed-check counts on the same canvas. Click a node to open its
+  panel and use the action button at the top.
+  - **Overview** (Tổng quan) shows metrics, thresholds and **Pass** (Đạt) or **Fail** (Không đạt) for available checks.
+  - **Data** (Dữ liệu) shows clips, images, timelines or samples, depending on the step. Review CoC in P2.4,
+    label cut-in segments in T3e and use **Export** (Xuất) in E1 or E2 to select samples and see the Phase 1 or
+    Phase 2 pack path.
+  - **Technical** (Kỹ thuật) shows output files grouped by type, parameters and the log from the latest job.
+- Click **New run** (Run mới) and tick the clips to include under **Raw clips** (Clip dữ liệu thô). To add a clip,
+  enter its absolute path under **Add clip folder** (Thêm thư mục clip) and click **Check and add** (Kiểm tra và thêm).
+  The web checks for 8 `CAMERA/CAM_P_*` folders, a NAV CSV in `OTHERS/` and calibration that covers the recording
+  date before creating a symlink in `data/raw/`. Choose `smoke` to try the pipeline on a small sample set or `full`
+  to include the T4 split. Click **Create run** (Tạo run), then follow the dependency arrows on the canvas.
+- Use **VI / EN** in the top bar to switch languages. The browser remembers your choice and defaults to Vietnamese.
+  Hover over terms with dotted underlines for definitions.
 
-What the web writes (everything else is read-only):
+- The data root comes from `--data`, then `$TAGDRIVE_DATA`, then `VF/data` (`tagdrive.pipeline.default_data_root()`).
+- The prebuilt frontend in `src/tagdrive/server/static/` runs offline. Node is only needed to develop `web/`
+  (`npm --prefix web ci`, then `npm --prefix web run build`).
+- Install **ffmpeg with libx264** (`pacman -S ffmpeg`, `apt install ffmpeg` or `brew install ffmpeg`) to watch video.
+  The web transcodes MPEG-4 Part 2 video to H.264 on demand and caches it in `<run>/.web/cache/video/`.
+- Use the mentor's own OpenAI key. Export `OPENAI_API_KEY` or put it in `tagdrive/.env` (git-ignored). In P2.2 or
+  P2.3, click **Estimate cost** (Ước tính chi phí), check the run total and confirm with **Call API ({cost})**
+  (Gọi API ({cost})), where `{cost}` is the displayed total. This runs both P2.2 and P2.3 (`store=False`). Other
+  steps still work without a key.
+- Run P1.3, P1.4, P1.5, P2.6 and P2.7 with the scripts under [Training](#training).
 
-- `phase2/04_human_review/review.yaml` (P2.4): one entry per save, the other entries are left as they are. Before
-  each save the old file is copied to `04_human_review/.history/review_<time>.yaml` (nothing in the pipeline reads
-  that folder, and code never deletes the copies). A save is refused (409) while a job runs.
-- `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` (T3e): the label list of one clip. Before each save
-  the old file is copied to `human_labels/.history/<clip>_<time>.yaml` (comments inside the file body are not kept in
-  the new file; they stay in `.history/`). Re-run T3e afterwards to get TP / FP / FN.
-- `data/exports/`: sample packs from the "Xuất mẫu" page.
-- `<run>/.web/`: caches (video, frames) and job state. It can be deleted any time.
+**Review files, sample packs and caches**
 
-The two human-owned files are written to a temp file and moved with `os.replace`.
+- `phase2/04_human_review/review.yaml` stores P2.4 reviews. The web saves one entry at a time and backs up the file
+  to `04_human_review/.history/review_<time>.yaml` before each save. Saves return 409 while a job is running.
+- `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` stores cut-in labels per clip. Before each save the
+  web backs up the file, including comments, to `human_labels/.history/<clip>_<time>.yaml`. Re-run T3e to update
+  TP / FP / FN.
+- `data/exports/` holds the sample packs from E1 and E2. `<run>/.web/` holds video and frame caches and job state.
+
+The web saves both human-owned files via a temporary file and `os.replace`.
 
 ## Handoff to the mentor
 
@@ -135,14 +149,14 @@ Calibration is shared per vehicle and split into periods by date: `Calibration_p
 holds `periods` with `[valid_from, valid_to)`. VF6_01 has one period, `2026-02-28_2026-03-19` (`valid_from`
 2026-02-28, `valid_to` 2026-03-20 exclusive, so 28/02 to 19/03 inclusive). The date comes from the clip folder name
 (`YYYYMMDD_...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
-`no extrinsics period covers <date>` and write no clip output. The "Thêm clip" page checks this before it accepts a clip.
+`no extrinsics period covers <date>` and write no clip output. The **Add clip folder** section of **New run** checks
+this before accepting the clip.
 
 ### Adding a clip
 
-Open "Thêm clip" and give the absolute path of a raw clip folder. The page checks it (8 folders `CAMERA/CAM_P_*`, a NAV
-csv in `OTHERS/`, calibration files that cover the clip's date) and then symlinks it into `data/raw/` (Linux / macOS;
-Windows needs another way). The clip is not copied. Then create a run (`<YYYY-MM-DD>_<full|smoke>`) and run the cheap
-steps from the web, or with the scripts above.
+Follow **New run** under [Web](#web). On Linux and macOS the symlink in `data/raw/` points to the original clip folder.
+On Windows, use another way to make the clip available under `data/raw/`. Then create a run
+(`<YYYY-MM-DD>_<full|smoke>[_b..]`) and run the data steps from the web or with the scripts above.
 
 ### Training
 
