@@ -6,6 +6,7 @@ import os
 import logging
 from pathlib import Path
 
+import yaml
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
@@ -13,7 +14,7 @@ from tagdrive.pipeline import Run
 from tagdrive.pipeline.graph import DATA_NODES, TRAINING
 from tagdrive.pipeline.report import node_status, step_report
 from tagdrive.pipeline.run import parse_run_id
-from tagdrive.pipeline.steps import BLOCKS, STEPS, step
+from tagdrive.pipeline.steps import BLOCKS, MODES, STEPS, step
 
 from .jobs import list_jobs
 from .paths import get_run, safe_join
@@ -74,17 +75,30 @@ def run_detail(request: Request, run_id: str) -> dict:
 @router.get("/{run_id}/report")
 def run_report(request: Request, run_id: str) -> dict:
     run = get_run(request, run_id)
-    rec = run.record
+    try:
+        rec = run.record
+    except (yaml.YAMLError, OSError, ValueError, TypeError, AttributeError) as exc:
+        log.warning("Cannot read run record for %s: %s", run_id, exc)
+        rec = {}
+    if not isinstance(rec, dict):
+        rec = {}
+
+    mode = rec.get("mode")
+    if mode not in MODES:
+        mode = run.mode
+    clips = rec.get("clips")  # Run.clips derives from this same record.
+    clips = [clip for clip in clips if isinstance(clip, str)] if isinstance(clips, list) else []
+    steps = rec.get("steps")
     jobs = list_jobs(run.path)
     nodes = {}
     for node_id in DATA_NODES:
-        report = step_report(run, node_id)
+        report = step_report(run, node_id, clips=clips)
         nodes[node_id] = {
-            "status": node_status(run, node_id, jobs, report=report),
+            "status": node_status(run, node_id, jobs, steps, clips=clips, report=report),
             "failed_checks": sum(not check["passed"] for check in report["checks"]),
             **report,
         }
-    return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "nodes": nodes}
+    return {"run_id": run_id, "mode": mode, "clips": clips, "nodes": nodes}
 
 
 @router.get("/{run_id}/steps/{step_id}/files")

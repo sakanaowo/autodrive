@@ -101,34 +101,33 @@ def _jsonl_rows(path: Path) -> Iterator[dict]:
 
 def _raw_clip_details(run: Run, clip: str) -> tuple[dt.date | None, str | None]:
     try:
+        day = clip_date(Path(clip))
+    except ValueError:
+        day = None
+
+    try:
         meta = _read_json(run.step_dir("T1", clip) / "meta.json")
     except (OSError, ValueError, RecursionError):
         meta = None  # A damaged T1 artifact still leaves the raw folder name available.
 
-    day = vehicle = None
+    vehicle = None
     if isinstance(meta, dict):
         origin = meta.get("t_origin_epoch_ns")
-        if type(origin) is int:
+        if day is None and type(origin) is int:
             try:
-                day = dt.datetime.fromtimestamp(origin // _NS_PER_S, tz=dt.timezone.utc).date()
+                day = dt.date.fromtimestamp(origin // _NS_PER_S)
             except (OverflowError, OSError, ValueError):
                 pass
         name = meta.get("vehicle")
         if isinstance(name, str) and name.strip():
             vehicle = name.strip()
 
-    if day is None:
-        try:
-            day = clip_date(Path(clip))
-        except ValueError:
-            pass
     if vehicle is None and (match := _CLIP_VEHICLE.match(clip)):
         vehicle = match[1]
     return day, vehicle
 
 
-def _report_raw(run: Run) -> StepReport:
-    clips = run.clips
+def _report_raw(run: Run, clips: list[str]) -> StepReport:
     dates, vehicles = set(), set()
     for clip in clips:
         day, vehicle = _raw_clip_details(run, clip)
@@ -140,8 +139,7 @@ def _report_raw(run: Run) -> StepReport:
                     _metric("vehicles", ", ".join(sorted(vehicles)), "")])
 
 
-def _report_t1(run: Run) -> StepReport:
-    clips = run.clips
+def _report_t1(run: Run, clips: list[str]) -> StepReport:
     if not clips:
         return _unavailable()
 
@@ -179,8 +177,7 @@ def _covered_us(intervals: list[tuple[int, int]]) -> int:
     return covered
 
 
-def _report_t2(run: Run) -> StepReport:
-    clips = run.clips
+def _report_t2(run: Run, clips: list[str]) -> StepReport:
     if not clips:
         return _unavailable()
 
@@ -217,8 +214,7 @@ def _report_t2(run: Run) -> StepReport:
     return _report(metrics, [_check("coverage", gap_us / _US_PER_S, "s")])
 
 
-def _report_t3(run: Run) -> StepReport:
-    clips = run.clips
+def _report_t3(run: Run, clips: list[str]) -> StepReport:
     if not clips:
         return _unavailable()
 
@@ -349,8 +345,7 @@ def _report_exports(run: Run, phase: int) -> StepReport:
                     _metric("last_size_mb", size / _BYTES_PER_MB, "mb")])
 
 
-def _report_p2_1(run: Run) -> StepReport:
-    clips = run.clips
+def _report_p2_1(run: Run, clips: list[str]) -> StepReport:
     if not clips:
         return _unavailable()
 
@@ -445,21 +440,26 @@ def _report_p2_5(run: Run) -> StepReport:
     return _report(metrics)
 
 
+_CLIP_REPORTERS: dict[str, Callable[[Run, list[str]], StepReport]] = {
+    "raw": _report_raw, "T1": _report_t1, "T2": _report_t2, "T3": _report_t3, "P2.1": _report_p2_1,
+}
 _REPORTERS: dict[str, Callable[[Run], StepReport]] = {
-    "raw": _report_raw, "T1": _report_t1, "T2": _report_t2, "T3": _report_t3, "T3e": _report_t3e, "T4": _report_t4,
+    "T3e": _report_t3e, "T4": _report_t4,
     "P1.1": _report_p1_1, "P1.2": _report_p1_2, "E1": partial(_report_exports, phase=1),
-    "P2.1": _report_p2_1, "P2.2": _report_p2_2, "P2.3": _report_p2_3, "P2.4": _report_p2_4, "P2.5": _report_p2_5,
+    "P2.2": _report_p2_2, "P2.3": _report_p2_3, "P2.4": _report_p2_4, "P2.5": _report_p2_5,
     "E2": partial(_report_exports, phase=2),
 }
 
 
-def step_report(run: Run, node_id: str) -> StepReport:
+def step_report(run: Run, node_id: str, *, clips: list[str] | None = None) -> StepReport:
     """Report metrics and checks, or return an error summary for unreadable artifacts."""
-    report = _REPORTERS.get(node_id)
-    if report is None:
-        return _unavailable()
     try:
-        result = report(run)
+        if clip_report := _CLIP_REPORTERS.get(node_id):
+            result = clip_report(run, run.clips if clips is None else clips)
+        elif report := _REPORTERS.get(node_id):
+            result = report(run)
+        else:
+            return _unavailable()
         # Validate finite numbers and UTF-8 before combining reports in the HTTP response.
         json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
         return result
@@ -473,8 +473,9 @@ def step_report(run: Run, node_id: str) -> StepReport:
         return {**_unavailable(), "error": error}
 
 
-def node_status(run: Run, node_id: str, jobs: list[dict], *, report: StepReport | None = None) -> str:
-    """Resolve a data node's status, reusing its report when the caller already has it."""
+def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
+                clips: list[str] | None = None, report: StepReport | None = None) -> str:
+    """Resolve a data node's status from parsed steps, clips and job states."""
     if node_id not in DATA_NODES or (node_id in BY_ID and not run.in_mode(node_id)):
         return "n_a"
 
@@ -491,7 +492,7 @@ def node_status(run: Run, node_id: str, jobs: list[dict], *, report: StepReport 
         return "failed"
 
     if node_id == "raw":
-        return RUN if run.clips else "not_run"
+        return RUN if clips else "not_run"
     if node_id in ("E1", "E2"):
         report = step_report(run, node_id) if report is None else report
         if report["available"]:
@@ -513,6 +514,6 @@ def node_status(run: Run, node_id: str, jobs: list[dict], *, report: StepReport 
         if node_id == "T3e" and metrics.get("unlabeled_clips", 0) > 0:
             return "waiting_human"
 
-    entry = (run.record.get("steps") or {}).get(node_id)
+    entry = steps.get(node_id) if isinstance(steps, dict) else None
     how = entry.get("how") if isinstance(entry, dict) else None
     return how if how in (RUN, REUSE) else "not_run"

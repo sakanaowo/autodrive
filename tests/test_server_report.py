@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import os
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,21 +52,22 @@ def _job(run, second, status, steps, *, pid=None, suffix="abcdef"):
 
 def test_status_priority(run):
     run.record_step("T1", "run")
+    steps = run.record["steps"]
     _job(run, 2, "failed", ["t1"])
     _job(run, 1, "done", ["T1"])
     _job(run, 3, "done", ["t2"])
-    assert node_status(run, "T1", list_jobs(run.path)) == "failed"
+    assert node_status(run, "T1", list_jobs(run.path), steps) == "failed"
 
     _job(run, 4, "done", ["t1"])
-    assert node_status(run, "T1", list_jobs(run.path)) == "run"
+    assert node_status(run, "T1", list_jobs(run.path), steps) == "run"
 
     _job(run, 6, "failed", ["t1"])
     _job(run, 5, "running", ["t1"], pid=os.getpid())
-    assert node_status(run, "T1", list_jobs(run.path)) == "running"
+    assert node_status(run, "T1", list_jobs(run.path), steps) == "running"
 
 
 def test_smoke_t4_na(run):
-    assert node_status(run, "T4", [{"steps": ["t4"], "status": "running"}]) == "n_a"
+    assert node_status(run, "T4", [{"steps": ["t4"], "status": "running"}], {}) == "n_a"
 
 
 def test_latest_job_breaks_timestamp_ties_by_write_time(run):
@@ -74,39 +76,49 @@ def test_latest_job_breaks_timestamp_ties_by_write_time(run):
     latest = _job(run, 1, "done", ["t1"], suffix="123abc")
     modified = first.stat().st_mtime_ns
     os.utime(latest, ns=(modified, modified + 1_000_000))
-    assert node_status(run, "T1", list_jobs(run.path)) == "run"
+    assert node_status(run, "T1", list_jobs(run.path), run.record["steps"]) == "run"
 
 
 def test_waiting_human_p2_4(run):
     run.record_step("P2.4", "reuse", source="old_run")
+    steps = run.record["steps"]
     _write(run.step_dir("P2.2") / CLIP / "cot_1000000.yaml",
            "event_start_timestamp: 1000000\nfinal_content:\n  ego_behavior_schema:\n"
            "    effect_on_ego_behavior: A sentence\n")
-    assert node_status(run, "P2.4", []) == "waiting_human"
-    assert node_status(run, "P2.4", [{"steps": ["p2.4"], "status": "failed"}]) == "failed"
+    assert node_status(run, "P2.4", [], steps) == "waiting_human"
+    assert node_status(run, "P2.4", [{"steps": ["p2.4"], "status": "failed"}], steps) == "failed"
 
     _write(run.step_dir("P2.4") / "review.yaml",
            f"labels:\n- clip_id: {CLIP}\n  t_s: 1\n  verdict: ok\n")
-    assert node_status(run, "P2.4", []) == "reuse"
+    assert node_status(run, "P2.4", [], steps) == "reuse"
 
 
 def test_waiting_human_t3e(run):
     path = run.step_dir("T3e") / "results.json"
     _json(path, {"total": {}, "unlabeled": [CLIP]})
-    assert node_status(run, "T3e", []) == "waiting_human"
+    assert node_status(run, "T3e", [], {}) == "waiting_human"
     _json(path, {"total": {}, "unlabeled": []})
-    assert node_status(run, "T3e", []) == "not_run"
+    assert node_status(run, "T3e", [], {}) == "not_run"
 
 
-def test_report_route(run):
+def test_report_route(run, monkeypatch):
     _job(run, 1, "failed", ["t1"])
     _job(run, 2, "running", ["t2"], pid=os.getpid())
     run.record_step("T1", "run")
     run.record_step("T3", "reuse", source="old_run")
     _json(run.step_dir("P1.2") / "sample_summary.json",
           {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 129})
+    read_record = Run.record.fget
+    record_reads = []
+
+    def counted_record(request_run):
+        record_reads.append(request_run.run_id)
+        return read_record(request_run)
+
+    monkeypatch.setattr(Run, "record", property(counted_record))
     response = TestClient(create_app(run.data_root)).get(REPORT_URL)
     assert response.status_code == 200
+    assert record_reads == [RUN_ID]
     body = response.json()
     assert {key: body[key] for key in ("run_id", "mode", "clips")} == {
         "run_id": RUN_ID, "mode": "smoke", "clips": [CLIP],
@@ -126,6 +138,38 @@ def test_report_unknown_run_404(run, run_id):
     response = TestClient(create_app(run.data_root)).get(f"/api/runs/{run_id}/report")
     assert response.status_code == 404
     assert response.json() == {"detail": "run not found"}
+
+
+@pytest.mark.parametrize(("content", "clips"), [
+    pytest.param("steps: [", [], id="invalid-yaml"),
+    pytest.param("- T1", [], id="record-is-list"),
+    pytest.param("{}", [], id="missing-fields"),
+    pytest.param(f"mode: smoke\nclips: [{CLIP}]\nsteps: [T1]", [CLIP], id="steps-is-list"),
+])
+def test_report_tolerates_invalid_run_record(run, content, clips):
+    _write(run.yaml_path, content)
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["mode"] == "smoke"
+    assert body["clips"] == clips
+    assert len(body["nodes"]) == 15 and set(body["nodes"]) == set(DATA_NODES)
+    assert body["nodes"]["T1"]["status"] == "not_run"
+    assert body["nodes"]["T4"]["status"] == "n_a"
+    assert body["nodes"]["raw"]["status"] == ("run" if clips else "not_run")
+    assert body["nodes"]["raw"]["metrics"][0] == {"key": "clips", "unit": "count", "value": len(clips)}
+
+
+def test_report_ignores_job_without_steps(run):
+    path = _job(run, 1, "failed", ["t1"])
+    job = json.loads(path.read_text(encoding="utf-8"))
+    del job["steps"]
+    _json(path, job)
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    nodes = response.json()["nodes"]
+    assert len(nodes) == 15 and set(nodes) == set(DATA_NODES)
+    assert nodes["T1"]["status"] == "not_run"
 
 
 def test_report_marks_dead_job_failed(run):
@@ -175,21 +219,32 @@ def test_report_source_and_exports(tmp_path):
     assert nodes["E2"]["status"] == "run" and nodes["E2"]["available"] is True
 
 
-def test_raw_dates_and_vehicles(tmp_path):
+def test_raw_dates_and_vehicles(tmp_path, monkeypatch):
     with_meta = "20260301_1400_VF6_02_copy"
     with_partial_meta = "20260303_1010_VF6_01_copy"
     with_corrupt_meta = "20260228_1251_VF6_01_copy"
-    run = _run(tmp_path, clips=(CLIP, with_meta, with_partial_meta, with_corrupt_meta))
-    timestamp = dt.datetime(2026, 2, 28, 23, 59, 59, tzinfo=dt.timezone.utc)
+    undated = "undated_clip"
+    run = _run(tmp_path, clips=(CLIP, with_meta, with_partial_meta, with_corrupt_meta, undated))
+    timestamp = dt.datetime(2026, 3, 3, 23, 59, 59, tzinfo=dt.timezone.utc)
     _json(run.step_dir("T1", with_meta) / "meta.json", {
-        "vehicle": "VF6_01", "t_origin_epoch_ns": int(timestamp.timestamp()) * 10**9 + 999_999_999,
+        "vehicle": "VF6_01", "t_origin_epoch_ns": int(timestamp.timestamp()) * 10**9,
+    })
+    _json(run.step_dir("T1", undated) / "meta.json", {
+        "vehicle": "VF6_01", "t_origin_epoch_ns": int(timestamp.replace(day=4).timestamp()) * 10**9,
     })
     _json(run.step_dir("T1", with_partial_meta) / "meta.json", {"vehicle": "VF6_01"})
     _write(run.step_dir("T1", with_corrupt_meta) / "meta.json", "{")
-    response = TestClient(create_app(tmp_path)).get(REPORT_URL)
+    try:
+        with monkeypatch.context() as env:
+            env.setenv("TZ", "ICT-7")
+            time.tzset()
+            response = TestClient(create_app(tmp_path)).get(REPORT_URL)
+    finally:
+        time.tzset()
     assert response.status_code == 200
     raw = response.json()["nodes"]["raw"]
     assert raw["available"] is True
     assert {m["key"]: (m["value"], m["unit"]) for m in raw["metrics"]} == {
-        "clips": (4, "count"), "dates": ("2026-02-28, 2026-03-03", ""), "vehicles": ("VF6_01", ""),
+        "clips": (5, "count"), "dates": ("2026-02-28, 2026-03-01, 2026-03-03, 2026-03-05", ""),
+        "vehicles": ("VF6_01", ""),
     }
