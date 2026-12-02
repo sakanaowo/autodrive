@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import operator
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import fmean
-from typing import Callable, Iterator, Literal, TypedDict
+from typing import Callable, Iterator, Literal, NotRequired, TypedDict
+
+import yaml
 
 from tagdrive.prep.split import SPLITS
 
 from .run import Run
+
+log = logging.getLogger(__name__)
 
 Unit = Literal["", "s", "m", "usd", "count", "ratio"]
 Op = Literal["==", "<=", ">="]
@@ -38,6 +43,7 @@ class StepReport(TypedDict):
     available: bool
     metrics: list[Metric]
     checks: list[Check]
+    error: NotRequired[str]
 
 
 _OPERATORS = {"==": operator.eq, "<=": operator.le, ">=": operator.ge}
@@ -91,23 +97,24 @@ def _report_t1(run: Run) -> StepReport:
 
     duration_us = valid_t0 = 0
     intervals = Counter()
-    thresholds = None
+    check_params = None
     for clip in clips:
         out = run.step_dir("T1", clip)
         duration_us += _read_json(out / "meta.json")["duration_us"]
         valid_t0 += _read_json(out / "checks/checks.json")["valid_t0"]["all_cameras"]
         quality = _read_json(out / "quality.json")
         intervals.update(row["kind"] for row in quality["intervals"])
-        if thresholds is None:
+        thresholds = quality["thresholds"]
+        params = {kind: {key: thresholds[key] for key in keys} for kind, keys in _QUALITY_PARAMS.items()}
+        if check_params is None:
             # T1 uses a single prep configuration for all clips in a run.
-            thresholds = quality["thresholds"]
+            check_params = params
 
     return _report([
         _metric("clips", len(clips)), _metric("valid_t0", valid_t0),
         _metric("poor_intervals", intervals.total()), _metric("duration_s", duration_us / _US_PER_S, "s"),
     ], [
-        _check(kind, intervals[kind], "count", params={key: thresholds[key] for key in keys})
-        for kind, keys in _QUALITY_PARAMS.items()
+        _check(kind, intervals[kind], "count", params=params) for kind, params in check_params.items()
     ])
 
 
@@ -174,7 +181,10 @@ def _report_t3(run: Run) -> StepReport:
                 tags += 1
                 duration_s += row["end_s"] - row["start_s"]
         with (out / "tracks.csv").open(encoding="utf-8", newline="") as stream:
-            tracks += len({row["id"] for row in csv.DictReader(stream) if row["id"]})
+            rows = csv.DictReader(stream, strict=True)
+            if "id" not in (rows.fieldnames or []):
+                raise ValueError("tracks.csv is missing the 'id' column")
+            tracks += len({row["id"] for row in rows if row["id"]})
     return _report([_metric("cut_in_tags", tags), _metric("tracks", tracks),
                     _metric("cut_in_duration_s", duration_s, "s")])
 
@@ -204,7 +214,7 @@ def _report_t4(run: Run) -> StepReport:
         return _unavailable()
 
     assignments = _read_json(run.step_dir("T4") / "split.json")["clips"]
-    # P1.1 records the actual per-clip sample counts after filtering.
+    # Report zero samples until P1.1 writes its actual per-clip counts after filtering.
     try:
         sampled_clips = _read_json(run.step_dir("P1.1") / "dataset.json")["clips"]
     except FileNotFoundError:
@@ -229,7 +239,7 @@ _REPORTERS: dict[str, Callable[[Run], StepReport]] = {
 
 
 def step_report(run: Run, node_id: str) -> StepReport:
-    """Report a node only when the artifacts it needs are available."""
+    """Report metrics and checks, or return an error summary for unreadable artifacts."""
     report = _REPORTERS.get(node_id)
     if report is None:
         return _unavailable()
@@ -237,3 +247,9 @@ def step_report(run: Run, node_id: str) -> StepReport:
         return report(run)
     except FileNotFoundError:
         return _unavailable()
+    except (ValueError, KeyError, TypeError, OSError, AttributeError, OverflowError, csv.Error, yaml.YAMLError) as exc:
+        lines = str(exc).splitlines()
+        detail = lines[0][:200] if lines else "Invalid artifact"
+        error = f"{type(exc).__name__}: {detail}"
+        log.warning("Cannot report %s: %s", node_id, error)
+        return {**_unavailable(), "error": error}

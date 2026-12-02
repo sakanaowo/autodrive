@@ -1,4 +1,5 @@
 import json
+import logging
 
 import pytest
 
@@ -181,13 +182,57 @@ def test_t4_no_empty_split(run):
 
 
 @pytest.mark.parametrize("node", ["T1", "T2", "T3", "T3e", "T4"])
-def test_missing_output_is_unavailable(run, node):
+def test_missing_output_is_unavailable(run, node, caplog):
     assert step_report(run, node) == UNAVAILABLE
     if node in ("T1", "T2", "T3"):
         run.step_dir(node, CLIPS[0]).mkdir(parents=True)
     else:
         run.step_dir(node).mkdir(parents=True, exist_ok=True)
     assert step_report(run, node) == UNAVAILABLE
+    assert not [record for record in caplog.records if record.name == "tagdrive.pipeline.report"]
+
+
+@pytest.mark.parametrize(("node", "filename", "content", "error_type", "message"), [
+    pytest.param("T1", "meta.json", "{", "JSONDecodeError", "Expecting", id="meta-invalid-json"),
+    pytest.param("T1", "meta.json", '{"duration_us": null}', "TypeError", "NoneType", id="meta-invalid-duration"),
+    pytest.param("T1", "checks/checks.json", "{}", "KeyError", "valid_t0", id="checks-missing-valid-t0"),
+    pytest.param("T1", "quality.json", '{"intervals": []}', "KeyError", "thresholds", id="quality-missing-thresholds"),
+    pytest.param("T1", "quality.json", json.dumps({"thresholds": THRESHOLDS}), "KeyError", "intervals",
+                 id="quality-missing-intervals"),
+    pytest.param("T2", "tags.jsonl", '{"tag": "ego.long.steady", "end_s": 2}\n', "KeyError", "start_s",
+                 id="meta-action-missing-start"),
+    pytest.param("T3", "tags.jsonl", '{"tag": "cut_in", "end_s": 2}\n', "KeyError", "start_s",
+                 id="cut-in-missing-start"),
+    pytest.param("T3", "tracks.csv", "t\n", "ValueError", "id", id="tracks-missing-id-column"),
+    pytest.param("T3", "tracks.csv", 'id,t\n"3,1\n', "Error", "unexpected end of data", id="tracks-invalid-csv"),
+    pytest.param("T3e", "results.json", "{}", "KeyError", "total", id="results-missing-total"),
+    pytest.param("T3e", "results.json", '{"total": null}', "AttributeError", "NoneType", id="results-invalid-total"),
+    pytest.param("T3e", "results.json", None, "IsADirectoryError", "results.json", id="results-directory"),
+])
+def test_corrupt_output_is_unavailable_with_error(run, caplog, node, filename, content, error_type, message):
+    for clip in CLIPS:
+        _t2_tags(run, clip, [("steady", 0, 2)], [("straight", 0, 2)])
+        t1 = run.step_dir("T1", clip)
+        _write(t1 / "checks/checks.json", {"valid_t0": {"all_cameras": 3}})
+        _write(t1 / "quality.json", {"thresholds": THRESHOLDS, "intervals": []})
+        t3 = run.step_dir("T3", clip)
+        _tags(t3)
+        (t3 / "tracks.csv").write_text("id,t\n3,0\n", encoding="utf-8")
+
+    output = run.step_dir(node) if node == "T3e" else run.step_dir(node, CLIPS[1])
+    path = output / filename
+    if content is None:
+        path.mkdir()
+    else:
+        path.write_text(content, encoding="utf-8")
+
+    report = step_report(run, node)
+    error = report.pop("error")
+    assert report == UNAVAILABLE
+    assert error.startswith(f"{error_type}: ") and message in error
+    assert "\n" not in error
+    assert any(record.levelno == logging.WARNING and node in record.getMessage() and error in record.getMessage()
+               for record in caplog.records if record.name == "tagdrive.pipeline.report")
 
 
 def test_t4_is_unavailable_in_smoke(run):
