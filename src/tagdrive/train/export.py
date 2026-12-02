@@ -3,7 +3,7 @@
   <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips and their split)
   <out>/samples.jsonl                   one sample per line: ids, image paths, trajectory tokens
   <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
-  <out>/checks.json                     per sample: decoded future vs real, saturated tokens; and a summary
+  <out>/checks.json                     summary, checks for kept samples, and skipped samples with their reasons
 
 A sample holds only what training reads; the conversation is rebuilt by the collate (tagdrive.train.collate).
 Images are not copied: paths are relative to the clip's raw folder (`dataset.json` clips.<id>.source_dir).
@@ -88,29 +88,37 @@ def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: lis
                   config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000,
                   splits: dict[str, str] | None = None) -> dict[str, Any]:
     """Write every valid t0 (step `step_us`) of the clips. `cameras` defaults to all cameras of each clip;
-    a t0 is kept only when all of them have their frames. `splits` ({clip: train | val | test}, from the split
-    step) goes into dataset.json per clip. Returns the dataset.json content."""
+    a t0 is kept only when all of them have their frames and its trajectory tokens are within bounds.
+    `splits` ({clip: train | val | test}, from the split step) goes into dataset.json per clip.
+    Returns the dataset.json content."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tok = TrajTokenizer.from_config(config_path)
-    clips, n, checks = {}, 0, {}
+    clips, n, checks, skipped = {}, 0, {}, []
     with open(out / "samples.jsonl", "w") as f:
         for d in clip_dirs:
             clip = PreparedClip(d)
+            cid = clip.meta["clip_id"]
             cams = ordered_cameras(cameras or clip.cameras)
             t0s = clip.valid_t0s(step_us, cams)
+            count = 0
             for t0 in t0s:
-                record, arrays, checks[f"{clip.meta['clip_id']}/{int(t0)}"] = build_record(clip, int(t0), cams, tok)
+                record, arrays, sample_checks = build_record(clip, int(t0), cams, tok)
                 path = out / record["arrays"]
+                if sample_checks["saturated_tokens"]:
+                    skipped.append({"clip_id": cid, "t0_us": record["t0_us"], "reason": "saturated_tokens"})
+                    path.unlink(missing_ok=True)
+                    continue
+                checks[record["id"]] = sample_checks
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            cid = clip.meta["clip_id"]
+                count += 1
             clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out),
-                          "cameras": cams, "num_samples": int(len(t0s))}
+                          "cameras": cams, "num_samples": count}
             if splits is not None:
                 clips[cid]["split"] = splits[cid]
-            n += len(t0s)
+            n += count
     meta = {
         "format": FORMAT,
         "phase": 1,
@@ -123,7 +131,8 @@ def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: lis
         "frame": "t0 vehicle frame: x forward, y left, z up (m)",
     }
     (out / "dataset.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-    (out / "checks.json").write_text(json.dumps(summarize_checks(checks), indent=1, ensure_ascii=False) + "\n")
+    report = {**summarize_checks(checks), "skipped": skipped}
+    (out / "checks.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     return meta
 
 
@@ -174,6 +183,7 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
         (out / r["arrays"]).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src / r["arrays"], out / r["arrays"])
 
+    out.mkdir(parents=True, exist_ok=True)
     with open(out / "samples.jsonl", "w") as f:
         f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in picked)
     tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}

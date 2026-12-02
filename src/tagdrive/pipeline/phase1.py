@@ -34,7 +34,7 @@ def read_ids(path: Path) -> list[str]:
 
 def p1_1_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG, pack_size: int = SMOKE_PACK,
                  pack_ids: Path | None = None) -> None:
-    """Every valid t0 of every clip (all 8 cameras), then in mode smoke a self-contained pack: `pack_size` samples
+    """Every valid t0 with in-range tokens (all 8 cameras), then in mode smoke a self-contained pack: `pack_size` samples
     evenly spaced, or exactly the samples listed in `pack_ids` (the samples.txt of a train run that is reused, so the
     pack holds what that model was trained on). Mode full reads the clip splits of T4 into dataset.json."""
     out = run.prepare("P1.1", overwrite=overwrite)
@@ -47,8 +47,11 @@ def p1_1_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFI
     meta = export_phase1([run.step_dir("T1", c) for c in run.clips], out, config_path=config, splits=splits)
     checks = json.loads((out / "checks.json").read_text())
     per_clip = ", ".join(f"{c['num_samples']}" for c in meta["clips"].values())
-    print(f"P1.1: {meta['num_samples']} mẫu ({per_clip}), lệch giải mã tối đa "
-          f"{checks['future_xy_err_max_m']['max']} m, {checks['saturated_tokens']} token bị chặn")
+    error = checks["future_xy_err_max_m"]
+    summary = f"P1.1: {meta['num_samples']} mẫu ({per_clip}), bỏ {len(checks['skipped'])} mẫu do token ngoài biên"
+    if error is not None:
+        summary += f", lệch giải mã tối đa {error['max']} m"
+    print(summary)
     note = f"{meta['num_samples']} mẫu, mỗi mẫu 8 camera"
     if run.mode == "smoke":
         if pack_ids is not None:

@@ -7,7 +7,7 @@ as phase 1 (tagdrive.train.export), so the collate and `pack_phase1` work unchan
   <out>/dataset.json                    settings, the labels and review used, the selection rule, used / skipped
   <out>/samples.jsonl                   one sample per line: the phase 1 fields + `cot` (paper Eq. 9: o, Reason, a)
   <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
-  <out>/checks.json                     per sample: decoded future vs real; and every skipped label with its reason
+  <out>/checks.json                     per sample: decoded future vs real; and every skipped sample with its reason
 
 Which sentence is trained on (`choose_cot`): a person's corrected sentence, else the VLM sentence the reviewer
 judged right; wrong without correction, unsure and unreviewed traces are left out. Self-check scores never filter
@@ -52,8 +52,9 @@ def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: li
                   cameras: list[str] | None = None, config_path: str | Path = DEFAULT_CONFIG,
                   splits: dict[str, str] | None = None) -> dict[str, Any]:
     """Write one sample per usable CoC label `<labels_dir>/<clip_id>/cot_*.yaml`, judged by `review_path`, for the
-    given prepared clips. `cameras` defaults to all cameras of each clip; `splits` ({clip: train | val | test})
-    goes into dataset.json per clip. Returns the dataset.json content."""
+    given prepared clips. Samples with saturated trajectory tokens are skipped. `cameras` defaults to all
+    cameras of each clip; `splits` ({clip: train | val | test}) goes into dataset.json per clip.
+    Returns the dataset.json content."""
     run = Path(labels_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -75,9 +76,14 @@ def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: li
                 if cot is None:
                     skipped.append({"clip_id": cid, "t0_us": t0, "reason": source, "vlm_cot": vlm})
                     continue
-                used.append({"clip_id": cid, "t0_us": t0, "cot_source": source, "coc_trace": f"{cid}/{ypath.name}"})
-                record, arrays, checks[record_id(cid, t0)] = build_record(clip, t0, cams, tok, cot=cot)
+                record, arrays, sample_checks = build_record(clip, t0, cams, tok, cot=cot)
                 path = out / record["arrays"]
+                if sample_checks["saturated_tokens"]:
+                    skipped.append({"clip_id": cid, "t0_us": t0, "reason": "saturated_tokens"})
+                    path.unlink(missing_ok=True)
+                    continue
+                used.append({"clip_id": cid, "t0_us": t0, "cot_source": source, "coc_trace": f"{cid}/{ypath.name}"})
+                checks[record_id(cid, t0)] = sample_checks
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
@@ -97,7 +103,7 @@ def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: li
         "review": relative(review_path, out),
         "selection": RULE,
         "used": used,  # which CoC trace each sample comes from, and whose sentence it is
-        "skipped": skipped,
+        "skipped": [entry for entry in skipped if entry["reason"] != "saturated_tokens"],
         "camera_names": {cam: name for cam, (_, name) in VF_CAMERAS.items()},
         "window": {"num_history_steps": 16, "num_future_steps": 64, "time_step_s": 0.1, "num_frames": 4},
         "traj_tokenizer": {"config": relative(config_path, out), **tok.settings},
@@ -107,7 +113,7 @@ def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: li
     }
     (out / "dataset.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
     report = {**summarize_checks(checks), "skipped": skipped,
-              "skipped_note": "câu không thành mẫu: wrong không có câu sửa, unsure, hoặc chưa duyệt"}
+              "skipped_note": "mẫu bị bỏ do token ngoài biên hoặc câu wrong không có câu sửa, unsure, chưa duyệt"}
     (out / "checks.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     return meta
 
