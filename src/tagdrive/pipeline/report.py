@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
 import yaml
 
-from tagdrive.coc.review import load_review
+from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.export import read_samples
 
@@ -296,7 +296,10 @@ def _report_exports(run: Run, phase: int) -> StepReport:
         return _unavailable()
 
     _, _, latest = max(exports)
-    _, records = read_samples(latest)
+    try:
+        _, records = read_samples(latest)
+    except FileNotFoundError as exc:
+        raise ValueError(f"{latest.name} is missing {Path(exc.filename).name}") from exc
     size = sum(path.stat().st_size for path in latest.rglob("*") if path.is_file())
     return _report([_metric("exports", len(exports)), _metric("last_samples", len(records)),
                     _metric("last_size_mb", size / _BYTES_PER_MB, "mb")])
@@ -355,9 +358,7 @@ def _report_p2_3(run: Run) -> StepReport:
                 if evaluation is None:
                     continue
                 for field, value in evaluation.items():
-                    if field.endswith("_score"):
-                        if type(value) not in (int, float) or not isfinite(value):
-                            raise ValueError(f"{path.name}: invalid score for {field}")
+                    if field.endswith("_score") and type(value) in (int, float) and isfinite(value):
                         scores[field].append(value)
         metrics.extend(_metric(f"stage{stage}.{field}", fmean(values), "ratio")
                        for field, values in sorted(scores.items()))
@@ -366,14 +367,28 @@ def _report_p2_3(run: Run) -> StepReport:
 
 def _report_p2_4(run: Run) -> StepReport:
     path = run.step_dir("P2.4") / "review.yaml"
-    if not path.is_file():
+    labels = labels_of(run.step_dir("P2.2"))
+    if not labels and not path.is_file():
         return _unavailable()
-    labels = load_review(path)["labels"]
-    verdicts = Counter(label.get("verdict") for label in labels)
+
+    times_by_clip = defaultdict(list)
+    for clip_id, t_us, *_ in labels:
+        times_by_clip[clip_id].append(t_us)
+
+    verdicts = Counter()
+    corrected = 0
+    for entry in load_review(path)["labels"]:
+        times = times_by_clip.get(entry.get("clip_id"))
+        if not times:
+            continue
+        t_us = round(float(entry["t_s"]) * _US_PER_S)
+        if any(abs(t_us - label_time) < MATCH_US for label_time in times):
+            verdicts[entry.get("verdict")] += 1
+            corrected += bool(entry.get("corrected_coc"))
     return _report([
-        _metric("reviewed", len(labels) - verdicts[None]), _metric("total", len(labels)),
+        _metric("reviewed", verdicts.total() - verdicts[None]), _metric("total", len(labels)),
         _metric("ok", verdicts["ok"]), _metric("wrong", verdicts["wrong"]), _metric("unsure", verdicts["unsure"]),
-        _metric("corrected", sum(bool(label.get("corrected_coc")) for label in labels)),
+        _metric("corrected", corrected),
     ])
 
 
@@ -382,9 +397,6 @@ def _report_p2_5(run: Run) -> StepReport:
     metrics = _sample_metrics(out)
     used = _read_json(out / "dataset.json")["used"]
     sources = Counter(row["cot_source"] for row in used)
-    # The sample writer uses "vlm" for VLM sentences with an ok verdict.
-    if "vlm" in sources:
-        sources["vlm_ok"] += sources.pop("vlm")
     metrics.extend(_metric(f"source.{source}", count) for source, count in sorted(sources.items()))
     return _report(metrics)
 

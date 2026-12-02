@@ -101,14 +101,14 @@ def test_p1_1_and_p2_5_skipped_reasons(run):
     out = run.step_dir("P2.5")
     _json(out / "checks.json", {**checks, "skipped": [saturated, rejected]})
     _json(out / "dataset.json", {"skipped": [rejected], "used": [
-        {"cot_source": source} for source in ("vlm_ok", "vlm", "human_corrected")
+        {"cot_source": source} for source in ("vlm", "vlm", "human_corrected")
     ]})
     common = {"samples": 3, "decode_err_median_m": 0.2, "decode_err_max_m": 0.5}
     p1 = step_report(run, "P1.1")
     p2 = step_report(run, "P2.5")
     assert _values(p1) == {**common, "skipped.saturated_tokens": 2}
     assert _values(p2) == {**common, "skipped.saturated_tokens": 1, "skipped.verdict_wrong": 1,
-                          "source.vlm_ok": 2, "source.human_corrected": 1}
+                          "source.vlm": 2, "source.human_corrected": 1}
     assert p1["checks"] == p2["checks"] == []
 
 
@@ -155,14 +155,47 @@ def test_p2_3_stage_score_means(run):
     assert report["checks"] == []
 
 
+def test_p2_3_skips_invalid_score_values(run):
+    path = run.step_dir("P2.3") / "coc_eval_stage1_evidence.json"
+    _json(path, [
+        {"evaluation": {"visual_evidence_score": None, "scene_factor_hallucination_score": 0.75}},
+        *[{"evaluation": {"visual_evidence_score": value}}
+          for value in (0.25, "0.25", True, float("nan"), float("inf"), float("-inf"), 0.75)],
+        {"evaluation": {"scene_factor_hallucination_score": 0.25, "invalid_score": None}},
+    ])
+    assert _values(step_report(run, "P2.3")) == {
+        "stage1.visual_evidence_score": 0.5, "stage1.scene_factor_hallucination_score": 0.5,
+    }
+
+
 def test_p2_4_counts(run):
     path = run.step_dir("P2.4") / "review.yaml"
     assert step_report(run, "P2.4") == UNAVAILABLE
-    labels = [{"verdict": verdict, "corrected_coc": correction} for verdict, correction in
-              [("ok", ""), ("ok", None), ("wrong", "A corrected sentence"), ("unsure", ""), (None, "")]]
+    out = run.step_dir("P2.2")
+    for clip, t_us in [("clip_a", t * 1_000_000) for t in range(1, 5)] + [
+        ("clip_b", 5_000_000), ("clip_b", 6_000_000),
+    ]:
+        _write(out / clip / f"cot_{t_us}.yaml", yaml.safe_dump({
+            "event_start_timestamp": t_us,
+            "final_content": {"ego_behavior_schema": {"effect_on_ego_behavior": "A sentence"}},
+        }))
+    assert _values(step_report(run, "P2.4")) == {
+        "reviewed": 0, "total": 6, "ok": 0, "wrong": 0, "unsure": 0, "corrected": 0,
+    }
+    entries = [
+        ("clip_a", 1.049, "ok", ""),
+        ("clip_a", 2, "ok", None),
+        ("clip_a", 3, "wrong", "A corrected sentence"),
+        ("clip_a", 4, "unsure", ""),
+        ("clip_b", 5, None, ""),
+        ("clip_b", 6.05, "ok", "Past the matching window"),
+        ("clip_a", 6, "wrong", "The label belongs to clip_b"),
+    ]
+    labels = [{"clip_id": clip, "t_s": t, "verdict": verdict, "corrected_coc": correction}
+              for clip, t, verdict, correction in entries]
     _write(path, yaml.safe_dump({"reviewer": "test", "labels": labels}))
     assert _values(step_report(run, "P2.4")) == {
-        "reviewed": 4, "total": 5, "ok": 2, "wrong": 1, "unsure": 1, "corrected": 1,
+        "reviewed": 4, "total": 6, "ok": 2, "wrong": 1, "unsure": 1, "corrected": 1,
     }
 
 
@@ -186,6 +219,16 @@ def test_export_unavailable_then_available(run, phase):
     size = sum(p.stat().st_size for p in latest.rglob("*") if p.is_file())
     report = step_report(run, node)
     assert _values(report) == {"exports": 3, "last_samples": 2, "last_size_mb": size / 1_000_000}
+
+
+@pytest.mark.parametrize("phase", [1, 2])
+def test_export_missing_samples_reports_error(run, phase):
+    pack = run.data_root / "exports" / run.run_id / f"phase{phase}_20261202-073000"
+    _json(pack / "dataset.json", {"num_samples": 1})
+    report = step_report(run, f"E{phase}")
+    assert report["available"] is False
+    assert report["metrics"] == report["checks"] == []
+    assert "samples.jsonl" in report["error"]
 
 
 @pytest.mark.parametrize("node, artifact", [
