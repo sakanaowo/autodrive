@@ -65,6 +65,24 @@ def _pid_alive(pid: int | None) -> bool:
     return True
 
 
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def list_jobs(run_dir: Path) -> list[dict]:
+    """Read the saved job states for one run, ordered by most recent write."""
+    jobs = []
+    for path in (run_dir / ".web" / "jobs").glob("*.json"):
+        try:
+            modified_ns = path.stat().st_mtime_ns
+            job = _read(path)
+        except (OSError, ValueError, RecursionError):
+            continue
+        if isinstance(job, dict) and job.get("status") in ("running", "done", "failed"):
+            jobs.append((modified_ns, path.name, job))
+    return [job for _, _, job in sorted(jobs, reverse=True)]
+
+
 class JobRunner:
     """Runs one job at a time; `argv` is what follows the python executable (a list of such lists = run in turn)."""
 
@@ -91,13 +109,10 @@ class JobRunner:
         d.mkdir(parents=True, exist_ok=True)
         write_atomic(d / f"{job['job_id']}.json", json.dumps(job, indent=1, ensure_ascii=False) + "\n")
 
-    def _read(self, path: Path) -> dict:
-        return json.loads(path.read_text(encoding="utf-8"))
-
     def _mark_dead_jobs(self) -> None:
         """After a restart a job still `running` whose process is gone cannot finish: mark it failed."""
         for p in (self.data_root / "pipeline").glob("*/.web/jobs/*.json"):
-            job = self._read(p)
+            job = _read(p)
             if job["status"] == "running" and not _pid_alive(job.get("pid")):
                 job.update(status="failed", ended=_now())
                 self._write(job)
@@ -132,7 +147,7 @@ class JobRunner:
         if path is None:
             self._current = None
             return None
-        job = self._read(path)
+        job = _read(path)
         if job["status"] == "running" and job_id not in self._own and not _pid_alive(job.get("pid")):
             job.update(status="failed", ended=_now())  # an orphan of an earlier server whose process is gone
             self._write(job)
@@ -143,7 +158,7 @@ class JobRunner:
 
     def get(self, job_id: str) -> dict | None:
         path = self._state_path(job_id) if JOB_ID.match(job_id) else None
-        return self._read(path) if path else None
+        return _read(path) if path else None
 
     def log(self, job_id: str, since: int = 0) -> list[str]:
         """Lines of the job's log from line `since` on."""
@@ -153,7 +168,7 @@ class JobRunner:
             return []
         text = log.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        if lines and not text.endswith("\n") and self._read(path)["status"] == "running":
+        if lines and not text.endswith("\n") and _read(path)["status"] == "running":
             lines.pop()  # the last line is not finished: send it when it is
         return lines[max(since, 0):]
 

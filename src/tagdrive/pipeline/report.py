@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import datetime as dt
 import json
 import logging
 import operator
@@ -14,13 +15,14 @@ from pathlib import Path
 from statistics import fmean
 from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
-import yaml
-
 from tagdrive.coc.review import MATCH_US, labels_of, load_review
+from tagdrive.data.loaders.image_folder import clip_date
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.export import read_samples
 
+from .graph import DATA_NODES
 from .run import Run
+from .steps import BY_ID, REUSE, RUN
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +62,9 @@ _QUALITY_PARAMS = {
 _LONG = "ego.long."
 _LAT = "ego.lat."
 _US_PER_S = 1_000_000
+_NS_PER_S = 1_000_000_000
 _BYTES_PER_MB = 1_000_000
+_CLIP_VEHICLE = re.compile(r"^\d{8}_\d{4}_([A-Za-z0-9]+(?:_\d{2})?)(?:_|$)")
 _TOKEN_FIELDS = ("total_tokens", "image_tokens", "loss_tokens")
 _TOKEN_HEADER = re.compile(r"(\d+) token, (\d+) vị trí tính loss")
 _IMAGE_TOKEN_ROW = re.compile(r"^\s*\d+\s*-\s*\d+\s+(\d+)\s+image(?:\s|$)")
@@ -95,8 +99,45 @@ def _jsonl_rows(path: Path) -> Iterator[dict]:
                 yield json.loads(line)
 
 
+def _raw_clip_details(run: Run, clip: str) -> tuple[dt.date | None, str | None]:
+    try:
+        meta = _read_json(run.step_dir("T1", clip) / "meta.json")
+    except (OSError, ValueError, RecursionError):
+        meta = None  # A damaged T1 artifact still leaves the raw folder name available.
+
+    day = vehicle = None
+    if isinstance(meta, dict):
+        origin = meta.get("t_origin_epoch_ns")
+        if type(origin) is int:
+            try:
+                day = dt.datetime.fromtimestamp(origin // _NS_PER_S, tz=dt.timezone.utc).date()
+            except (OverflowError, OSError, ValueError):
+                pass
+        name = meta.get("vehicle")
+        if isinstance(name, str) and name.strip():
+            vehicle = name.strip()
+
+    if day is None:
+        try:
+            day = clip_date(Path(clip))
+        except ValueError:
+            pass
+    if vehicle is None and (match := _CLIP_VEHICLE.match(clip)):
+        vehicle = match[1]
+    return day, vehicle
+
+
 def _report_raw(run: Run) -> StepReport:
-    return _report([_metric("clips", len(run.clips))])
+    clips = run.clips
+    dates, vehicles = set(), set()
+    for clip in clips:
+        day, vehicle = _raw_clip_details(run, clip)
+        if day is not None:
+            dates.add(day.isoformat())
+        if vehicle is not None:
+            vehicles.add(vehicle)
+    return _report([_metric("clips", len(clips)), _metric("dates", ", ".join(sorted(dates)), ""),
+                    _metric("vehicles", ", ".join(sorted(vehicles)), "")])
 
 
 def _report_t1(run: Run) -> StepReport:
@@ -283,15 +324,18 @@ def _report_p1_2(run: Run) -> StepReport:
                    [_check("loss_tokens", summary["loss_tokens"], "count", threshold=130)])
 
 
-def _report_exports(run: Run, phase: int) -> StepReport:
+def _completed_exports(run: Run, phase: int) -> Iterator[tuple[str, int, Path]]:
     base = run.data_root / "exports" / run.run_id
     name_format = re.compile(rf"phase{phase}_(\d{{8}}-\d{{6}})(?:_(\d+))?")
-    exports = []
     for path in base.glob(f"phase{phase}_*"):
         match = name_format.fullmatch(path.name)
         # The exporter writes dataset.json last, after copying the files and writing samples.jsonl.
         if match and (path / "dataset.json").is_file():
-            exports.append((match[1], int(match[2] or 1), path))
+            yield match[1], int(match[2] or 1), path
+
+
+def _report_exports(run: Run, phase: int) -> StepReport:
+    exports = list(_completed_exports(run, phase))
     if not exports:
         return _unavailable()
 
@@ -415,12 +459,60 @@ def step_report(run: Run, node_id: str) -> StepReport:
     if report is None:
         return _unavailable()
     try:
-        return report(run)
+        result = report(run)
+        # Validate finite numbers and UTF-8 before combining reports in the HTTP response.
+        json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return result
     except FileNotFoundError:
         return _unavailable()
-    except (ValueError, KeyError, TypeError, OSError, AttributeError, OverflowError, csv.Error, yaml.YAMLError) as exc:
+    except Exception as exc:  # One unreadable artifact must not prevent reports for other nodes.
         lines = str(exc).splitlines()
         detail = lines[0][:200] if lines else "Invalid artifact"
-        error = f"{type(exc).__name__}: {detail}"
+        error = f"{type(exc).__name__}: {detail}".encode("utf-8", errors="backslashreplace").decode("utf-8")
         log.warning("Cannot report %s: %s", node_id, error)
         return {**_unavailable(), "error": error}
+
+
+def node_status(run: Run, node_id: str, jobs: list[dict], *, report: StepReport | None = None) -> str:
+    """Resolve a data node's status, reusing its report when the caller already has it."""
+    if node_id not in DATA_NODES or (node_id in BY_ID and not run.in_mode(node_id)):
+        return "n_a"
+
+    node_key = node_id.lower()
+    matching_jobs = [job for job in jobs if isinstance(job.get("steps"), list) and any(
+        isinstance(step_id, str) and step_id.lower() == node_key for step_id in job["steps"]
+    )]
+    if any(job.get("status") == "running" for job in matching_jobs):
+        return "running"
+    # list_jobs puts the latest state write first when timestamps have only second precision.
+    latest = max(matching_jobs, key=lambda job: (str(job.get("started") or ""), str(job.get("ended") or "")),
+                 default={})
+    if latest.get("status") == "failed":
+        return "failed"
+
+    if node_id == "raw":
+        return RUN if run.clips else "not_run"
+    if node_id in ("E1", "E2"):
+        report = step_report(run, node_id) if report is None else report
+        if report["available"]:
+            return RUN
+        if "error" in report:
+            # An export's completion marker can still exist when its metrics cannot be read.
+            try:
+                if next(_completed_exports(run, int(node_id[1])), None) is not None:
+                    return RUN
+            except (OSError, ValueError):
+                pass
+        return "not_run"
+
+    if node_id in ("P2.4", "T3e"):
+        report = step_report(run, node_id) if report is None else report
+        metrics = {metric["key"]: metric["value"] for metric in report["metrics"]}
+        if node_id == "P2.4" and metrics.get("reviewed", 0) < metrics.get("total", 0):
+            return "waiting_human"
+        if node_id == "T3e" and metrics.get("unlabeled_clips", 0) > 0:
+            return "waiting_human"
+
+    entry = (run.record.get("steps") or {}).get(node_id)
+    how = entry.get("how") if isinstance(entry, dict) else None
+    return how if how in (RUN, REUSE) else "not_run"

@@ -47,7 +47,7 @@ def _check(key, passed, value, unit, op="==", threshold=0, params=None):
 
 def test_raw_metrics(run):
     report = step_report(run, "raw")
-    assert _metrics(report) == {"clips": (3, "count")}
+    assert _metrics(report) == {"clips": (3, "count"), "dates": ("", ""), "vehicles": ("", "")}
     assert report["checks"] == []
 
 

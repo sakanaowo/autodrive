@@ -10,13 +10,15 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from tagdrive.pipeline import Run
+from tagdrive.pipeline.graph import DATA_NODES, TRAINING
+from tagdrive.pipeline.report import node_status, step_report
 from tagdrive.pipeline.run import parse_run_id
 from tagdrive.pipeline.steps import BLOCKS, STEPS, step
 
+from .jobs import list_jobs
 from .paths import get_run, safe_join
 
-# Training and training results are not part of the web (ruling R1): an explicit set, not "cost == TRAIN"
-WEB_HIDDEN = frozenset({"P1.3", "P1.4", "P1.5", "P2.6", "P2.7"})
+WEB_HIDDEN = TRAINING
 KINDS = {
     "image": (".png", ".jpg", ".jpeg"),
     "video": (".mp4", ".webm"),
@@ -67,6 +69,22 @@ def run_detail(request: Request, run_id: str) -> dict:
     } for s in STEPS if s.id not in WEB_HIDDEN]
     return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "steps": steps,
             "has_api_key": bool(os.environ.get("OPENAI_API_KEY"))}
+
+
+@router.get("/{run_id}/report")
+def run_report(request: Request, run_id: str) -> dict:
+    run = get_run(request, run_id)
+    rec = run.record
+    jobs = list_jobs(run.path)
+    nodes = {}
+    for node_id in DATA_NODES:
+        report = step_report(run, node_id)
+        nodes[node_id] = {
+            "status": node_status(run, node_id, jobs, report=report),
+            "failed_checks": sum(not check["passed"] for check in report["checks"]),
+            **report,
+        }
+    return {"run_id": run_id, "mode": rec["mode"], "clips": rec["clips"], "nodes": nodes}
 
 
 @router.get("/{run_id}/steps/{step_id}/files")

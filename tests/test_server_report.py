@@ -1,0 +1,195 @@
+import datetime as dt
+import json
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tagdrive.pipeline import Run
+from tagdrive.pipeline.graph import DATA_NODES
+from tagdrive.pipeline.report import node_status
+from tagdrive.server.app import create_app
+from tagdrive.server.jobs import list_jobs
+
+
+CLIP = "20260303_0900_VF6_01_clip"
+RUN_ID = "2026-12-02_smoke"
+REPORT_URL = f"/api/runs/{RUN_ID}/report"
+
+
+def _run(root, clips=(CLIP,)):
+    for clip in clips:
+        (root / "raw" / clip).mkdir(parents=True, exist_ok=True)
+    return Run.open(root, RUN_ID, list(clips))
+
+
+@pytest.fixture
+def run(tmp_path):
+    return _run(tmp_path)
+
+
+def _write(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
+def _json(path, data):
+    _write(path, json.dumps(data))
+
+
+def _job(run, second, status, steps, *, pid=None, suffix="abcdef"):
+    time = f"2026-12-02T09:00:{second:02}"
+    job_id = f"20261202-0900{second:02}-{suffix}"
+    path = run.path / ".web" / "jobs" / f"{job_id}.json"
+    _json(path, {
+        "job_id": job_id, "run_id": run.run_id, "argv": [], "steps": steps, "status": status,
+        "returncode": {"running": None, "failed": 1, "done": 0}[status],
+        "started": time, "ended": None if status == "running" else time, "pid": pid,
+    })
+    return path
+
+
+def test_status_priority(run):
+    run.record_step("T1", "run")
+    _job(run, 2, "failed", ["t1"])
+    _job(run, 1, "done", ["T1"])
+    _job(run, 3, "done", ["t2"])
+    assert node_status(run, "T1", list_jobs(run.path)) == "failed"
+
+    _job(run, 4, "done", ["t1"])
+    assert node_status(run, "T1", list_jobs(run.path)) == "run"
+
+    _job(run, 6, "failed", ["t1"])
+    _job(run, 5, "running", ["t1"], pid=os.getpid())
+    assert node_status(run, "T1", list_jobs(run.path)) == "running"
+
+
+def test_smoke_t4_na(run):
+    assert node_status(run, "T4", [{"steps": ["t4"], "status": "running"}]) == "n_a"
+
+
+def test_latest_job_breaks_timestamp_ties_by_write_time(run):
+    run.record_step("T1", "run")
+    first = _job(run, 1, "failed", ["t1"])
+    latest = _job(run, 1, "done", ["t1"], suffix="123abc")
+    modified = first.stat().st_mtime_ns
+    os.utime(latest, ns=(modified, modified + 1_000_000))
+    assert node_status(run, "T1", list_jobs(run.path)) == "run"
+
+
+def test_waiting_human_p2_4(run):
+    run.record_step("P2.4", "reuse", source="old_run")
+    _write(run.step_dir("P2.2") / CLIP / "cot_1000000.yaml",
+           "event_start_timestamp: 1000000\nfinal_content:\n  ego_behavior_schema:\n"
+           "    effect_on_ego_behavior: A sentence\n")
+    assert node_status(run, "P2.4", []) == "waiting_human"
+    assert node_status(run, "P2.4", [{"steps": ["p2.4"], "status": "failed"}]) == "failed"
+
+    _write(run.step_dir("P2.4") / "review.yaml",
+           f"labels:\n- clip_id: {CLIP}\n  t_s: 1\n  verdict: ok\n")
+    assert node_status(run, "P2.4", []) == "reuse"
+
+
+def test_waiting_human_t3e(run):
+    path = run.step_dir("T3e") / "results.json"
+    _json(path, {"total": {}, "unlabeled": [CLIP]})
+    assert node_status(run, "T3e", []) == "waiting_human"
+    _json(path, {"total": {}, "unlabeled": []})
+    assert node_status(run, "T3e", []) == "not_run"
+
+
+def test_report_route(run):
+    _job(run, 1, "failed", ["t1"])
+    _job(run, 2, "running", ["t2"], pid=os.getpid())
+    run.record_step("T1", "run")
+    run.record_step("T3", "reuse", source="old_run")
+    _json(run.step_dir("P1.2") / "sample_summary.json",
+          {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 129})
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    body = response.json()
+    assert {key: body[key] for key in ("run_id", "mode", "clips")} == {
+        "run_id": RUN_ID, "mode": "smoke", "clips": [CLIP],
+    }
+    nodes = body["nodes"]
+    assert len(nodes) == 15 and set(nodes) == set(DATA_NODES)
+    assert {key: nodes[key]["status"] for key in ("raw", "T1", "T2", "T3", "T4", "P1.2")} == {
+        "raw": "run", "T1": "failed", "T2": "running", "T3": "reuse", "T4": "n_a", "P1.2": "not_run",
+    }
+    assert nodes["P1.2"]["available"] is True
+    assert [(key, row["failed_checks"]) for key, row in nodes.items() if row["failed_checks"]] == [("P1.2", 1)]
+    assert nodes["P1.2"]["checks"][0]["passed"] is False
+
+
+@pytest.mark.parametrize("run_id", ["unrecognizable", "2026-12-02_full"])
+def test_report_unknown_run_404(run, run_id):
+    response = TestClient(create_app(run.data_root)).get(f"/api/runs/{run_id}/report")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "run not found"}
+
+
+def test_report_marks_dead_job_failed(run):
+    _job(run, 1, "running", ["t1"])
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    assert response.json()["nodes"]["T1"]["status"] == "failed"
+
+
+def test_report_corrupt_nodes_are_isolated(run):
+    _write(run.step_dir("P2.4") / "review.yaml", "{")
+    _json(run.step_dir("T3e") / "results.json", {"total": {"precision": float("nan")}})
+    _json(run.step_dir("P1.1") / "checks.json", {
+        "num_samples": 0, "skipped": [{"reason": "\ud800"}], "future_xy_err_max_m": None,
+    })
+    response = TestClient(create_app(run.data_root)).get(REPORT_URL)
+    assert response.status_code == 200
+    nodes = response.json()["nodes"]
+    for node_id in ("P2.4", "T3e", "P1.1"):
+        node = nodes[node_id]
+        assert node["error"]
+        assert node == {"status": "not_run", "failed_checks": 0, "available": False,
+                        "metrics": [], "checks": [], "error": node["error"]}
+    assert nodes["raw"]["status"] == "run"
+
+
+def test_report_source_and_exports(tmp_path):
+    run = _run(tmp_path, clips=())
+    client = TestClient(create_app(tmp_path))
+    base = tmp_path / "exports" / run.run_id
+    e1 = base / "phase1_20261202-090001"
+    e1_latest = base / "phase1_20261202-090002"
+    e2 = base / "phase2_20261202-090002"
+    _json(e1 / "dataset.json", {})
+    _write(e1 / "samples.jsonl", '{"id": "sample"}\n')
+    _json(e1_latest / "dataset.json", {})  # Last export is damaged after completion.
+    e2.mkdir()
+    nodes = client.get(REPORT_URL).json()["nodes"]
+    assert nodes["raw"]["status"] == "not_run"
+    assert nodes["E1"]["status"] == "run"
+    assert nodes["E1"]["available"] is False and "error" in nodes["E1"]
+    assert nodes["E2"]["status"] == "not_run"
+
+    _json(e2 / "dataset.json", {})
+    _write(e2 / "samples.jsonl", '{"id": "sample"}\n')
+    nodes = client.get(REPORT_URL).json()["nodes"]
+    assert nodes["E2"]["status"] == "run" and nodes["E2"]["available"] is True
+
+
+def test_raw_dates_and_vehicles(tmp_path):
+    with_meta = "20260301_1400_VF6_02_copy"
+    with_partial_meta = "20260303_1010_VF6_01_copy"
+    with_corrupt_meta = "20260228_1251_VF6_01_copy"
+    run = _run(tmp_path, clips=(CLIP, with_meta, with_partial_meta, with_corrupt_meta))
+    timestamp = dt.datetime(2026, 2, 28, 23, 59, 59, tzinfo=dt.timezone.utc)
+    _json(run.step_dir("T1", with_meta) / "meta.json", {
+        "vehicle": "VF6_01", "t_origin_epoch_ns": int(timestamp.timestamp()) * 10**9 + 999_999_999,
+    })
+    _json(run.step_dir("T1", with_partial_meta) / "meta.json", {"vehicle": "VF6_01"})
+    _write(run.step_dir("T1", with_corrupt_meta) / "meta.json", "{")
+    response = TestClient(create_app(tmp_path)).get(REPORT_URL)
+    assert response.status_code == 200
+    raw = response.json()["nodes"]["raw"]
+    assert raw["available"] is True
+    assert {m["key"]: (m["value"], m["unit"]) for m in raw["metrics"]} == {
+        "clips": (4, "count"), "dates": ("2026-02-28, 2026-03-03", ""), "vehicles": ("VF6_01", ""),
+    }
