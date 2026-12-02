@@ -125,7 +125,8 @@ def test_phase1_pipeline_completes_when_all_samples_are_saturated(prepared_run, 
     p1_1_samples(run, config=config)
 
     out = run.step_dir("P1.1")
-    assert read_samples(out)[1] == read_samples(out / "pack")[1] == []
+    assert read_samples(out)[1] == []
+    assert not (out / "pack").exists()
     checks = json.loads((out / "checks.json").read_text())
     assert checks["num_samples"] == 0 and checks["future_xy_err_max_m"] is None
     assert [entry["t0_us"] for entry in checks["skipped"]] == t0s.tolist()

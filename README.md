@@ -37,7 +37,7 @@ to use a data folder other than `VF/data`.
 ## Running
 
 ```bash
-# T1 T2 T3 T3e (+ T4 in mode full)
+# T1 T2 T3 T3e
 python scripts/preprocess.py all --run 2026-12-01_smoke
 # P1.1 ... P1.5
 python scripts/phase1.py all --run 2026-12-01_smoke
@@ -58,9 +58,8 @@ Each script's docstring lists its steps and options (`--clips`, `--overwrite`, `
   are never overwritten, not even with `--overwrite`.
 - P2.2 and P2.3 call the paid API only with `--api`.
 - `--reuse-*` copies a train / VLM output made elsewhere, after checking it matches the run's samples.
-- Training steps (P1.3, P1.4, P2.6) need a GPU. Mode `smoke` trains QLoRA 4-bit on a small pack and is meant to
-  memorise it, to show the flow works. Mode `full` does a full fine-tune in bf16 with the vision encoder at LR x 0.1,
-  on the train split of T4. The code supports it, but it runs in a single process (an 8B model needs FSDP /
+- Training steps (P1.3, P1.4, P2.6) need a GPU. Mode `smoke` trains QLoRA 4-bit on up to 16 evenly spaced samples to show the flow works. Mode `full` does a full fine-tune in bf16 with the vision encoder at LR x 0.1,
+  on the train split computed from clip regions with `configs/split.yaml`. The code supports it, but it runs in a single process (an 8B model needs FSDP /
   ZeRO-3, not wired up yet).
 
 ## Web
@@ -76,18 +75,17 @@ python scripts/serve_web.py --data /path/to/data --port 8765
 
 - Choose **Pipeline definition** (Định nghĩa pipeline) in the **Run** selector to see the pipeline and its
   dependencies. Click a node to see the step's purpose, inputs, outputs and checks.
-- Select a run ID to see status colours and failed-check counts on the same canvas. Click a node to open its
-  panel and use the action button at the top.
-  - **Overview** (Tổng quan) shows metrics, thresholds and **Pass** (Đạt) or **Fail** (Không đạt) for available checks.
-  - **Data** (Dữ liệu) shows clips, images, timelines or samples, depending on the step. Review CoC in P2.4,
-    label cut-in segments in T3e and use **Export** (Xuất) in E1 or E2 to select samples and see the Phase 1 or
-    Phase 2 pack path.
+- Select a run by date and clip count. The canvas shows step status and failed checks. Select a node to open
+  its panel and use the action at the top.
+  - **Overview** (Tổng quan) starts with the step's purpose, input and output, followed by metrics and checks.
+  - **Data** (Dữ liệu) shows clips, images, timelines or samples, depending on the step. Review CoC in P2.4
+    after P2.3 and label cut-in segments in T3e.
   - **Technical** (Kỹ thuật) shows output files grouped by type, parameters and the log from the latest job.
-- Click **New run** (Run mới) and tick the clips to include under **Raw clips** (Clip dữ liệu thô). To add a clip,
-  enter its absolute path under **Add clip folder** (Thêm thư mục clip) and click **Check and add** (Kiểm tra và thêm).
-  The web checks for 8 `CAMERA/CAM_P_*` folders, a NAV CSV in `OTHERS/` and calibration that covers the recording
-  date before creating a symlink in `data/raw/`. Choose `smoke` to try the pipeline on a small sample set or `full`
-  to include the T4 split. Click **Create run** (Tạo run), then follow the dependency arrows on the canvas.
+- Click **New run** (Run mới) and tick the clips to include. Use **Add clip from folder…** (Thêm clip từ thư mục…)
+  to browse for a new clip. Before linking the folder into `data/raw/`, the app checks for all 8 camera folders,
+  a NAV CSV and calibration valid on the recording date. Click **Create run** (Tạo run) and follow the canvas.
+- Click **Dataset export** in E1 or E2 to export every sample. E1 opens after P1.2 passes. The dialog estimates
+  the package size and lets you change the destination folder. The export history lists previous destinations.
 - Use **VI / EN** in the top bar to switch languages. The browser remembers your choice and defaults to Vietnamese.
   Hover over terms with dotted underlines for definitions.
 
@@ -109,7 +107,8 @@ python scripts/serve_web.py --data /path/to/data --port 8765
 - `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` stores cut-in labels per clip. Before each save the
   web backs up the file, including comments, to `human_labels/.history/<clip>_<time>.yaml`. Re-run T3e to update
   TP / FP / FN.
-- `data/exports/` holds the sample packs from E1 and E2. `<run>/.web/` holds video and frame caches and job state.
+- E1 and E2 default to `data/exports/<run>/`. The index at `data/exports/index.jsonl` also records packages
+  published in other folders. `<run>/.web/` holds video and frame caches and job state.
 
 The web saves both human-owned files via a temporary file and `os.replace`.
 
@@ -149,8 +148,7 @@ Calibration is shared per vehicle and split into periods by date: `Calibration_p
 holds `periods` with `[valid_from, valid_to)`. VF6_01 has one period, `2026-02-28_2026-03-19` (`valid_from`
 2026-02-28, `valid_to` 2026-03-20 exclusive, so 28/02 to 19/03 inclusive). The date comes from the clip folder name
 (`YYYYMMDD_...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
-`no extrinsics period covers <date>` and write no clip output. The **Add clip folder** section of **New run** checks
-this before accepting the clip.
+`no extrinsics period covers <date>` and write no clip output. The folder picker in **New run** checks this before accepting the clip.
 
 ### Adding a clip
 
@@ -174,15 +172,16 @@ Optional: `--init-from <phase 1 adapter/ or checkpoint/>` on `p2.6` starts from 
 
 `--model` sets the base VLM (default `Qwen/Qwen3-VL-8B-Instruct`, downloaded from Hugging Face into
 `~/.cache/huggingface`). `--reuse-vlm`, `--reuse-expert`, `--reuse-train` copy in a result trained elsewhere.
-Mode `smoke` is QLoRA 4-bit on a small pack (shows the flow); mode `full` is a full fine-tune that needs FSDP /
-ZeRO-3 for an 8B model, which is not wired up yet. Sample format and how to load a pack: `docs/training_handoff.md`.
+Mode `smoke` uses up to 16 evenly spaced samples and can reuse a legacy pack. Pass `--pack-ids` to P1.3 or P2.6
+to use the exact IDs from a prior smoke run. Mode `full` computes the train split from the clip regions and needs
+FSDP / ZeRO-3 for an 8B model, which is not wired up yet. Sample format and how to load a pack: `docs/training_handoff.md`.
 
 ## Steps
 
 | Block | Steps |
 |---|---|
-| `preprocess/` | T1 standard clip, T2 meta-action, T3 cut-in tagger, T3e tagger vs human labels, T4 split (full only) |
-| `phase1/` | P1.1 samples (+ `pack/` in smoke), P1.2 one sample as the model gets it, P1.3 stage 1 VLM, P1.4 stage 2 action expert, P1.5 figures |
+| `preprocess/` | T1 standard clip, T2 meta-action, T3 cut-in tagger, T3e tagger vs human labels |
+| `phase1/` | P1.1 samples, P1.2 structural checks and one collated example, P1.3 stage 1 VLM, P1.4 stage 2 action expert, P1.5 figures |
 | `phase2/` | P2.1 keyframes, P2.2 CoC by the VLM, P2.3 VLM validation, P2.4 human review, P2.5 samples, P2.6 training, P2.7 figures |
 
 The full table (inputs, outputs, files to look at) is `src/tagdrive/pipeline/steps.py`, and the same table is

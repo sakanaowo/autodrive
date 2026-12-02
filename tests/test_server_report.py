@@ -146,9 +146,9 @@ def test_report_route(run, monkeypatch):
         "run_id": RUN_ID, "mode": "smoke", "clips": [CLIP],
     }
     nodes = body["nodes"]
-    assert len(nodes) == 15 and set(nodes) == set(DATA_NODES)
-    assert {key: nodes[key]["status"] for key in ("raw", "T1", "T2", "T3", "T4", "P1.2")} == {
-        "raw": "run", "T1": "failed", "T2": "running", "T3": "reuse", "T4": "n_a", "P1.2": "not_run",
+    assert len(nodes) == 14 and set(nodes) == set(DATA_NODES)
+    assert {key: nodes[key]["status"] for key in ("raw", "T1", "T2", "T3", "P1.2")} == {
+        "raw": "run", "T1": "failed", "T2": "running", "T3": "reuse", "P1.2": "not_run",
     }
     assert nodes["P1.2"]["available"] is True
     assert [(key, row["failed_checks"]) for key, row in nodes.items() if row["failed_checks"]] == [("P1.2", 1)]
@@ -175,9 +175,9 @@ def test_report_tolerates_invalid_run_record(run, content, clips):
     body = response.json()
     assert body["mode"] == "smoke"
     assert body["clips"] == clips
-    assert len(body["nodes"]) == 15 and set(body["nodes"]) == set(DATA_NODES)
+    assert len(body["nodes"]) == 14 and set(body["nodes"]) == set(DATA_NODES)
     assert body["nodes"]["T1"]["status"] == "not_run"
-    assert body["nodes"]["T4"]["status"] == "n_a"
+    assert "T4" not in body["nodes"]
     assert body["nodes"]["raw"]["status"] == ("run" if clips else "not_run")
     assert body["nodes"]["raw"]["metrics"][0] == {"key": "clips", "unit": "count", "value": len(clips)}
 
@@ -190,7 +190,7 @@ def test_report_ignores_job_without_steps(run):
     response = TestClient(create_app(run.data_root)).get(REPORT_URL)
     assert response.status_code == 200
     nodes = response.json()["nodes"]
-    assert len(nodes) == 15 and set(nodes) == set(DATA_NODES)
+    assert len(nodes) == 14 and set(nodes) == set(DATA_NODES)
     assert nodes["T1"]["status"] == "not_run"
 
 

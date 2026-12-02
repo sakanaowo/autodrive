@@ -43,10 +43,10 @@ def old_coc_run(root, times: list[int]):
     return root
 
 
-def make_server_run(tmp_path: Path) -> tuple[Path, Run]:
+def make_server_run(tmp_path: Path, **raw_options) -> tuple[Path, Run]:
     """data_root with raw clip + run 2026-12-01_smoke: T1, T2, a fake T3 tag, P2.1, P2.2-P2.4 reused, P1.1 and P2.5 samples; a tiny mp4."""
     pytest.importorskip("alpamayo2_super")
-    make_raw_clip(tmp_path / "raw", seconds=10.0, nav_end_s=18.0)
+    make_raw_clip(tmp_path / "raw", seconds=10.0, nav_end_s=18.0, **raw_options)
     run = Run.open(tmp_path, RUN_ID, [CLIP_ID])
     t1_standard_clip(run)
     t2_meta_action(run)
@@ -59,7 +59,7 @@ def make_server_run(tmp_path: Path) -> tuple[Path, Run]:
     p2_4_human_review(run, reuse=old)
     cfg = tmp_path / "traj_config.json"
     cfg.write_text(json.dumps(CKPT))
-    p1_1_samples(run, config=cfg, pack_size=2)
+    p1_1_samples(run, config=cfg)
     p2_5_samples(run, config=cfg)
     (run.step_dir("T3", CLIP_ID) / "annotated.mp4").write_bytes(bytes(range(256)) * 4)
     return tmp_path, run

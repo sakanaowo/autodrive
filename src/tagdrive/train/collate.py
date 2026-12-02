@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from .conversation import build_messages
-from .export import read_samples, resolve
+from .export import read_samples, record_image_paths, resolve
 
 TRAJ_ARRAY_KEYS = ("ego_history_xyz", "ego_history_rot", "ego_future_xyz", "ego_future_rot")
 
@@ -99,7 +99,8 @@ class Phase1Collator:
         if missing:
             raise KeyError(f"{record['id']} has no images for {missing}")
         root = self.image_roots[record["clip_id"]]
-        images = {cam: [str(root / p) for p in record["images"][cam]] for cam in cams}
+        paths = record_image_paths(self.dir, self.meta, record, cams, root)
+        images = {cam: [str(path) for path in frames] for cam, frames in paths.items()}
         return build_messages(images, self.num_hist, self.num_fut, cams, cot=record.get("cot"))
 
     def __call__(self, records: list[dict[str, Any]]) -> dict[str, Any]:

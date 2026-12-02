@@ -40,7 +40,17 @@ export interface ReportCheck extends CheckDefinition {
   passed: boolean;
   value: number;
 }
+export interface SampleError {
+  id: string | null;
+  clip_id: string | null;
+  t0_us: number | null;
+  reason: "missing_image" | "past_tokens" | "future_tokens" | "loss_tokens" | "camera_count";
+}
 export interface NodeReport {
+  blocked_reason?: string;
+  blocked_count?: number;
+  sample_errors?: SampleError[];
+  original_call_date?: string;
   status: NodeStatus;
   failed_checks: number;
   available: boolean;
@@ -186,8 +196,8 @@ export interface JobLog { lines: string[]; next: number; status: Job["status"]; 
 export interface EstimateRow { clip_id: string; t_us: number; images: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
 export interface Estimate { run_id: string; keyframes_hash: string; rows: EstimateRow[]; total_usd: number | null }
 
-async function send<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function send<T>(method: string, url: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
+  const res = await fetch(url, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!res.ok) {
     let msg = `${res.status}`;
     let missing: string[] = [];
@@ -214,7 +224,7 @@ export const startJob = (runId: string, steps: string[], overwrite: boolean) =>
 export const getEstimate = (runId: string) => send<Estimate>("POST", `/api/runs/${enc(runId)}/estimate`);
 export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: number, overwrite: boolean) =>
   send<Job>("POST", `/api/runs/${enc(runId)}/jobs/api`, { steps, confirm_total_usd: confirmTotalUsd, overwrite });
-export const createRun = (mode: string, clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { mode, clips });
+export const createRun = (clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { clips });
 export interface RawClip {
   clip_id: string;
   missing?: string[];
@@ -224,41 +234,50 @@ export interface RawClip {
   camera_count?: number;
   expected_camera_count?: number;
 }
-export const getRawClips = (clips?: string[]) => {
+export const getRawClips = (clips?: string[], check = clips !== undefined) => {
   const params = new URLSearchParams();
-  if (clips) {
-    params.set("check", "true");
-    clips.forEach((clip) => params.append("clip", clip));
-  }
-  return getJson<RawClip[]>(`/api/clips${clips ? `?${params}` : ""}`);
+  if (check) params.set("check", "true");
+  clips?.forEach((clip) => params.append("clip", clip));
+  return getJson<RawClip[]>(`/api/clips${params.size ? `?${params}` : ""}`);
 };
 export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });
 
-export type ExportScope = "all" | "even" | "pick";
+export type FolderPurpose = "clip" | "export";
+export interface FolderEntry { name: string; path: string; kind: "clip_ok" | "clip_bad" | "dir" }
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  crumbs: Omit<FolderEntry, "kind">[];
+  entries: FolderEntry[];
+}
+export type FolderLocation = { path: string } | { root: "home" | "data" };
+export const getFolders = (purpose: FolderPurpose, location?: FolderLocation, run?: string) =>
+  getJson<FolderListing>(`/api/fs/dirs?${new URLSearchParams({ purpose, ...location, ...(run ? { run } : {}) })}`);
+export const inspectClip = (path: string) => getJson<RawClip>(`/api/clips/inspect?path=${enc(path)}`);
+export const createFolder = (parent: string, name: string) =>
+  send<{ path: string }>("POST", "/api/fs/mkdir", { parent, name });
+
 export interface ExportEntry {
   name: string;
   created: string;
-  scope: ExportScope | null;
   samples: number;
-  size_mb: number;
+  size_mb?: number;
+  missing: boolean;
   path: string;
 }
-export type ExportSelection = { phase: 1 | 2; n?: number; ids?: string[] };
-export interface ExportPreview { samples: number; clips: number; est_size_mb: number }
+export type ExportSelection = { phase: 1 | 2; out_parent?: string };
+export interface ExportPreview { samples: number; clips: number; est_size_mb: number; out_parent: string }
 export interface ExportResult { out_dir: string; count: number }
 
 const exportsUrl = (runId: string) => `/api/runs/${enc(runId)}/exports`;
 export const getExports = (runId: string, phase: 1 | 2) =>
   getJson<ExportEntry[]>(`${exportsUrl(runId)}?phase=${phase}`);
-export const previewExport = (runId: string, body: ExportSelection) => {
-  const url = `${exportsUrl(runId)}/preview`;
-  if (body.ids) return send<ExportPreview>("POST", url, body);
-  const query = new URLSearchParams({ phase: String(body.phase), scope: body.n === undefined ? "all" : "even" });
-  if (body.n !== undefined) query.set("n", String(body.n));
-  return getJson<ExportPreview>(`${url}?${query}`);
+export const previewExport = (runId: string, { phase, out_parent }: ExportSelection) => {
+  const query = new URLSearchParams({ phase: String(phase), ...(out_parent ? { out_parent } : {}) });
+  return getJson<ExportPreview>(`${exportsUrl(runId)}/preview?${query}`);
 };
-export const exportSamples = (runId: string, body: ExportSelection) =>
-  send<ExportResult>("POST", `/api/runs/${enc(runId)}/export`, body);
+export const exportSamples = (runId: string, body: ExportSelection, language: "vi" | "en") =>
+  send<ExportResult>("POST", `/api/runs/${enc(runId)}/export`, body, { "Accept-Language": language });
 
 // ---- human cut-in labels (T3e) -------------------------------------------------------------------------------
 export interface CutInLabel {

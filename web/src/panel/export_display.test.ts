@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Node's test types are not part of the browser project.
 import test from "node:test";
 // @ts-expect-error Node 26 imports the TypeScript file directly.
-import { exportTimestamp, formatStorageSize, missingSourceImageCount, nodeStatusKey, panelTabs, panelTab } from "./export_display.ts";
+import { exportFolder, shortFolderName, exportTimestamp, formatStorageSize, missingSourceImageCount, nodeStatusKey, panelTabs, panelTab } from "./export_display.ts";
 
 test("export panels offer overview and technical, including from old data links", () => {
   assert.deepEqual(panelTabs(1), ["overview", "technical"]);
@@ -43,4 +43,10 @@ test("only a structured missing image response provides a count for the dialog",
   assert.equal(missingSourceImageCount({ status: 500, detail }), undefined);
   assert.equal(missingSourceImageCount({ status: 422, detail: { ...detail, count: 0 } }), undefined);
   assert.equal(missingSourceImageCount(new Error("Network error")), undefined);
+});
+
+test("folder labels use only the last path segment", () => {
+  assert.equal(shortFolderName("/tmp/export packs///"), "export packs");
+  assert.equal(shortFolderName("/"), "/");
+  assert.equal(exportFolder("/tmp/mentor/demo_pack"), "/tmp/mentor");
 });

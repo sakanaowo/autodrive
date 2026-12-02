@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import os
+import datetime as dt
 import logging
+import os
 from pathlib import Path
 
 import yaml
@@ -14,6 +15,7 @@ from tagdrive.pipeline import Run
 from tagdrive.pipeline.graph import DATA_NODES, TRAINING
 from tagdrive.pipeline.report import node_status, step_report
 from tagdrive.pipeline.run import parse_run_id
+from tagdrive.pipeline.sample_validation import phase1_export_block
 from tagdrive.pipeline.steps import BLOCKS, MODES, STEPS, step
 
 from .jobs import list_jobs
@@ -102,6 +104,11 @@ def run_report(request: Request, run_id: str) -> dict:
         if node_id not in ("raw", "E1", "E2"):
             entry = steps.get(node_id) if isinstance(steps, dict) else None
             recorded = isinstance(entry, dict) and entry.get("how") in ("run", "reuse")
+            if node_id in ("P2.2", "P2.3") and recorded and entry["how"] == "reuse":
+                try:
+                    nodes[node_id]["original_call_date"] = dt.date.fromisoformat(entry["date"]).isoformat()
+                except (KeyError, TypeError, ValueError):
+                    pass
             output_clips = clips if step(node_id).per_clip else [None]
             try:
                 nodes[node_id]["has_output"] = recorded or any(
@@ -109,6 +116,12 @@ def run_report(request: Request, run_id: str) -> dict:
                 )
             except OSError as exc:
                 log.warning("Cannot list output for %s in %s: %s", node_id, run_id, exc)
+    if nodes["P2.3"]["status"] not in ("run", "reuse") and not (run.step_dir("P2.4") / "review.yaml").is_file():
+        nodes["P2.4"]["blocked_reason"] = "phase2_validation_required"
+    if block := phase1_export_block(run, steps if isinstance(steps, dict) else {}):
+        nodes["E1"]["blocked_reason"] = block["code"]
+        if "count" in block:
+            nodes["E1"]["blocked_count"] = block["count"]
     return {"run_id": run_id, "mode": mode, "clips": clips, "nodes": nodes}
 
 

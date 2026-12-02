@@ -1,6 +1,8 @@
 import type { RunSummary } from "../api";
 import { useLanguage, useT } from "../i18n";
 
+import { runLabel } from "./run_display";
+
 interface TopBarProps {
   runs: RunSummary[];
   runId: string | null;
@@ -19,10 +21,10 @@ export default function TopBar({ runs, runId, onSelectRun, onNewRun }: TopBarPro
         {t("run.select")}
         <select value={runId ?? ""} onChange={(event) => onSelectRun(event.target.value || null)}>
           <option value="">{t("pipeline.definition")}</option>
-          {runId && !runs.some((run) => run.run_id === runId) && <option value={runId}>{runId}</option>}
+          {runId && !runs.some((run) => run.run_id === runId) && <option value={runId}>{runLabel(runId, undefined, () => "")}</option>}
           {runs.map((run) => (
             <option key={run.run_id} value={run.run_id}>
-              {run.run_id} ({run.mode})
+              {runLabel(run.run_id, run.clips.length, (count) => t("run.clip_count", { count }))}
             </option>
           ))}
         </select>

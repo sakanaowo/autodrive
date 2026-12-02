@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from . import clips, coc, export, jobs, labels, media, pipeline, runs, samples, video
+from . import clips, coc, export, fs, jobs, labels, media, pipeline, runs, samples, video
 
 
 def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
@@ -17,6 +17,7 @@ def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     # the server is local only: a request with another Host (DNS rebinding) is refused
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
     app.state.data_root = Path(data_root)
+    app.state.fs_home = Path.home()
     app.state.jobs = jobs.JobRunner(app.state.data_root)
     app.include_router(runs.router)
     app.include_router(media.router)
@@ -24,6 +25,7 @@ def create_app(data_root: Path, static_dir: Path | None = None) -> FastAPI:
     app.include_router(samples.router)
     app.include_router(coc.router)
     app.include_router(clips.router)
+    app.include_router(fs.router)
     app.include_router(labels.router)
     app.include_router(jobs.router)
     app.include_router(export.router)

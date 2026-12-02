@@ -19,16 +19,16 @@ function edgesFrom(pairs: string) {
   });
 }
 
-test("transitive reduction keeps exactly the 16 visible pipeline dependencies", () => {
+test("retain all non-T1 dependencies and only the irreducible T1 edges", () => {
   const expected = edgesFrom(
-    "raw→T1 raw→T3 T1→T2 T1→T4 T3→T3e T4→P1.1 T4→P2.5 T2→P2.1 T3→P2.1 " +
-    "P1.1→P1.2 P1.1→E1 P2.1→P2.2 P2.2→P2.3 P2.2→P2.4 P2.4→P2.5 P2.5→E2",
+    "raw→T1 raw→T3 T1→T2 T1→P1.1 T3→T3e T2→P2.1 T2→P2.2 T3→P2.1 " +
+    "P1.1→P1.2 P1.2→E1 P2.1→P2.2 P2.2→P2.3 P2.2→P2.4 P2.2→P2.5 " +
+    "P2.3→P2.4 P2.4→P2.5 P2.5→E2",
   );
   assert.deepEqual(new Set(drawnEdges(edges)), new Set(expected));
-  assert.equal(drawnEdges(edges).length, 16);
-  assert.equal(edges.length, 23);
-  assert.deepEqual(drawnEdges(edgesFrom("a→b a→c b→d c→d a→d")), edgesFrom("a→b a→c b→d c→d"));
-  assert.deepEqual(drawnEdges(edgesFrom("a→b a→b b→c a→c a→c")), edgesFrom("a→b b→c"));
+  assert.equal(drawnEdges(edges).length, 17);
+  assert.deepEqual(drawnEdges(edgesFrom("T1→a T1→a a→b T1→b T1→b a→c a→c b→c")),
+    edgesFrom("T1→a a→b a→c b→c"));
 });
 
 test("direct neighbors include dependencies removed from the drawing", () => {
@@ -50,29 +50,23 @@ test("cards occupy the specified columns and rows without overlapping", () => {
   assert.equal(LANE_LABEL_WIDTH, 150);
   assert.deepEqual([CARD_WIDTH, CARD_HEIGHT], [156, 100]);
   assert.deepEqual([PLACEHOLDER_WIDTH, PLACEHOLDER_HEIGHT], [120, 26]);
-  assert.equal(column(1) - column(0) - CARD_WIDTH, 52);
-  assert.deepEqual(POSITIONS, {
-    T4: { x: column(2), y: rowY("preprocess", 0) },
-    raw: { x: column(0), y: rowY("preprocess", 1) },
-    T1: { x: column(1), y: rowY("preprocess", 1) },
-    T2: { x: column(2), y: rowY("preprocess", 1) },
-    T3: { x: column(1), y: rowY("preprocess", 2) },
-    T3e: { x: column(1), y: rowY("preprocess", 3) },
-    "P1.1": { x: column(3), y: rowY("phase1", 0) },
-    "P1.2": { x: column(3), y: rowY("phase1", 1) },
-    E1: { x: column(7), y: rowY("phase1", 0) },
-    "P2.1": { x: column(3), y: rowY("phase2", 0) },
-    "P2.2": { x: column(4), y: rowY("phase2", 0) },
-    "P2.3": { x: column(4), y: rowY("phase2", 1) },
-    "P2.4": { x: column(5), y: rowY("phase2", 0) },
-    "P2.5": { x: column(6), y: rowY("phase2", 0) },
-    E2: { x: column(7), y: rowY("phase2", 0) },
-  });
+  assert.ok(1582 / (LANE_WIDTH * (1 + layout.FIT_PADDING)) >= 0.78);
+  for (const [lane, ids] of [
+    ["phase1", ["P1.1", "P1.2", "E1"]],
+    ["phase2", ["P2.1", "P2.2", "P2.3", "P2.4", "P2.5", "E2"]],
+  ] as const) {
+    assert.deepEqual(ids.map((id) => POSITIONS[id].y), ids.map(() => rowY(lane, 0)));
+    const xs = ids.map((id) => POSITIONS[id].x);
+    assert.deepEqual(xs, [...xs].sort((a, b) => a - b));
+  }
+  assert.equal(POSITIONS.E1.x, POSITIONS.E2.x);
+  assert.equal(POSITIONS.T3.x, POSITIONS.T3e.x);
+  assert.ok(POSITIONS.T3.y < POSITIONS.T3e.y);
   assert.equal(PLACEHOLDER_POSITIONS.phase0_placeholder.x, column(0));
   assert.equal(PLACEHOLDER_POSITIONS.phase0_placeholder.y + PLACEHOLDER_HEIGHT / 2, LANES.phase0.height / 2);
   for (const [lane, { id }] of Object.entries(TRAINING_SINKS)) {
     const { x, y } = PLACEHOLDER_POSITIONS[id];
-    assert.equal(x, column(8));
+    assert.equal(x, column(9));
     assert.equal(y + PLACEHOLDER_HEIGHT / 2, rowY(lane as "phase1" | "phase2", 0) + CARD_HEIGHT / 2);
   }
   for (const [index, a] of cards.entries()) {
@@ -100,7 +94,7 @@ function segments(points: layout.Point[]) {
   });
 }
 
-test("routes have no card intersections and exactly one wire crossing", () => {
+test("routes have no card intersections and exactly the permitted wire crossings", () => {
   const routes = [
     ...drawnEdges(edges),
     ...Object.values(TRAINING_SINKS).map(({ id, source }) => ({ source, target: id })),
@@ -118,19 +112,6 @@ test("routes have no card intersections and exactly one wire crossing", () => {
         for (const b of other.segments) {
           if (a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top) continue;
 
-          // Count the fork at the end of the shorter branch as part of the shared horizontal run.
-          const shared = [route, other].find(({ id }) => id === "T4→P1.1");
-          const longer = [route, other].find(({ id }) => id === "T4→P2.5");
-          const shortSegment = shared === route ? a : b;
-          const longSegment = longer === route ? a : b;
-          if (shared && longer && longSegment === longer.segments[0] && longSegment.horizontal) {
-            const trunk = shared.segments[0];
-            const overlaps = shortSegment === trunk && trunk.horizontal &&
-              trunk.left === longSegment.left && trunk.top === longSegment.top && trunk.right < longSegment.right;
-            const branches = shortSegment === shared.segments[1] && !shortSegment.horizontal &&
-              shortSegment.left === trunk.right && shortSegment.top === longSegment.top;
-            if (overlaps || branches) continue;
-          }
           assert.notEqual(a.horizontal, b.horizontal, `${route.id} and ${other.id} share a segment`);
           const horizontal = a.horizontal ? a : b;
           const vertical = a.horizontal ? b : a;
@@ -141,9 +122,7 @@ test("routes have no card intersections and exactly one wire crossing", () => {
       }
     }
   }
-  assert.deepEqual([...crossings], [
-    `P1.1→E1 / T4→P2.5 at ${column(6) + CARD_WIDTH / 2},${rowY("phase1", 0) + CARD_HEIGHT / 2}`,
-  ]);
+  assert.deepEqual([...crossings], []);
 });
 
 test("unexpected edges use one warning and a straight fallback, including when it crosses a card", () => {
@@ -174,23 +153,16 @@ test("orthogonal corners round by 6 px and leave short segments and endpoints in
   assert.equal(roundedPath([{ x: 0, y: 0 }, { x: 10, y: 9 }]), "M 0 0 L 10 9");
 });
 
-test("routes use matched rows, check ports, and ordered wire lanes into P2.1", () => {
-  for (const { source, target } of edgesFrom("raw→T1 T1→T2 P1.1→E1 P2.1→P2.2 P2.2→P2.4 P2.4→P2.5 P2.5→E2")) {
+test("primary edges stay straight and bypass edges use the lane channels", () => {
+  for (const { source, target } of edgesFrom("raw→T1 T1→T2 P1.1→P1.2 P1.2→E1 P2.1→P2.2 P2.2→P2.3 P2.3→P2.4 P2.4→P2.5 P2.5→E2")) {
     const route = edgeRoute(source, target);
     assert.deepEqual([route.sourceHandle, route.targetHandle], ["right", "left"]);
     assert.equal(route.points.length, 2);
     assert.equal(route.points[0].y, route.points[1].y);
   }
-  for (const { source, target } of edgesFrom("T3→T3e P1.1→P1.2 P2.2→P2.3")) {
-    const route = edgeRoute(source, target);
-    assert.deepEqual([route.sourceHandle, route.targetHandle], ["bottom", "top"]);
-    assert.equal(route.points.length, 2);
-    assert.equal(route.points[0].x, route.points[1].x);
-  }
-  const fromT2 = edgeRoute("T2", "P2.1").points;
-  const fromT3 = edgeRoute("T3", "P2.1").points;
-  assert.ok(column(2) + CARD_WIDTH < fromT3[1].x && fromT3[1].x < fromT2[1].x && fromT2[1].x < column(3));
-  assert.ok(fromT2[3].y < fromT3[3].y);
+  assert.ok(edgeRoute("P2.2", "P2.4").points[1].y < POSITIONS["P2.3"].y);
+  assert.ok(edgeRoute("P2.2", "P2.5").points[1].y > POSITIONS["P2.4"].y + CARD_HEIGHT);
+  assert.deepEqual([edgeRoute("T3", "T3e").sourceHandle, edgeRoute("T3", "T3e").targetHandle], ["bottom", "top"]);
   for (const { id, source } of Object.values(TRAINING_SINKS)) {
     const { points } = edgeRoute(source, id);
     assert.equal(points.length, 2);
@@ -205,25 +177,32 @@ function visible(id: string, view: { x: number; y: number; zoom: number }, width
     && y * view.zoom + view.y >= 0 && (y + CARD_HEIGHT) * view.zoom + view.y <= height;
 }
 
-test("focus fits direct neighbors where possible and keeps the selected card visible at minimum zoom", () => {
-  const keyframeNeighbors = ["T1", "T2", "T3", "P2.2"];
-  const wide = focusViewport("P2.1", keyframeNeighbors, 760, 850)!;
-  assert.ok(wide.zoom > 0.65 && wide.zoom <= 1);
-  for (const id of ["P2.1", ...keyframeNeighbors]) assert.ok(visible(id, wide, 760, 850), id);
+function projectedCenter(id: string, view: { x: number; y: number; zoom: number }) {
+  const card = POSITIONS[id];
+  return {
+    x: (card.x + CARD_WIDTH / 2) * view.zoom + view.x,
+    y: (card.y + CARD_HEIGHT / 2) * view.zoom + view.y,
+  };
+}
 
-  const tight = focusViewport("P2.1", keyframeNeighbors, 515, 625)!;
-  assert.equal(tight.zoom, 0.65);
-  for (const id of ["P2.1", ...keyframeNeighbors]) assert.ok(visible(id, tight, 515, 625), id);
+test("focus fits direct neighbors when they fit around the selected card's vertical center", () => {
+  const neighbors = ["T1", "T2", "T3", "P2.2"];
+  const view = focusViewport("P2.1", neighbors, 760, 1200)!;
+  assert.ok(view.zoom > 0.85 && view.zoom <= 1);
+  assert.equal(projectedCenter("P2.1", view).y, 600);
+  for (const id of ["P2.1", ...neighbors]) assert.ok(visible(id, view, 760, 1200), id);
+});
 
-  const input = directNeighbors(edges, "T1");
-  const narrow = focusViewport("T1", [...input.inputs, ...input.consumers], 550, 635)!;
-  assert.equal(narrow.zoom, 0.65);
-  for (const id of ["T1", "raw", "T2", "T4"]) assert.ok(visible(id, narrow, 550, 635), id);
-
-  const large = focusViewport("E1", ["P1.1"], 2000, 1500)!;
-  assert.equal(large.zoom, 1);
-  assert.ok(visible("E1", large, 2000, 1500));
-  assert.ok(visible("P1.1", large, 2000, 1500));
+test("focus centers the selected card in both axes at the minimum zoom", () => {
+  for (const [id, width, height] of [["P2.2", 570, 640], ["E1", 470, 500], ["P2.1", 760, 620]] as const) {
+    const { inputs, consumers } = directNeighbors(edges, id);
+    const view = focusViewport(id, [...inputs, ...consumers], width, height)!;
+    assert.equal(view.zoom, 0.85);
+    const center = projectedCenter(id, view);
+    assert.ok(Math.abs(center.x - width / 2) < 1e-6);
+    assert.ok(Math.abs(center.y - height / 2) < 1e-6);
+    assert.ok(visible(id, view, width, height));
+  }
 });
 
 test("focus falls back to the full graph for an unknown selection and ignores unplaced neighbors", () => {

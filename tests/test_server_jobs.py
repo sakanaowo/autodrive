@@ -43,8 +43,10 @@ def run(root):
 
 
 @pytest.fixture
-def client(root, run):
-    return TestClient(create_app(root))
+def client(root, run, tmp_path):
+    app = create_app(root)
+    app.state.fs_home = tmp_path
+    return TestClient(app)
 
 
 # ---- JobRunner ---------------------------------------------------------------------------------------------
@@ -188,14 +190,13 @@ def test_create_run(root):
     import datetime as dt
     client = TestClient(create_app(root))
     today = dt.date.today().isoformat()
-    r = client.post("/api/runs", json={"mode": "smoke", "clips": [CLIP_ID]})
-    assert r.status_code == 200 and r.json()["run_id"] == f"{today}_smoke"
-    assert client.post("/api/runs", json={"mode": "smoke", "clips": [CLIP_ID]}).json()["run_id"] == f"{today}_smoke_b"
-    assert (root / "pipeline" / f"{today}_smoke" / "run.yaml").is_file()
-    assert client.post("/api/runs", json={"mode": "big", "clips": [CLIP_ID]}).status_code == 422
-    assert client.post("/api/runs", json={"mode": "smoke", "clips": ["nope"]}).status_code == 422
-    assert client.post("/api/runs", json={"mode": "smoke", "clips": []}).status_code == 422
-    assert client.post("/api/runs", json={"mode": "full", "clips": ["../raw"]}).status_code == 422
+    r = client.post("/api/runs", json={"clips": [CLIP_ID]})
+    assert r.status_code == 200 and r.json()["run_id"] == f"{today}_full"
+    assert client.post("/api/runs", json={"clips": [CLIP_ID]}).json()["run_id"] == f"{today}_full_b"
+    assert (root / "pipeline" / f"{today}_full" / "run.yaml").is_file()
+    assert client.post("/api/runs", json={"clips": ["nope"]}).status_code == 422
+    assert client.post("/api/runs", json={"clips": []}).status_code == 422
+    assert client.post("/api/runs", json={"clips": ["../raw"]}).status_code == 422
 
 
 # ---- clips -------------------------------------------------------------------------------------------------

@@ -45,3 +45,11 @@ export function missingSourceImageCount(error: unknown) {
       || !Number.isInteger(detail.count) || detail.count <= 0) return undefined;
   return detail.count;
 }
+
+export function shortFolderName(path: string): string {
+  return path.replace(/\/+$/, "").split("/").at(-1) || "/";
+}
+
+export function exportFolder(path: string): string {
+  return path.slice(0, path.lastIndexOf("/")) || "/";
+}

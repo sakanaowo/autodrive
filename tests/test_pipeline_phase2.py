@@ -103,7 +103,11 @@ def test_p2_3_reuse_needs_every_label_validated(run, tmp_path):
 
 
 def test_p2_4_skeleton_once_then_never_touched(run, tmp_path):
-    p2_2_coc_vlm(run, reuse=old_coc_run(tmp_path / "old", ok_times(run)))
+    old = old_coc_run(tmp_path / "old", ok_times(run))
+    p2_2_coc_vlm(run, reuse=old)
+    with pytest.raises(ValueError, match="P2.3"):
+        p2_4_human_review(run)
+    p2_3_vlm_validation(run, reuse=old)
     p2_4_human_review(run)
     path = run.step_dir("P2.4") / "review.yaml"
     skeleton = yaml.safe_load(path.read_text())
@@ -136,7 +140,8 @@ def test_p2_5_to_p2_7_with_a_reused_train_run(run, tmp_path):
     meta, records = read_samples(out)
     assert [r["cot"] for r in records] == ["s2500000"] and meta["used"][0]["cot_source"] == "vlm"
     assert json.loads((out / "checks.json").read_text())["skipped"] == []
-    assert len(read_samples(out / "pack")[1]) == 1 and "pack/ gồm 1 mẫu, mọi mẫu" in run.record["steps"]["P2.5"]["note"]
+    assert not (out / "pack").exists()
+    assert "split" not in meta["clips"][CLIP_ID]
 
     train = tmp_path / "phase2_train"
     (train / "adapter").mkdir(parents=True)
@@ -159,13 +164,13 @@ def test_p2_5_to_p2_7_with_a_reused_train_run(run, tmp_path):
         p2_6_train(run, overwrite=True, reuse=train)
 
 
-def test_refresh_review_note(run):
+def test_refresh_review_note(run, tmp_path):
     from tagdrive.coc.review import save_review_entry
     from tagdrive.pipeline.phase2 import refresh_review_note
     t = ok_times(run)[0]
-    (run.step_dir("P2.2") / CLIP_ID).mkdir(parents=True, exist_ok=True)
-    (run.step_dir("P2.2") / CLIP_ID / f"cot_{t}.yaml").write_text(yaml.safe_dump(
-        {"event_start_timestamp": t, "final_content": {"ego_behavior_schema": {"effect_on_ego_behavior": "s"}}}))
+    old = old_coc_run(tmp_path / "old", [t])
+    p2_2_coc_vlm(run, reuse=old)
+    p2_3_vlm_validation(run, reuse=old)
     p2_4_human_review(run)
     assert "0/1 câu đã duyệt (chưa có)" in run.record["steps"]["P2.4"]["note"]
     save_review_entry(run.step_dir("P2.4") / "review.yaml", run.step_dir("P2.2"), CLIP_ID, t, "ok", "", "", "web")

@@ -11,7 +11,11 @@ from tagdrive.data.calib import load_calibration_period
 from tagdrive.data.frames import stamped_images
 from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
 
-NUM_CAMERAS = 8
+from tagdrive.train.conversation import VF_CAMERAS
+
+from .paths import allowed_directory
+
+NUM_CAMERAS = len(VF_CAMERAS)
 
 router = APIRouter(prefix="/api/clips")
 
@@ -26,16 +30,24 @@ def check_raw_clip(path: str | Path) -> list[str]:
 
 
 def _camera_count(path: Path) -> int:
-    return sum(p.is_dir() for p in (path / "CAMERA").glob("CAM_P_*"))
+    return sum((path / "CAMERA" / camera).is_dir() for camera in VF_CAMERAS)
 
 
-def _raw_clip_issues(path: Path, camera_count: int) -> list[str]:
+def quick_clip_issues(path: Path, camera_count: int | None = None) -> list[str]:
     missing: list[str] = []
+    if camera_count is None:
+        camera_count = _camera_count(path)
     if camera_count < NUM_CAMERAS:
         missing.append(f"CAMERA/CAM_P_* (có {camera_count}/{NUM_CAMERAS} camera)")
     others = path / "OTHERS"
-    if not others.is_dir() or not any("NAV" in p.relative_to(others).as_posix() for p in others.rglob("*.csv")):
+    if not others.is_dir() or not any("NAV" in p.relative_to(others).as_posix() and p.is_file()
+                                      for p in others.rglob("*.csv")):
         missing.append("OTHERS/*NAV*.csv")
+    return missing
+
+
+def _raw_clip_issues(path: Path, camera_count: int) -> list[str]:
+    missing = quick_clip_issues(path, camera_count)
     calib_dir = path / "Calibration_params"
     if not calib_dir.is_dir():
         missing.append("Calibration_params/")
@@ -92,22 +104,25 @@ def list_clips(request: Request, check: bool = False, clip: list[str] | None = Q
     return rows
 
 
+@router.get("/inspect")
+def inspect_clip(request: Request, path: str) -> dict:
+    src = allowed_directory(request, path)
+    return {"clip_id": src.name, **_checked_clip(src)}
+
+
 @router.post("")
 def add_clip(request: Request, body: ClipBody) -> dict:
-    src = Path(body.path)
-    if not src.is_absolute():
-        raise HTTPException(422, {"message": "Đường dẫn phải là đường dẫn tuyệt đối", "missing": []})
-    if not src.is_dir():
-        raise HTTPException(422, {"message": "Không có thư mục này", "missing": []})
+    src = allowed_directory(request, body.path)
     if not src.name:
         raise HTTPException(422, {"message": "Thư mục không có tên", "missing": []})
     missing = check_raw_clip(src)
     if missing:
         raise HTTPException(422, {"message": "Thư mục clip còn thiếu", "missing": missing})
-    raw = Path(request.app.state.data_root) / "raw"
+    raw = allowed_directory(request, request.app.state.data_root.resolve() / "raw", allow_missing=True)
     raw.mkdir(parents=True, exist_ok=True)
     link = raw / src.name
-    if link.exists() or link.is_symlink():
-        raise HTTPException(409, f"data/raw đã có clip tên {src.name}")
-    link.symlink_to(src.resolve(), target_is_directory=True)
+    try:
+        link.symlink_to(src, target_is_directory=True)
+    except FileExistsError:
+        raise HTTPException(409, {"code": "clip_already_added"}) from None
     return {"clip_id": src.name}

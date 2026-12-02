@@ -26,6 +26,7 @@ from tagdrive.train.export import read_samples, resolve
 from .exports import SAMPLE_STEPS, completed_packs, export_history, manifest_stamp, path_mtimes, preview_export_pack
 from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
+from .sample_validation import SAMPLE_ERROR_LIMIT, VALIDATION_FILE, SampleError
 from .steps import BY_ID, REUSE, RUN
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ class StepReport(TypedDict):
     metrics: list[Metric]
     checks: list[Check]
     error: NotRequired[str]
+    sample_errors: NotRequired[list[SampleError]]
 
 
 _OPERATORS = {"==": operator.eq, "<=": operator.le, ">=": operator.ge}
@@ -302,23 +304,40 @@ def _legacy_token_summary(path: Path) -> dict[str, int]:
 
 def _report_p1_2(run: Run) -> StepReport:
     out = run.step_dir("P1.2")
+    metrics, checks = [], []
+    validation_path = out / VALIDATION_FILE
+    validation = _read_json(validation_path) if validation_path.is_file() else None
+    sample_errors = []
+    if validation is not None:
+        checked, invalid = validation["samples_checked"], validation["samples_invalid"]
+        if type(checked) is not int or type(invalid) is not int or not 0 <= invalid <= checked:
+            raise ValueError("Invalid sample validation counts")
+        metrics.append(_metric("samples_checked", checked))
+        checks.append(_check("all_samples_valid", invalid, "count"))
+        sample_errors = validation.get("sample_errors", [])[:min(invalid, SAMPLE_ERROR_LIMIT)]
     # Overwrite can leave outputs for earlier sample names in the step directory.
     paths = list(out.glob("*_summary.json")) or list(out.glob("*_tokens.txt"))
-    if not paths:
-        return _unavailable()
-    path = max(paths, key=lambda path: (path.stat().st_mtime_ns, path.name))
-    summary = _read_json(path) if path.suffix == ".json" else _legacy_token_summary(path)
-    counts = [summary[key] for key in _TOKEN_FIELDS]
-    if any(type(count) is not int or count < 0 for count in counts):
-        raise ValueError("Token counts must be non-negative integers")
-    return _report([_metric(key, count) for key, count in zip(_TOKEN_FIELDS, counts)],
-                   [_check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS)])
+    if validation is not None and invalid == checked:
+        validation_time = validation_path.stat().st_mtime_ns
+        paths = [path for path in paths if path.stat().st_mtime_ns >= validation_time]
+    if paths:
+        path = max(paths, key=lambda path: (path.stat().st_mtime_ns, path.name))
+        summary = _read_json(path) if path.suffix == ".json" else _legacy_token_summary(path)
+        counts = [summary[key] for key in _TOKEN_FIELDS]
+        if any(type(count) is not int or count < 0 for count in counts):
+            raise ValueError("Token counts must be non-negative integers")
+        metrics.extend(_metric(key, count) for key, count in zip(_TOKEN_FIELDS, counts))
+        checks.insert(0, _check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS))
+    result = _report(metrics, checks) if metrics else _unavailable()
+    if sample_errors:
+        result["sample_errors"] = sample_errors
+    return result
 
 
 _EXPORT_CACHE_BUCKET_S = 30
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=128)
 def _export_inputs(out: Path, manifest: tuple[int | None, ...]) -> tuple[dict, list[dict], tuple[Path, ...]]:
     try:
         meta, records = read_samples(out)
@@ -346,7 +365,7 @@ def _export_readiness(out: Path, base: Path, phase: int, manifest: tuple[int | N
     if not records:
         return 0, 0, 0
     try:
-        size = preview_export_pack(out, base, phase, meta, records, "all", None)["est_size_mb"]
+        size = preview_export_pack(out, base, phase, meta, records)["est_size_mb"]
     except FileNotFoundError:
         # Keep the export action available so the dialog can diagnose the missing source files.
         size = ""
@@ -410,14 +429,18 @@ def _report_p2_2(run: Run) -> StepReport:
     except FileNotFoundError:
         if not traces:
             return _unavailable()
+    validation_cost = next((m["value"] for m in step_report(run, "P2.3")["metrics"]
+                            if m["key"] == "cost_usd"), 0)
     return _report([_metric("traces", traces), _metric("input_tokens", input_tokens),
-                    _metric("output_tokens", output_tokens), _metric("cost_usd", fsum(costs), "usd")])
+                    _metric("output_tokens", output_tokens), _metric("cost_usd", fsum(costs), "usd"),
+                    _metric("phase2_cost_usd", fsum([*costs, validation_cost]), "usd")])
 
 
 def _report_p2_3(run: Run) -> StepReport:
     out = run.step_dir("P2.3")
     found = False
     metrics = []
+    usage = []
     for stage in range(1, 4):
         scores = defaultdict(list)
         for path in sorted(out.glob(f"coc_eval_stage{stage}_*.json")):
@@ -426,6 +449,8 @@ def _report_p2_3(run: Run) -> StepReport:
             if not isinstance(rows, list):
                 raise ValueError(f"{path.name} must contain a list")
             for row in rows:
+                if row.get("usage") is not None:
+                    usage.append(row["usage"])
                 # Current outputs nest scores under evaluation. Failed evaluations have no scores.
                 evaluation = row.get("evaluation", row)
                 if evaluation is None:
@@ -435,6 +460,12 @@ def _report_p2_3(run: Run) -> StepReport:
                         scores[field].append(value)
         metrics.extend(_metric(f"stage{stage}.{field}", fmean(values), "ratio")
                        for field, values in sorted(scores.items()))
+    if usage:
+        metrics.extend([
+            _metric("input_tokens", sum(row["prompt_tokens"] for row in usage)),
+            _metric("output_tokens", sum(row["response_tokens"] for row in usage)),
+            _metric("cost_usd", fsum(row["cost_usd"] for row in usage if row.get("cost_usd") is not None), "usd"),
+        ])
     return _report(metrics) if found else _unavailable()
 
 

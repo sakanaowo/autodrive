@@ -26,7 +26,7 @@ from tagdrive.fileio import write_atomic
 from tagdrive.pipeline import Run
 from tagdrive.pipeline.phase2 import keyframes_hash
 from tagdrive.pipeline.run import next_run_id
-from tagdrive.pipeline.steps import MODES, STEPS
+from tagdrive.pipeline.steps import STEPS
 
 from .clips import raw_clips
 from .paths import get_run
@@ -36,7 +36,7 @@ SCRIPTS = REPO_ROOT / "scripts"
 JOB_ID = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 # step id (lower case, as the scripts take it) -> script; training steps and the paid steps are not here
 FREE_STEPS = {
-    "t1": "preprocess", "t2": "preprocess", "t3": "preprocess", "t3e": "preprocess", "t4": "preprocess",
+    "t1": "preprocess", "t2": "preprocess", "t3": "preprocess", "t3e": "preprocess",
     "p1.1": "phase1", "p1.2": "phase1", "p2.1": "phase2", "p2.4": "phase2", "p2.5": "phase2",
 }
 API_STEPS = ("p2.2", "p2.3")
@@ -268,7 +268,6 @@ router = APIRouter(prefix="/api")
 
 
 class NewRun(BaseModel):
-    mode: str
     clips: list[str]
 
 
@@ -298,15 +297,13 @@ def _start(request: Request, run: Run, commands: list[list[str]], steps: list[st
 @router.post("/runs")
 def create_run(request: Request, body: NewRun) -> dict:
     root = request.app.state.data_root
-    if body.mode not in MODES:
-        raise HTTPException(422, f"mode phải là một trong {', '.join(MODES)}")
     if not body.clips:
         raise HTTPException(422, "chưa chọn clip nào")
     have = set(raw_clips(root))
     absent = sorted(set(body.clips) - have)
     if absent:
         raise HTTPException(422, f"không có clip trong data/raw: {', '.join(absent)}")
-    run_id = next_run_id(root, dt.date.today().isoformat(), body.mode)
+    run_id = next_run_id(root, dt.date.today().isoformat(), "full")
     run = Run.open(root, run_id, sorted(set(body.clips)))
     return {"run_id": run.run_id, "mode": run.mode, "clips": run.clips}
 
@@ -315,6 +312,9 @@ def create_run(request: Request, body: NewRun) -> dict:
 def start_job(request: Request, run_id: str, body: FreeJob) -> dict:
     run = get_run(request, run_id)
     steps = _check_steps(run, body.steps, FREE_STEPS)
+    if ("p2.4" in steps and not (run.step_dir("P2.4") / "review.yaml").is_file()
+            and (run.record["steps"].get("P2.3") or {}).get("how") not in ("run", "reuse")):
+        raise HTTPException(409, {"code": "phase2_validation_required"})
     sample = body.sample
     if sample is not None:
         clip, _, t0 = sample.rpartition(":")

@@ -1,12 +1,12 @@
 """Block `preprocess` (tiền xử lý) of the pipeline: T1 standard clip, T2 meta-action, T3 scenario tagger (cut-in),
-T3e tagger eval, T4 split (mode full only). Output: data/pipeline/<run>/preprocess/.
+T3e tagger eval. Output: data/pipeline/<run>/preprocess/.
 
 Usage:
   python scripts/preprocess.py all --run 2026-11-26_smoke [--clips CLIP ...] [--overwrite]
   python scripts/preprocess.py t3e --run 2026-11-26_smoke --labels-from data/labels
   python scripts/preprocess.py t1 t2 --run ...
 
-A new run is created on first use, with --clips or else every clip in data/raw/. `all` = t1 t2 t3 t3e t4.
+A new run is created on first use, with --clips or else every clip in data/raw/. `all` = t1 t2 t3 t3e.
 Steps refuse to write over existing output unless --overwrite; human label files are never overwritten.
 """
 

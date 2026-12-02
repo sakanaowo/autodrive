@@ -1,4 +1,4 @@
-import { fileUrl } from "../api";
+import { clipLabel, fileUrl, type NodeReport } from "../api";
 import CameraGrid from "../components/CameraGrid";
 import { LegendItems, MediaCaption } from "../components/ColorLegend";
 import TokenStrip from "../components/TokenStrip";
@@ -37,7 +37,41 @@ function ModelInput({ runId, output, clipId, conversation, loaded }: {
   );
 }
 
-export default function ConversationView({ runId, files, itemKey, onSelectItem }: StepViewProps) {
+function SampleErrors({ report }: { report?: NodeReport }) {
+  const t = useT();
+  const format = useDataFormatting();
+  const errors = report?.sample_errors;
+  if (!errors?.length) return null;
+  const total = report?.checks.find(({ key }) => key === "all_samples_valid")?.value ?? errors.length;
+  return (
+    <section className="data-block inspection-errors">
+      <h3>{t("data.inspection.invalid_title")}</h3>
+      {total > errors.length && <p className="muted">{t("data.inspection.invalid_count", {
+        shown: format(errors.length, "count"), total: format(total, "count"),
+      })}</p>}
+      <div className="data-table-scroll">
+        <table className="grid">
+          <thead><tr>
+            <th scope="col">{t("data.clip")}</th>
+            <th scope="col">{t("data.inspection.invalid_time")}</th>
+            <th scope="col">{t("data.inspection.invalid_reason")}</th>
+          </tr></thead>
+          <tbody>
+            {errors.map(({ id, clip_id, t0_us, reason }, index) => (
+              <tr key={`${id}/${index}`}>
+                <th scope="row" title={id ?? clip_id ?? undefined}>{clip_id ? clipLabel(clip_id) : "—"}</th>
+                <td className="numeric">{format(t0_us === null ? null : t0_us / 1e6, "s")}</td>
+                <td>{t(`data.inspection.reason.${reason}`)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export default function ConversationView({ runId, files, itemKey, onSelectItem, report }: StepViewProps & { report?: NodeReport }) {
   const t = useT();
   const format = useDataFormatting();
   const samples = inspectionSamples(files.map(({ path }) => path));
@@ -55,10 +89,14 @@ export default function ConversationView({ runId, files, itemKey, onSelectItem }
   const imageLabel = cameraCount > 0 && cameraFrames.every((count) => count === framesPerCamera)
     ? t("data.input_image_count", { cameras: cameraCount, frames: framesPerCamera }) : t("data.input_images");
 
-  if (!selected) return <ViewStatus noResult />;
+  if (!selected) return <div className="view">
+    <SampleErrors report={report} />
+    <ViewStatus noResult />
+  </div>;
 
   return (
     <section className="view">
+      <SampleErrors report={report} />
       <label className="data-clip">
         {t("data.sample")}
         <select title={clipId ?? undefined} value={selected.stem} onChange={(event) => onSelectItem?.(event.target.value)}>

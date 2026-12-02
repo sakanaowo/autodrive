@@ -23,13 +23,13 @@ from tagdrive.coc.validate import STAGES
 from tagdrive.prep.sample import PreparedClip
 from tagdrive.schema import read_jsonl
 from tagdrive.train.collate import Phase1Collator
-from tagdrive.train.export import pack_phase1, read_samples
+from tagdrive.train.export import read_samples
 from tagdrive.train.phase2 import export_phase2
 from tagdrive.train.tokens import DEFAULT_CONFIG
 from tagdrive.train.viz import plot_phase2_answers, plot_phase2_loss
 from tagdrive.viz import plot_keyframes
 
-from .phase1 import MODEL_ID, VLM, read_ids, reuse_output
+from .phase1 import MODEL_ID, VLM, read_ids, reuse_output, train_set
 from .preprocess import CONFIGS, FRONT
 from .run import Run, clip_label
 from .steps import REUSE, RUN
@@ -227,6 +227,8 @@ def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = No
     write the empty skeleton listing the labels of P2.2. Reports labels still without a verdict."""
     out = run.prepare("P2.4", overwrite=overwrite)
     path = out / "review.yaml"
+    if not path.is_file() and (run.record["steps"].get("P2.3") or {}).get("how") not in (RUN, REUSE):
+        raise ValueError("P2.3 must complete before creating the human review")
     labels = labels_of(run.step_dir("P2.2"))
     how, source, note = RUN, None, ""
     if path.exists():
@@ -250,44 +252,27 @@ def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = No
 
 
 # ---- P2.5 ----------------------------------------------------------------------------------------------------
-def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG, pack_ids: Path | None = None) -> None:
-    """One sample per usable label of P2.2 as judged in P2.4 (a person's sentence first, else the VLM's when ok).
-    Mode smoke: `pack/` of every sample, or exactly the ids of `pack_ids` (samples.txt of a reused train run).
-    Mode full: the clip splits of T4 in dataset.json."""
+def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG) -> None:
+    """Build one sample per usable CoC label, with human corrections taking priority."""
     out = run.prepare("P2.5", overwrite=overwrite)
-    for sub in ("arrays", "pack"):
-        shutil.rmtree(out / sub, ignore_errors=True)
-    splits = None
-    if run.mode == "full":
-        split = json.loads((run.step_dir("T4") / "split.json").read_text())
-        splits = {c: v["split"] for c, v in split["clips"].items()}
+    shutil.rmtree(out / "arrays", ignore_errors=True)
     meta = export_phase2(run.step_dir("P2.2"), run.step_dir("P2.4") / "review.yaml",
-                         [run.step_dir("T1", c) for c in run.clips], out, config_path=config, splits=splits)
+                         [run.step_dir("T1", c) for c in run.clips], out, config_path=config)
     sources = [u["cot_source"] for u in meta["used"]]
     note = (f"{meta['num_samples']} mẫu ({sources.count('vlm')} câu VLM được duyệt ok, "
             f"{sources.count('human_corrected')} câu người sửa), bỏ {len(meta['skipped'])} câu")
-    if run.mode == "smoke":
-        _, records = read_samples(out)
-        ids = read_ids(pack_ids) if pack_ids is not None else [r["id"] for r in records]
-        packed = pack_phase1(out, out / "pack", ids)
-        how = f"đúng các mẫu đã train, id lấy từ `{pack_ids}`" if pack_ids is not None else "mọi mẫu"
-        note += f"; pack/ gồm {packed['num_samples']} mẫu, {how}"
     print(f"P2.5: {note}")
     run.record_step("P2.5", RUN, note=note)
 
 
 # ---- P2.6, P2.7 ----------------------------------------------------------------------------------------------
 def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, init_from: Path | None = None,
-               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None) -> None:
+               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None, pack_ids: Path | None = None) -> None:
     """Phase 2 training from the phase 1 model (`init_from`, default P1.3 of the run: `adapter/` in mode smoke,
     `checkpoint/` in mode full). Trains on the pack (smoke) or the train split (full). `reuse`: a phase 2 train
     output folder to copy in instead; its samples.txt must be the samples of P2.5 it was trained on."""
     src = run.step_dir("P2.5")
-    if run.mode == "smoke":
-        dataset, records = src / "pack", read_samples(src / "pack")[1]
-    else:
-        meta, all_records = read_samples(src)
-        dataset, records = src, [r for r in all_records if meta["clips"][r["clip_id"]]["split"] == "train"]
+    dataset, records = train_set(run, "P2.5", pack_ids)
     from tagdrive.train.phase2_train import KIND, train_phase2  # imports torch: kept out of module import
 
     kind = KIND[run.mode]

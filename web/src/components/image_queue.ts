@@ -20,7 +20,17 @@ export function createImageQueue(limit = MAX_IMAGE_REQUESTS, timeoutMs = IMAGE_R
   return (load: (signal: AbortSignal) => Promise<void>) => {
     const controller = new AbortController();
     // Waiting in the queue does not consume the request's timeout.
-    const start = () => load(AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]));
+    const start = async () => {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
+      let onAbort!: () => void;
+      const aborted = new Promise<void>((resolve) => { onAbort = () => resolve(); });
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        await Promise.race([load(signal), aborted]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
     pending.push(start);
     next();
     return () => {

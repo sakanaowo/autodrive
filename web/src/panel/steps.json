@@ -45,25 +45,15 @@
       "label_videos/<clip>.mp4"
     ]
   },
-  "T4": {
-    "inputs": [
-      "artifact.t1_clip_metadata"
-    ],
-    "outputs": [
-      "split.json"
-    ]
-  },
   "P1.1": {
     "inputs": [
-      "artifact.t1_clips",
-      "artifact.t4_split"
+      "artifact.t1_clips"
     ],
     "outputs": [
       "samples.jsonl",
       "arrays/<clip>/<t0>.npz",
       "dataset.json",
-      "checks.json",
-      "artifact.smoke_pack"
+      "checks.json"
     ]
   },
   "P1.2": {
@@ -75,7 +65,8 @@
       "*_conversation.txt",
       "*_tokens.txt",
       "*_input.png",
-      "*_answer.png"
+      "*_answer.png",
+      "sample_validation.json"
     ]
   },
   "P2.1": {
@@ -116,7 +107,8 @@
   },
   "P2.4": {
     "inputs": [
-      "artifact.p22_traces"
+      "artifact.p22_traces",
+      "artifact.p23_scores"
     ],
     "outputs": [
       "review.yaml"
@@ -132,8 +124,7 @@
       "samples.jsonl",
       "arrays/",
       "dataset.json",
-      "checks.json",
-      "artifact.smoke_pack"
+      "checks.json"
     ]
   }
 }

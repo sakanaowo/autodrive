@@ -1,13 +1,19 @@
 import type { CocReview } from "../api";
 
-export type ReviewEdit = { kind: "draft"; base: CocReview; value: CocReview } | { kind: "updated" };
-const UPDATED: ReviewEdit = { kind: "updated" };
+type Draft = { kind: "draft"; base: CocReview; value: CocReview; previous?: CocReview };
+export type ReviewEdit = Draft | { kind: "updated"; value: CocReview };
 
-export function reviewDraftFor(edit: ReviewEdit | undefined, review: CocReview) {
+export function reviewDraftFor(edit: ReviewEdit | undefined, review: CocReview): ReviewEdit | undefined {
   if (edit?.kind !== "draft") return edit;
   const { base } = edit;
   return base.verdict === review.verdict && base.note === review.note
-    && base.corrected_coc === review.corrected_coc && base.reviewer === review.reviewer ? edit : UPDATED;
+    && base.corrected_coc === review.corrected_coc && base.reviewer === review.reviewer ? edit : { kind: "updated", value: edit.value };
+}
+
+export function editReview(edit: ReviewEdit | undefined, saved: CocReview, value: CocReview, restore = false): Draft {
+  if (restore) return { kind: "draft", base: saved, value };
+  if (edit?.kind === "draft") return { ...edit, value };
+  return { kind: "draft", base: saved, value, previous: edit?.value };
 }
 
 export function reconcileReviewDrafts(drafts: ReadonlyMap<string, ReviewEdit>, reviews: Iterable<[string, CocReview]>) {

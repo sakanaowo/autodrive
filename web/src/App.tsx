@@ -1,3 +1,4 @@
+import { runLabel } from "./components/run_display";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentJob, getPipeline, getRunReport, getRuns, type CurrentJob, type PipelineGraph, type RunReport, type RunSummary } from "./api";
 import PipelineCanvas from "./canvas/PipelineCanvas";
@@ -131,7 +132,7 @@ function AppContent() {
       />
       <div className={selectedNode ? "body body-with-panel" : "body"}>
         <main className="pipeline-main">
-          <h1>{runId ?? t("pipeline.definition")}</h1>
+          <h1>{runId ? runLabel(runId, clips?.length, (count) => t("run.clip_count", { count })) : t("pipeline.definition")}</h1>
           {runsError && <p className="error" role="alert">{t("error.load_runs", { error: runsError })}</p>}
           {graphError && <p className="error" role="alert">{t("error.load_pipeline", { error: graphError })}</p>}
           {currentReport?.failed && <p className="run-report-notice" role="status">{t("run.report_unavailable")}</p>}

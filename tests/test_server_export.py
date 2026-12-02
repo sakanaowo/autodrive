@@ -7,9 +7,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from server_fixtures import RUN_ID, server_run  # noqa: F401
+from server_fixtures import RUN_ID, make_server_run
 from tagdrive.pipeline import Run
+from tagdrive.pipeline.sample_validation import phase1_manifest_stamp, validate_phase1_samples, write_validation
 from tagdrive.server.app import create_app
+from tagdrive.train.conversation import VF_CAMERAS
 from tagdrive.train.export import read_samples, resolve
 
 URL = f"/api/runs/{RUN_ID}/export"
@@ -18,8 +20,14 @@ PREVIEW = f"{HISTORY}/preview"
 
 
 @pytest.fixture
-def client(server_run):
-    data_root, _ = server_run
+def client(tmp_path):
+    data_root, run = make_server_run(tmp_path, cams=tuple(VF_CAMERAS))
+    source = run.step_dir("P1.1")
+    meta, records = read_samples(source)
+    out = run.prepare("P1.2")
+    validation = validate_phase1_samples(source, meta, records)
+    write_validation(out, phase1_manifest_stamp(source), len(records), validation)
+    run.record_step("P1.2", "run")
     return TestClient(create_app(data_root)), data_root
 
 
@@ -38,16 +46,40 @@ def _check_pack(out: Path, count: int):
     return meta, records
 
 
-def test_phase1_n_is_readable_elsewhere(client, tmp_path_factory):
-    c, data_root = client
-    r = c.post(URL, json={"phase": 1, "n": 2})
-    assert r.status_code == 200 and r.json()["count"] == 2
+def test_phase1_exports_all_to_an_allowed_external_folder(client, tmp_path_factory):
+    c, root = client
+    home = tmp_path_factory.mktemp("home")
+    c.app.state.fs_home = home
+    parent = home / "mentor"
+    parent.mkdir()
+    count = len(_ids(c, 1))
+    r = c.post(URL, json={"phase": 1, "out_parent": str(parent)})
+    assert r.status_code == 200 and r.json()["count"] == count
     out = Path(r.json()["out_dir"])
-    assert out.parent == data_root / "exports" / RUN_ID and out.name.startswith("phase1_")
+    assert out.parent == parent and out.name.startswith(f"{RUN_ID}_phase1_")
+    row = json.loads((root / "exports" / "index.jsonl").read_text())
+    assert row == {"run": RUN_ID, "phase": 1, "path": str(out), "created": row["created"], "samples": count}
+    history, = c.get(HISTORY, params={"phase": 1}).json()
+    assert history["path"] == str(out) and history["missing"] is False and history["samples"] == count
     elsewhere = tmp_path_factory.mktemp("other") / "pack"
-    shutil.copytree(out, elsewhere)  # moved to another directory, nothing refers back to the run
-    shutil.rmtree(data_root / "pipeline")
-    _check_pack(elsewhere, 2)
+    shutil.move(out, elsewhere)
+    history, = c.get(HISTORY, params={"phase": 1}).json()
+    assert history["path"] == str(out) and history["missing"] is True
+    shutil.rmtree(root / "pipeline")
+    _check_pack(elsewhere, count)
+
+
+def test_export_rejects_outside_root_and_releases_slot(client, tmp_path_factory):
+    c, root = client
+    c.app.state.fs_home = root
+    outside = tmp_path_factory.mktemp("outside")
+    link = root / "outside"
+    link.symlink_to(outside, target_is_directory=True)
+    for target in (outside, link):
+        r = c.post(URL, json={"phase": 1, "out_parent": str(target)})
+        assert r.status_code == 403
+        assert c.app.state.jobs.current() is None
+    assert not list(outside.iterdir())
 
 
 def test_phase2_keeps_cot_and_everything_by_default(client):
@@ -59,39 +91,23 @@ def test_phase2_keeps_cot_and_everything_by_default(client):
     assert all(rec.get("cot") for rec in records)
 
 
-def test_ids_pick_and_dedupe(client):
-    c, _ = client
-    ids = _ids(c, 1)
-    r = c.post(URL, json={"phase": 1, "ids": [ids[-1], ids[-1]]})
-    assert r.status_code == 200 and r.json()["count"] == 1
-    _, records = _check_pack(Path(r.json()["out_dir"]), 1)
-    assert records[0]["id"] == ids[-1]
-    assert json.loads((Path(r.json()["out_dir"]) / "export.json").read_text())["n_requested"] == 1
-
-
-@pytest.mark.parametrize("body, text", [
-    ({"phase": 0}, "chưa có mẫu phase 0"),
-    ({"phase": 3}, "phase"),
-    ({"phase": 1, "ids": ["nope/1"]}, "id không có"),
-    ({"phase": 1, "ids": []}, "rỗng"),
-    ({"phase": 1, "ids": ["a"], "n": 1}, "không chọn cả hai"),
-    ({"phase": 1, "n": 0}, "n phải"),
-    ({"phase": 1, "n": 10_000}, "n phải"),
+@pytest.mark.parametrize("body", [
+    {"phase": 0}, {"phase": 3}, {"phase": 1, "ids": ["some_id"]},
+    {"phase": 1, "n": 1}, {"phase": 1, "scope": "even"},
 ])
-def test_refusals_are_422_and_write_nothing(client, body, text):
+def test_refusals_are_422_and_write_nothing(client, body):
     c, data_root = client
-    r = c.post(URL, json=body)
-    assert r.status_code == 422 and text in str(r.json()["detail"])
+    assert c.post(URL, json=body).status_code == 422
     assert not (data_root / "exports").exists()
 
 
 def test_busy_runner_refuses_then_frees(client):
     c, data_root = client
     token = c.app.state.jobs.claim(RUN_ID, "other")
-    r = c.post(URL, json={"phase": 1, "n": 1})
+    r = c.post(URL, json={"phase": 1})
     assert r.status_code == 409 and not (data_root / "exports").exists()
     c.app.state.jobs.release(token)
-    assert c.post(URL, json={"phase": 1, "n": 1}).status_code == 200
+    assert c.post(URL, json={"phase": 1}).status_code == 200
     assert c.app.state.jobs.current() is None  # the slot is given back
 
 
@@ -99,13 +115,21 @@ def test_unknown_run_is_404(client):
     c, _ = client
     assert c.post("/api/runs/2020-01-01_smoke/export", json={"phase": 1}).status_code == 404
     assert c.get("/api/runs/2020-01-01_smoke/exports", params={"phase": 1}).status_code == 404
-    assert c.get("/api/runs/2020-01-01_smoke/exports/preview", params={"phase": 1, "scope": "all"}).status_code == 404
+    assert c.get("/api/runs/2020-01-01_smoke/exports/preview", params={"phase": 1}).status_code == 404
 
 
-def test_history_metadata_legacy_and_corrupt_packs(client):
+def test_history_metadata_legacy_and_corrupt_packs(client, monkeypatch):
+    from types import SimpleNamespace
+
+    class FixedClock:
+        @staticmethod
+        def now():
+            return dt.datetime(2026, 12, 2, 16, 0)
+
+    monkeypatch.setattr("tagdrive.server.export.dt", SimpleNamespace(datetime=FixedClock))
     c, data_root = client
     assert c.get(HISTORY, params={"phase": 1}).json() == []
-    old = Path(c.post(URL, json={"phase": 1, "n": 1}).json()["out_dir"])
+    old = Path(c.post(URL, json={"phase": 1}).json()["out_dir"])
     legacy = old.with_name("phase1_20261201-070809")
     old.rename(legacy)
     (legacy / "export.json").unlink()
@@ -117,47 +141,32 @@ def test_history_metadata_legacy_and_corrupt_packs(client):
     next((incomplete / "arrays").rglob("*.npz")).unlink()
     c.post(URL, json={"phase": 2})
 
-    out = Path(c.post(URL, json={"phase": 1, "n": 2}).json()["out_dir"])
+    out = Path(c.post(URL, json={"phase": 1}).json()["out_dir"])
+    assert out != old
     metadata = json.loads((out / "export.json").read_text())
-    assert metadata == {"phase": 1, "scope": "even", "n_requested": 2, "samples": 2,
-                        "created": metadata["created"]}
+    assert metadata == {"phase": 1, "samples": len(_ids(c, 1)), "created": metadata["created"]}
     dt.datetime.fromisoformat(metadata["created"])
     history = c.get(HISTORY, params={"phase": 1}).json()
-    assert history == [
-        {"name": pack.name, "created": created, "scope": scope, "samples": samples,
-         "size_mb": sum(p.stat().st_size for p in pack.rglob("*") if p.is_file()) / 1_000_000,
-         "path": str(pack.resolve())}
-        for pack, created, scope, samples in [
-            (out, metadata["created"], "even", 2), (legacy, "2026-12-01T07:08:09", None, 1),
-        ]
+    assert [(row["path"], row["missing"]) for row in history] == [
+        (str(out), False), (str(old), True), (str(legacy), False),
     ]
     assert not list((data_root / "exports" / RUN_ID).glob(".export_*"))
-    assert [row["scope"] for row in c.get(HISTORY, params={"phase": 2}).json()] == ["all"]
+    assert len(c.get(HISTORY, params={"phase": 2}).json()) == 1
 
 
-@pytest.mark.parametrize("phase,scope", [(1, "all"), (1, "even"), (2, "pick")])
-def test_preview_includes_unique_copied_files_and_manifests(client, phase, scope):
+@pytest.mark.parametrize("phase", [1, 2])
+def test_preview_includes_unique_copied_files_and_manifests(client, phase):
     c, data_root = client
-    ids = _ids(c, phase)
     body = {"phase": phase}
-    if scope == "even":
-        body["n"] = 2
-    if scope == "pick":
-        body["ids"] = [ids[0], ids[0]]
-        preview = c.post(PREVIEW, json=body)
-    else:
-        preview = c.get(PREVIEW, params={**body, "scope": scope})
+    preview = c.get(PREVIEW, params=body)
     assert preview.status_code == 200
     assert not (data_root / "exports").exists()
     result = c.post(URL, json=body).json()
     pack = Path(result["out_dir"])
     files = [p for p in pack.rglob("*") if p.is_file()]
-    assert preview.json() == {"samples": result["count"], "clips": 1,
+    assert preview.json() == {"samples": result["count"], "clips": 1, "out_parent": str(pack.parent),
                               "est_size_mb": pytest.approx(sum(p.stat().st_size for p in files) / 1_000_000,
                                                            abs=0.000002)}
-    metadata = json.loads((pack / "export.json").read_text())
-    assert metadata["scope"] == scope
-    assert metadata["n_requested"] == {"all": None, "even": 2, "pick": 1}[scope]
 
 
 def test_preview_reports_missing_unique_images(client):
@@ -170,12 +179,9 @@ def test_preview_reports_missing_unique_images(client):
     for path in images[:2]:
         (original / path).unlink()
 
-    picked = c.post(PREVIEW, json={"phase": 1, "ids": [sample["id"], sample["id"]]})
-    assert picked.status_code == 422
-    assert picked.json()["detail"] == {"code": "missing_source_images", "count": 2}
-    all_samples = c.get(PREVIEW, params={"phase": 1, "scope": "all"})
+    all_samples = c.get(PREVIEW, params={"phase": 1})
     assert all_samples.status_code == 422
-    assert all_samples.json() == picked.json()
+    assert all_samples.json()["detail"] == {"code": "missing_source_images", "count": 2}
     node = c.get(f"/api/runs/{RUN_ID}/report").json()["nodes"]["E1"]
     assert node["available"]
     assert next(metric["value"] for metric in node["metrics"] if metric["key"] == "est_size_mb") == ""
@@ -199,7 +205,7 @@ def test_report_size_refreshes_when_a_source_image_is_removed_and_restored(clien
         assert node["available"]
         return next(metric["value"] for metric in node["metrics"] if metric["key"] == "est_size_mb")
 
-    params = {"phase": 1, "scope": "all"}
+    params = {"phase": 1}
     initial = size()
     assert initial > 0
     assert initial == c.get(PREVIEW, params=params).json()["est_size_mb"]
@@ -215,7 +221,7 @@ def test_report_size_refreshes_when_a_source_image_is_removed_and_restored(clien
 
 def test_history_and_report_cache_package_scan(client, monkeypatch):
     c, _ = client
-    path = Path(c.post(URL, json={"phase": 1, "n": 1}).json()["out_dir"])
+    path = Path(c.post(URL, json={"phase": 1}).json()["out_dir"])
     history = c.get(HISTORY, params={"phase": 1}).json()
     asset = next((path / "arrays").rglob("*.npz"))
     original = Path.stat
@@ -249,10 +255,9 @@ def test_history_and_report_cache_package_scan(client, monkeypatch):
 
 def test_preview_validation(client):
     c, _ = client
-    for params in ({"phase": 3, "scope": "all"}, {"phase": 1, "scope": "even"},
-                   {"phase": 1, "scope": "even", "n": 0}, {"phase": 1, "scope": "unknown"}):
+    for params in ({"phase": 3}, {"phase": 1, "scope": "even"}, {"phase": 1, "n": 1}):
         assert c.get(PREVIEW, params=params).status_code == 422
-    assert c.post(PREVIEW, json={"phase": 1, "ids": ["missing"]}).status_code == 422
+    assert c.post(PREVIEW, json={"phase": 1, "ids": ["missing"]}).status_code == 405
 
 
 def test_collator_reads_the_pack(client):
@@ -263,6 +268,6 @@ def test_collator_reads_the_pack(client):
     from tagdrive.train.collate import Phase1Collator
 
     c, _ = client
-    out = Path(c.post(URL, json={"phase": 2, "n": 1}).json()["out_dir"])
+    out = Path(c.post(URL, json={"phase": 2}).json()["out_dir"])
     batch = Phase1Collator.from_pretrained(out, str(vlm))(read_samples(out)[1])
     assert batch["input_ids"].shape == batch["labels"].shape and batch["input_ids"].shape[0] == 1

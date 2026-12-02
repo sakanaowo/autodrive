@@ -98,18 +98,6 @@ const entries = {
       en: "Parameters describing sensor geometry and placement, used to align data across sensors.",
     },
   },
-  smoke: {
-    default: {
-      vi: "Chế độ chạy thử pipeline trên một tập clip nhỏ, bỏ qua bước phân chia tập dữ liệu.",
-      en: "A trial mode for a small set of clips that skips dataset splitting.",
-    },
-  },
-  full: {
-    default: {
-      vi: "Chế độ chạy pipeline dữ liệu có phân chia tập train, val và test.",
-      en: "A mode that includes splitting the data into train, validation, and test sets.",
-    },
-  },
 } satisfies Record<string, Entry>;
 
 export type TermId = keyof typeof entries;

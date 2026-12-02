@@ -1,6 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { clipLabel, getFiles, getRawClips, requestErrorCode, type FileInfo, type NodeReport, type RawClip } from "../api";
-import { useRunJson } from "../hooks";
 import { useLanguage, useT } from "../i18n";
 import { P22View, P23View } from "../views/CocView";
 import ConversationView from "../views/ConversationView";
@@ -11,8 +10,9 @@ import T1View from "../views/T1View";
 import T2View from "../views/T2View";
 import T3View from "../views/T3View";
 import T3eView from "../views/T3eView";
-import { findFile, useDataFormatting, ViewStatus, type StepViewProps } from "../views/common";
+import { useDataFormatting, ViewStatus, type StepViewProps } from "../views/common";
 import ReportError from "./ReportError";
+import { rawClipFilter } from "./raw_filter";
 
 interface DataViewProps extends StepViewProps {
   clips: string[];
@@ -36,16 +36,22 @@ function RawView({ clips, report }: DataViewProps) {
   const t = useT();
   const { lang } = useLanguage();
   const format = useDataFormatting();
-  const [filter, setFilter] = useState("");
-  const [result, setResult] = useState<Map<string, RawClip> | "failed">();
+  const [requestedFilter, setFilter] = useState("");
+  const filter = rawClipFilter(requestedFilter, clips);
+  const clipKey = JSON.stringify(clips);
+  const [loaded, setLoaded] = useState<{ clipKey: string; result: Map<string, RawClip> | "failed" }>();
+  const result = loaded?.clipKey === clipKey ? loaded.result : undefined;
+  useEffect(() => {
+    if (requestedFilter !== filter) setFilter(filter);
+  }, [filter, requestedFilter]);
   useEffect(() => {
     if (!clips.length) return;
     let live = true;
     getRawClips(clips)
-      .then((rows) => { if (live) setResult(new Map(rows.map((row) => [row.clip_id, row]))); })
-      .catch(() => { if (live) setResult("failed"); });
+      .then((rows) => { if (live) setLoaded({ clipKey, result: new Map(rows.map((row) => [row.clip_id, row])) }); })
+      .catch(() => { if (live) setLoaded({ clipKey, result: "failed" }); });
     return () => { live = false; };
-  }, [clips]);
+  }, [clips, clipKey]);
 
   if (!clips.length) return <p className="muted">{t("data.no_clip")}</p>;
   const dateFormat = new Intl.DateTimeFormat(lang, { year: "numeric", month: "2-digit", day: "2-digit", timeZone: "UTC" });
@@ -100,44 +106,12 @@ function RawView({ clips, report }: DataViewProps) {
   );
 }
 
-function SplitView({ runId, files }: StepViewProps) {
-  const t = useT();
-  const [filter, setFilter] = useState("");
-  const path = findFile(files, /\/split\.json$/)?.path ?? null;
-  const { data, error } = useRunJson<{ clips: Record<string, { split: string; cell: string }> }>(runId, path);
-  if (!path) return <p className="muted">{t("panel.no_result")}</p>;
-  if (error) return <p className="error">{t("data.files_error", { error })}</p>;
-  if (!data) return <p className="muted">{t("panel.loading")}</p>;
-
-  return (
-    <section className="view">
-      <ClipFilter clips={Object.keys(data.clips)} value={filter} onChange={setFilter} />
-      <section className="data-block">
-        <h3>{t("data.split_clips")}</h3>
-        <div className="data-table-scroll">
-          <table className="grid">
-            <thead><tr><th>{t("data.split")}</th><th>{t("data.clip")}</th><th>{t("data.split_cell")}</th></tr></thead>
-            <tbody>
-              {["train", "val", "test"].flatMap((split) =>
-                Object.entries(data.clips).filter(([id, assignment]) => assignment.split === split && (!filter || filter === id)).map(([id, assignment]) => (
-                  <tr key={id}><td>{t(`data.split.${split}`)}</td><td title={id}>{clipLabel(id)}</td><td>{assignment.cell}</td></tr>
-                )),
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </section>
-  );
-}
-
-export const DATA_VIEWS: Record<string, ComponentType<DataViewProps>> = {
+const DATA_VIEWS: Record<string, ComponentType<DataViewProps>> = {
   raw: RawView,
   T1: T1View,
   T2: T2View,
   T3: T3View,
   T3e: T3eView,
-  T4: SplitView,
   "P1.1": P11View,
   "P1.2": ConversationView,
   "P2.1": P21View,
@@ -149,7 +123,7 @@ export const DATA_VIEWS: Record<string, ComponentType<DataViewProps>> = {
 
 // T3e scores are run-wide artifacts. P1.1 samples are stored run-wide but browsed by clip.
 const clipViews = new Set(["T1", "T2", "T3", "T3e", "P1.1", "P2.1"]);
-const fileViews = new Set(["T1", "T3", "T3e", "T4", "P1.2"]);
+const fileViews = new Set(["T1", "T3", "T3e", "P1.2"]);
 const clipFiles = new Set(["T1", "T3"]);
 
 interface Props {
@@ -216,7 +190,8 @@ export default function DataTab({ runId, nodeId, clips, clip, itemKey, report, r
   const selectedClip = requestedClip && clips.includes(requestedClip) ? requestedClip : clips[0] ?? "";
   const showClip = clipViews.has(nodeId);
   const noResult = !report?.available || report.status === "not_run" || report.status === "n_a";
-  const showData = !noResult || nodeId === "raw" || nodeId === "T3e";
+  const showData = !noResult || nodeId === "raw" || nodeId === "T3e"
+    || (nodeId === "P1.2" && !!report?.sample_errors?.length);
   // Keep human edit forms mounted while refreshing their step's artifacts.
   const contentRevision = nodeId === "T3e" || nodeId === "P2.4" ? undefined : dataRevision;
 
@@ -235,7 +210,7 @@ export default function DataTab({ runId, nodeId, clips, clip, itemKey, report, r
         : !showData ? !report?.error && <ViewStatus noResult />
         : showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
         <DataContent
-          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, nodeId === "raw" ? clips : contentRevision])}
+          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, nodeId === "raw" ? null : contentRevision])}
           runId={runId}
           nodeId={nodeId}
           clips={clips}

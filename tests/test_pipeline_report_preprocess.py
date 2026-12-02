@@ -124,14 +124,12 @@ def test_graph_checks_match_step_reports(run):
         out = run.step_dir("T1", clip)
         _write(out / "checks/checks.json", {"valid_t0": {"all_cameras": 10}})
         _write(out / "quality.json", {"thresholds": thresholds, "intervals": []})
-    _write(run.step_dir("T4") / "split.json", {
-        "clips": {clip: {"split": split} for clip, split in zip(CLIPS, ("train", "val", "test"))},
-    })
+    _write(run.step_dir("P1.2") / "sample_validation.json", {"samples_checked": 4, "samples_invalid": 0})
     _write(run.step_dir("P1.2") / "sample_summary.json",
            {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 130})
 
     nodes = {node["id"]: node for node in pipeline_graph()["nodes"]}
-    for node_id in ("raw", "T1", "T2", "T4", "P1.2"):
+    for node_id in ("raw", "T1", "T2", "P1.2"):
         result = step_report(run, node_id)
         assert result["available"], node_id
         assert nodes[node_id]["checks"] == [

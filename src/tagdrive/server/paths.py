@@ -31,3 +31,24 @@ def get_run(request: Request, run_id: str) -> Run:
     if not run.yaml_path.is_file():
         raise HTTPException(404, "run not found")
     return run
+
+
+def fs_roots(request: Request) -> tuple[Path, Path]:
+    return request.app.state.data_root.resolve(), request.app.state.fs_home.resolve()
+
+
+def allowed_directory(request: Request, path: str | Path, *, allow_missing: bool = False) -> Path:
+    target = Path(path)
+    if not target.is_absolute():
+        raise HTTPException(422, {"code": "invalid_directory"})
+    try:
+        target = target.resolve()
+        if not any(target.is_relative_to(root) for root in fs_roots(request)):
+            raise HTTPException(403, {"code": "directory_outside_roots"})
+        if target.is_dir() or (allow_missing and not target.exists()):
+            return target
+    except PermissionError:
+        raise HTTPException(403, {"code": "directory_unreadable"}) from None
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise HTTPException(422, {"code": "invalid_directory"})

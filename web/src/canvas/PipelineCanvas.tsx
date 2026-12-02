@@ -9,7 +9,7 @@ import { useT } from "../i18n";
 import { nodeStatusKey } from "../panel/export_display";
 import NodeCard, { CardHandle, PipelineIcon, type StepNode } from "./NodeCard";
 import {
-  CARD_HEIGHT, CARD_WIDTH, FIT_MAX_ZOOM, FIT_PADDING, GRAPH_HEIGHT, LANES, LANE_LABEL_WIDTH, LANE_WIDTH,
+  CARD_HEIGHT, CARD_WIDTH, FIT_MAX_ZOOM, FIT_PADDING, FOCUS_MIN_ZOOM, GRAPH_HEIGHT, LANES, LANE_LABEL_WIDTH, LANE_WIDTH,
   PLACEHOLDER_HEIGHT, PLACEHOLDER_POSITIONS, PLACEHOLDER_WIDTH, POSITIONS, TRAINING_SINKS,
   directNeighbors, drawnEdges, edgeRoute, focusViewport, roundedPath, type Point,
 } from "./layout";
@@ -69,7 +69,7 @@ const PASSIVE_NODE = {
   domAttributes: { "aria-describedby": undefined, "aria-roledescription": undefined },
 };
 const ICONS = ["api", "human", "export"] as const;
-const STATUSES: NodeStatus[] = ["run", "reuse", "running", "failed", "not_run", "waiting_human", "n_a"];
+const STATUSES: NodeStatus[] = ["run", "reuse", "running", "failed", "not_run", "waiting_human"];
 
 function fixedSize(width: number, height: number) {
   // Selection replaces the controlled nodes, so give React Flow their known dimensions for fitView.
@@ -130,6 +130,7 @@ function CanvasLegend({ showStatuses, hasSelection }: { showStatuses: boolean; h
             <li key={kind}><PipelineIcon kind={kind} />{t(`legend.${kind}`)}</li>
           ))}
           <li><span className="pipeline-legend-dashed" aria-hidden="true" />{t("legend.out_of_scope")}</li>
+          <li>{t("legend.standardized_clip")}</li>
         </ul>
         {hasSelection && (
           <ul className="pipeline-legend-list">
@@ -262,7 +263,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
           deleteKeyCode={null}
           selectionKeyCode={null}
           multiSelectionKeyCode={null}
-          minZoom={0.12}
+          minZoom={selected ? FOCUS_MIN_ZOOM : 0.12}
           fitView={selected === null}
           fitViewOptions={FIT_VIEW_OPTIONS}
           proOptions={{ hideAttribution: true }}

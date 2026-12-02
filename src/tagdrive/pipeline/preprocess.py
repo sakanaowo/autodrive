@@ -1,4 +1,4 @@
-"""Block `preprocess` (tiền xử lý): steps T1-T4 (see `steps.py`). Each function runs one step for every clip of the run,
+"""Block `preprocess` (tiền xử lý): steps T1–T3e (see `steps.py`). Each function runs one step for every clip of the run,
 writes into the run tree and records the step in run.yaml."""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from tagdrive.prep.check import plot_calib, plot_sample
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
 from tagdrive.prep.sample import InvalidSample, PreparedClip, ego_10hz
-from tagdrive.prep.split import SplitConfig, split_clips
+from tagdrive.prep.split import split_prepared_clips
 from tagdrive.schema import read_jsonl, write_jsonl
 from tagdrive.taggers import CutInTagger
 from tagdrive.taggers.meta_action import run_meta_action
@@ -200,15 +200,11 @@ def t4_split(run: Run, overwrite: bool = False, config: Path = CONFIGS / "split.
         print(f"T4: bỏ qua (mode {run.mode})")
         return
     out = run.prepare("T4", overwrite=overwrite)
-    starts = {}
-    for clip in run.clips:
-        o = json.loads((run.step_dir("T1", clip) / "meta.json").read_text())["local_origin"]
-        starts[clip] = (o["lat"], o["lon"])
-    res = split_clips(starts, SplitConfig.from_yaml(config))
+    res = split_prepared_clips({clip: run.step_dir("T1", clip) for clip in run.clips}, config)
     (out / "split.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
     counts = {s: sum(v["split"] == s for v in res["clips"].values()) for s in ("train", "val", "test")}
     print(f"T4: {len(res['cells'])} ô, clip theo tập {counts}")
     run.record_step("T4", RUN)
 
 
-FUNCS = {"t1": t1_standard_clip, "t2": t2_meta_action, "t3": t3_cut_in, "t3e": t3e_eval, "t4": t4_split}
+FUNCS = {"t1": t1_standard_clip, "t2": t2_meta_action, "t3": t3_cut_in, "t3e": t3e_eval}

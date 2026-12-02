@@ -5,18 +5,23 @@ import { PanelSource } from "./DefinitionPanel";
 import ReportError from "./ReportError";
 import { useReportFormatting } from "./reportFormatting";
 
-export function MetricCards({ nodeId, metrics }: { nodeId: string; metrics: ReportMetric[] }) {
+export function MetricCards({ nodeId, metrics, originalCallDate }: {
+  nodeId: string; metrics: ReportMetric[]; originalCallDate?: string;
+}) {
   const t = useT();
   const { formatValue } = useReportFormatting();
   const withTerms = useTermText();
   if (!metrics.length) return null;
+  const [, month, day] = originalCallDate?.split("-") ?? [];
 
   return (
     <dl className="metric-cards">
       {metrics.map(({ key, value, unit }, index) => (
         <div className="metric-card" key={`${key}:${index}`}>
-          <dt>{withTerms(t(`metric.${nodeId}.${key}`))}</dt>
-          <dd>{formatValue(value, nodeId === "P2.3" ? "score" : unit)}</dd>
+          <dt>{withTerms(day && month && key === "cost_usd"
+            ? t("metric.original_call_cost", { date: `${day}/${month}` })
+            : t(`metric.${nodeId}.${key}`))}</dt>
+          <dd>{formatValue(value, nodeId === "P2.3" && unit === "ratio" ? "score" : unit)}</dd>
         </div>
       ))}
     </dl>
@@ -33,7 +38,7 @@ export default function OverviewTab({ nodeId, report }: { nodeId: string; report
 
   return (
     <div className="node-overview">
-      <MetricCards nodeId={nodeId} metrics={report.metrics} />
+      <MetricCards nodeId={nodeId} metrics={report.metrics} originalCallDate={report.original_call_date} />
       {report.checks.length > 0 && (
         <div className="check-table-frame">
           <table className="check-table">

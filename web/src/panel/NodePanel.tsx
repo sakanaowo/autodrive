@@ -7,7 +7,7 @@ import { TermContextProvider, useTermText } from "../components/Term";
 import { useExports } from "../hooks";
 import { useT } from "../i18n";
 import DataTab from "./DataTab";
-import DefinitionPanel from "./DefinitionPanel";
+import DefinitionPanel, { NodePurpose } from "./DefinitionPanel";
 import { ExportOverview, ExportTechnical } from "./ExportDetails";
 import { nodeStatusKey, panelTabs, panelTab, type PanelTab } from "./export_display";
 import OverviewTab from "./OverviewTab";
@@ -43,6 +43,7 @@ export default function NodePanel({
   const withTerms = useTermText();
   const titleId = useId();
   const contentId = useId();
+  const blockedNoticeId = useId();
   const [localTab, setLocalTab] = useState<PanelTab>("overview");
   const [starting, setStarting] = useState(false);
   const [jobError, setJobError] = useState<string>();
@@ -97,7 +98,13 @@ export default function NodePanel({
 
   const action = phase ? "export_dataset"
     : hasOutput || nodeId === "T3e" ? "rerun" : nodeId === "P2.4" ? "create_review" : "run";
-  const actionReason = disabledReason
+  const blockedCode = report?.blocked_reason;
+  const blockedCount = report?.blocked_count ?? 0;
+  const stepBlock = blockedCode ? t(
+    blockedCode === "phase1_validation_failed" && blockedCount === 1 ? "job.phase1_validation_failed_one" : `job.${blockedCode}`,
+    { count: blockedCount },
+  ) : undefined;
+  const actionReason = (phase === 1 ? stepBlock : undefined) ?? disabledReason ?? stepBlock
     ?? (phase && !report?.available ? t("data.export.no_samples") : undefined);
   const handleAction = phase ? () => setExportOpen(true) : requestRun;
 
@@ -118,7 +125,8 @@ export default function NodePanel({
           </div>
           {runId && nodeId !== "raw" && (apiAction ?? (
             <button className={`node-action${nodeId === "P2.4" && selectedTab === "data" ? " node-action-secondary" : ""}`}
-              type="button" disabled={!!actionReason} title={actionReason} onClick={handleAction}>
+              type="button" disabled={!!actionReason} title={actionReason} onClick={handleAction}
+              aria-describedby={stepBlock && selectedTab === "overview" ? blockedNoticeId : undefined}>
               {t(`action.${action}`)}
             </button>
           ))}
@@ -147,10 +155,16 @@ export default function NodePanel({
               ))}
             </div>
             <div className="node-tab-content" id={contentId}>
+              {selectedTab === "overview" && <>
+                <NodePurpose nodeId={nodeId} node={node} />
+                {stepBlock && <p id={blockedNoticeId}
+                  className={phase === 1 ? "node-blocked-notice node-blocked-warning" : "node-blocked-notice"}
+                  role="status">{stepBlock}</p>}
+              </>}
               {phase ? (
                 selectedTab === "technical"
                   ? <ExportTechnical entries={exports} error={exportsError} />
-                  : <ExportOverview entries={exports} error={exportsError} nodeId={nodeId} report={report} reportLoading={reportLoading} />
+                  : <ExportOverview runId={runId} entries={exports} error={exportsError} nodeId={nodeId} report={report} reportLoading={reportLoading} />
               ) : selectedTab === "technical" ? (
                 <TechnicalTab
                   runId={runId}

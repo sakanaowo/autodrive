@@ -150,6 +150,13 @@ def resolve(dataset_dir: str | Path, path: str | Path) -> Path:
     return Path(os.path.normpath(Path(dataset_dir) / path))
 
 
+def record_image_paths(dataset: Path, meta: dict, record: dict, cameras: list[str],
+                       root: Path | None = None) -> dict[str, list[Path]]:
+    """Resolve a sample's image paths using its clip's source, or an explicit override."""
+    source = root if root is not None else resolve(dataset, meta["clips"][record["clip_id"]]["source_dir"])
+    return {cam: [source / path for path in record["images"][cam]] for cam in cameras}
+
+
 def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
     """`n` records spread evenly over the list, first and last included."""
     idx = np.linspace(0, len(records) - 1, min(n, len(records))).round().astype(int)
@@ -237,6 +244,8 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
     picked = [by_id[i] for i in ids]
 
     clips, files = pack_files(src, meta, picked)
+    if any(dest.is_absolute() or ".." in dest.parts for dest in files):
+        raise ValueError("Invalid relative path in sample manifest")
     for dest, source in files.items():
         target = out / dest
         target.parent.mkdir(parents=True, exist_ok=True)

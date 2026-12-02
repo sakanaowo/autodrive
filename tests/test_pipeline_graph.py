@@ -18,7 +18,7 @@ def test_nodes_and_lanes():
     assert [node["id"] for node in graph["nodes"]] == list(DATA_NODES)
     assert {node["id"]: node["lane"] for node in graph["nodes"]} == {
         "raw": "preprocess", "T1": "preprocess", "T2": "preprocess", "T3": "preprocess",
-        "T3e": "preprocess", "T4": "preprocess", "P1.1": "phase1", "P1.2": "phase1",
+        "T3e": "preprocess", "P1.1": "phase1", "P1.2": "phase1",
         "E1": "phase1", "P2.1": "phase2", "P2.2": "phase2", "P2.3": "phase2",
         "P2.4": "phase2", "P2.5": "phase2", "E2": "phase2",
     }
@@ -31,7 +31,7 @@ def test_nodes_and_lanes():
         assert node["cost"] == costs.get(node_id, "")
         assert node["metrics"] and len(node["metrics"]) == len(set(node["metrics"]))
         assert all(set(check) == {"key", "op", "threshold", "unit", "params"} for check in node["checks"])
-    assert nodes["T4"]["modes"] == ["full"]
+    assert all(set(node["modes"]) == {"full", "smoke"} for node in nodes.values())
     for node_id in ("E1", "E2"):
         assert nodes[node_id]["metrics"] == ["samples_ready", "clips", "skipped", "est_size_mb", "exports"]
 
@@ -40,14 +40,13 @@ def test_edges():
     graph = pipeline_graph()
     assert {(edge["source"], edge["target"]) for edge in graph["edges"]} == {
         ("raw", "T1"), ("raw", "T3"),
-        ("T1", "T2"), ("T1", "T4"), ("T1", "P1.1"), ("T1", "P2.1"),
+        ("T1", "T2"), ("T1", "P1.1"), ("T1", "P2.1"),
         ("T1", "P2.2"), ("T1", "P2.3"), ("T1", "P2.5"),
         ("T2", "P2.1"), ("T2", "P2.2"),
         ("T3", "T3e"), ("T3", "P2.1"),
-        ("T4", "P1.1"), ("T4", "P2.5"),
-        ("P1.1", "P1.2"), ("P1.1", "E1"), ("P2.1", "P2.2"),
+        ("P1.1", "P1.2"), ("P1.2", "E1"), ("P2.1", "P2.2"),
         ("P2.2", "P2.3"), ("P2.2", "P2.4"), ("P2.2", "P2.5"),
-        ("P2.4", "P2.5"), ("P2.5", "E2"),
+        ("P2.3", "P2.4"), ("P2.4", "P2.5"), ("P2.5", "E2"),
     }
 
 
@@ -90,7 +89,8 @@ def test_panel_step_artifacts_match_pipeline_steps():
         "`meta.json` của T1, mọi clip": "t1_clip_metadata",
         "clip chuẩn T1, mọi clip": "t1_clips",
         "`split.json` của T4 (mode full)": "t4_split",
-        "một mẫu của P1.1": "p11_sample",
+        "mẫu của P1.1": "p11_sample",
+        "điểm tự kiểm của P2.3": "p23_scores",
         "processor Qwen3-VL-8B (`data/hf`)": "vlm_processor",
         "clip chuẩn T1": "t1_clips",
         "meta-action T2": "t2_meta_actions",
@@ -145,7 +145,7 @@ def test_get_pipeline(tmp_path):
     response = client.get("/api/pipeline")
 
     assert response.status_code == 200
-    assert len(response.json()["nodes"]) == 15
+    assert len(response.json()["nodes"]) == 14
     assert response.json() == pipeline_graph()
 
 

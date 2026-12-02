@@ -1,4 +1,4 @@
-import type { CheckDefinition } from "../api";
+import type { CheckDefinition, PipelineNode } from "../api";
 import { useTermText } from "../components/Term";
 import { useT } from "../i18n";
 import { useReportFormatting } from "./reportFormatting";
@@ -14,9 +14,54 @@ const packFiles = ["samples.jsonl", "dataset.json", "arrays/", "clips/"];
 const artifacts: Record<string, Artifacts> = {
   ...stepArtifacts,
   raw: { inputs: [], outputs: ["raw/<clip>"] },
-  E1: { inputs: ["P1.1", "samples.jsonl", "dataset.json"], outputs: packFiles },
+  E1: { inputs: ["artifact.p12_checked_samples", "samples.jsonl", "dataset.json"], outputs: packFiles },
   E2: { inputs: ["P2.5", "samples.jsonl", "dataset.json"], outputs: packFiles },
 };
+
+const artifactFlow: Record<string, readonly [input: string, output: string]> = {
+  raw: ["vehicle_logs", "raw_clips"],
+  T1: ["raw_clips", "standard_clips"],
+  T2: ["motion", "meta_actions"],
+  T3: ["raw_clips", "scenario_tags"],
+  T3e: ["scenario_and_human_tags", "tagger_metrics"],
+  "P1.1": ["standard_clips", "trajectory_samples"],
+  "P1.2": ["trajectory_samples", "checked_samples"],
+  E1: ["checked_samples", "trajectory_dataset"],
+  "P2.1": ["clips_and_tags", "keyframes"],
+  "P2.2": ["keyframes_and_actions", "coc_labels"],
+  "P2.3": ["coc_labels", "validation_scores"],
+  "P2.4": ["labels_and_scores", "reviewed_labels"],
+  "P2.5": ["reviewed_labels_and_clips", "coc_samples"],
+  E2: ["coc_samples", "coc_dataset"],
+};
+
+function StepGoal({ nodeId }: { nodeId: string }) {
+  const t = useT();
+  const withTerms = useTermText();
+  return <p>{withTerms(t(`node.${nodeId}.goal`))}</p>;
+}
+
+export function NodePurpose({ nodeId, node }: { nodeId: string; node?: PipelineNode }) {
+  const t = useT();
+  const withTerms = useTermText();
+  const [input, output] = artifactFlow[nodeId];
+  return (
+    <section className="node-purpose" aria-label={t("panel.goal")}>
+      <StepGoal nodeId={nodeId} />
+      <div className="node-artifact-flow" role="group" aria-label={t("panel.artifact_flow", {
+        input: t(`flow.${input}`), output: t(`flow.${output}`),
+      })}>
+        <span>{withTerms(t(`flow.${input}`))}</span>
+        <span aria-hidden="true">→</span>
+        <span>{withTerms(t(`flow.${output}`))}</span>
+      </div>
+      <details className="node-full-definition">
+        <summary>{t("panel.full_definition")}</summary>
+        <DefinitionPanel nodeId={nodeId} checks={node?.checks} metrics={node?.metrics} showGoal={false} />
+      </details>
+    </section>
+  );
+}
 
 export function PanelSource({ nodeId }: { nodeId: string }) {
   const t = useT();
@@ -44,10 +89,11 @@ function ArtifactList({ items }: { items: readonly string[] }) {
   );
 }
 
-export default function DefinitionPanel({ nodeId, checks = [], metrics = [] }: {
+export default function DefinitionPanel({ nodeId, checks = [], metrics = [], showGoal = true }: {
   nodeId: string;
   checks?: CheckDefinition[];
   metrics?: string[];
+  showGoal?: boolean;
 }) {
   const t = useT();
   const withTerms = useTermText();
@@ -56,10 +102,10 @@ export default function DefinitionPanel({ nodeId, checks = [], metrics = [] }: {
 
   return (
     <div className="definition-panel">
-      <section>
+      {showGoal && <section>
         <h3>{t("panel.goal")}</h3>
-        <p>{withTerms(t(`node.${nodeId}.goal`))}</p>
-      </section>
+        <StepGoal nodeId={nodeId} />
+      </section>}
       <div className="definition-artifacts">
         <section>
           <h3>{t("panel.inputs")}</h3>

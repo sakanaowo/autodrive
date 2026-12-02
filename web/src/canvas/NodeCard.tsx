@@ -29,13 +29,13 @@ export function PipelineIcon({ kind }: { kind: IconKind }) {
 const sides = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
 
 export function CardHandle({ port }: { port: keyof typeof PORTS }) {
-  const { type, side, y } = PORTS[port];
+  const { type, side, x, y } = PORTS[port];
   return (
     <Handle
       id={port}
       type={type}
       position={sides[side]}
-      style={side === "left" || side === "right" ? { top: `${y * 100}%` } : undefined}
+      style={side === "left" || side === "right" ? { top: `${y * 100}%` } : { left: `${x * 100}%` }}
       isConnectable={false}
     />
   );

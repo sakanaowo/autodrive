@@ -8,6 +8,7 @@ import yaml
 
 from tagdrive.pipeline import Run, phase1
 from tagdrive.pipeline.report import step_report
+from tagdrive.pipeline.sample_validation import SampleValidation
 
 
 UNAVAILABLE = {"available": False, "metrics": [], "checks": []}
@@ -80,6 +81,9 @@ def test_p1_2_writes_summary(run, monkeypatch):
         def __call__(self, records):
             return {"input_ids": np.array([[1, 3, 3, 2, 4]]), "labels": np.array([[-100, -100, -100, 2, 4]])}
 
+    _json(src / "dataset.json", Collator.meta)
+    _write(src / "samples.jsonl", json.dumps(record) + "\n")
+    monkeypatch.setattr(phase1, "validate_phase1_samples", lambda *args: SampleValidation(valid=[record]))
     monkeypatch.setattr(phase1.Phase1Collator, "from_pretrained", lambda *args: Collator())
     for name in ("camera_calib_from_period", "draw_input", "draw_answer", "TrajTokenizer"):
         monkeypatch.setattr(phase1, name, lambda *args: None)
@@ -91,6 +95,11 @@ def test_p1_2_writes_summary(run, monkeypatch):
     assert json.loads(summary.read_text(encoding="utf-8")) == {
         "total_tokens": 5, "image_tokens": 2, "loss_tokens": 2,
     }
+    report = step_report(run, "P1.2")
+    assert _values(report)["loss_tokens"] == 2
+    assert report["sample_errors"] == [{
+        "id": record["id"], "clip_id": record["clip_id"], "t0_us": record["t0_us"], "reason": "loss_tokens",
+    }]
 
 
 def test_p1_1_and_p2_5_skipped_reasons(run):
@@ -145,7 +154,8 @@ def test_p2_2_cost_sum(run):
             for t, (step, cost) in enumerate([("coc", 0.06), ("stage1", 0.9), ("coc", 0.04)])]
     rows.append({"clip_id": "clip_a", "t_us": 4, "step": "coc", "usage": None})
     _write(out / "usage.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
-    assert _values(step_report(run, "P2.2")) == {"traces": 2, "input_tokens": 20, "output_tokens": 10, "cost_usd": 0.10}
+    assert _values(step_report(run, "P2.2")) == {"traces": 2, "input_tokens": 20, "output_tokens": 10, "cost_usd": 0.10,
+                                                   "phase2_cost_usd": 0.10}
 
 
 def test_p2_3_stage_score_means(run):
@@ -290,3 +300,27 @@ def test_corrupt_artifacts_are_reported(run, node, artifact):
     report = step_report(run, node)
     assert report == {**UNAVAILABLE, "error": report["error"]}
     assert report["error"]
+
+
+def test_phase2_api_total_and_reused_call_date(run):
+    from fastapi.testclient import TestClient
+
+    from tagdrive.server.app import create_app
+
+    usage = {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": 0.10}
+    _write(run.step_dir("P2.2") / "usage.jsonl", json.dumps({"step": "coc", "usage": usage}) + "\n")
+    out = run.step_dir("P2.3")
+    for stage, name in enumerate(("evidence", "behavior", "causal"), 1):
+        _json(out / f"coc_eval_stage{stage}_{name}.json", [
+            {"usage": {**usage, "cost_usd": 0.03}, "evaluation": {}},
+            {"usage": None, "evaluation": None},
+        ])
+    for node in ("P2.2", "P2.3"):
+        run.record_step(node, "reuse", source="old_run", date="2026-11-26")
+
+    assert _values(step_report(run, "P2.3")) == {"input_tokens": 30, "output_tokens": 15, "cost_usd": 0.09}
+    assert _values(step_report(run, "P2.2"))["phase2_cost_usd"] == pytest.approx(0.19)
+    response = TestClient(create_app(run.data_root)).get(f"/api/runs/{run.run_id}/report")
+    assert response.status_code == 200
+    for node in ("P2.2", "P2.3"):
+        assert response.json()["nodes"][node]["original_call_date"] == "2026-11-26"

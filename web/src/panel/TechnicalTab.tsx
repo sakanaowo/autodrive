@@ -8,7 +8,6 @@ const tokenizerConfig = "data/hf/Alpamayo2-Super/config.json";
 const configFiles: Record<string, string[]> = {
   T1: ["configs/prep.yaml"],
   T3: ["configs/cut_in.yaml"],
-  T4: ["configs/split.yaml"],
   "P1.1": [tokenizerConfig],
   "P2.1": ["configs/coc.yaml"],
   "P2.2": ["configs/coc.yaml"],
