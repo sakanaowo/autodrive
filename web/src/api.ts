@@ -60,13 +60,15 @@ async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
   if (!r.ok) {
     let msg = `${r.status} ${url}`;
+    let detail: unknown;
     try {
       const d = (await r.json()).detail;
+      detail = d;
       if (typeof d === "string") msg = d;
       else if (d && typeof d === "object" && !Array.isArray(d) && typeof d.message === "string") msg = d.message;
       else if (d !== undefined) msg = JSON.stringify(d);
     } catch { /* not JSON: keep the status and url */ }
-    throw Object.assign(new Error(msg), { status: r.status });
+    throw Object.assign(new Error(msg), { status: r.status, detail });
   }
   return r.json() as Promise<T>;
 }
@@ -181,14 +183,16 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
   if (!res.ok) {
     let msg = `${res.status}`;
     let missing: string[] = [];
+    let detail: unknown;
     try {
       const j = await res.json();
       const d = j.detail;
+      detail = d;
       if (typeof d === "string") msg = d;
       else if (d && typeof d === "object" && !Array.isArray(d)) { msg = d.message ?? msg; missing = d.missing ?? []; }
       else msg = JSON.stringify(d);
     } catch { /* keep the status */ }
-    throw Object.assign(new Error(msg), { status: res.status, missing });
+    throw Object.assign(new Error(msg), { status: res.status, missing, detail });
   }
   return res.json() as Promise<T>;
 }

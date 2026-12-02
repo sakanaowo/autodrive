@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -207,12 +208,13 @@ def test_p2_4_counts(run):
 
 
 @pytest.mark.parametrize("phase,source", [(1, "P1.1"), (2, "P2.5")])
-def test_export_readiness_and_history(run, phase, source):
+def test_export_readiness_and_history(run, phase, source, monkeypatch):
     node = f"E{phase}"
     assert step_report(run, node)["available"] is False
     out = run.step_dir(source)
     clip = {"prepared_dir": "../prepared", "source_dir": "../raw"}
-    _json(out / "dataset.json", {"clips": {"clip_a": clip, "clip_b": clip}})
+    _json(out / "dataset.json", {"clips": {"clip_a": clip, "clip_b": clip},
+                                "traj_tokenizer": {"config": "config.json"}})
     records = [
         {"id": f"{cid}/{i}", "clip_id": cid, "arrays": f"{i}.npz", "images": {"front": ["frame.jpg"]}}
         for i, cid in enumerate(("clip_a", "clip_a", "clip_b"))
@@ -223,8 +225,30 @@ def test_export_readiness_and_history(run, phase, source):
     _write(out.parent / "prepared" / "calibration.json", "{}")
     _write(out.parent / "raw" / "frame.jpg", "frame")
     _json(out / "checks.json", {"skipped": [{"reason": "a"}, {"reason": "b"}]})
-    expected = {"samples_ready": 3, "clips": 2, "skipped": 2, "est_size_mb": 29 / 1_000_000, "exports": 0}
+    expected = _values(step_report(run, node))
+    assert {k: v for k, v in expected.items() if k != "est_size_mb"} == {
+        "samples_ready": 3, "clips": 2, "skipped": 2, "exports": 0,
+    }
+    assert expected["est_size_mb"] > ((out / "samples.jsonl").stat().st_size + 29) / 1_000_000
+
+    scanned = []
+    original = Path.stat
+
+    def track_assets(self, *args, **kwargs):
+        if self.suffix in (".npz", ".jpg") or self.name == "calibration.json":
+            scanned.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", track_assets)
     assert _values(step_report(run, node)) == expected
+    assert scanned == []
+
+    _write(out / records[0]["arrays"], "larger array")
+    with (out / "samples.jsonl").open("a") as manifest:
+        manifest.write("\n")
+    updated = _values(step_report(run, node))
+    assert scanned
+    assert updated == {**expected, "est_size_mb": pytest.approx(expected["est_size_mb"] + 0.000007)}
 
     base = run.data_root / "exports" / run.run_id
     pack = base / f"phase{phase}_20261202-073000"
@@ -233,7 +257,7 @@ def test_export_readiness_and_history(run, phase, source):
     _json(base / f"phase{phase}_20261202-073001" / "dataset.json", {})  # damaged, no samples.jsonl
     _json(base / f"phase{3 - phase}_20261202-073000" / "dataset.json", {})
     report = step_report(run, node)
-    assert _values(report) == {**expected, "exports": 1}
+    assert _values(report) == {**updated, "exports": 1}
     assert [metric["key"] for metric in report["metrics"]] == list(expected)
     assert report["metrics"][3]["unit"] == "mb"
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -158,6 +159,12 @@ def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]
 BYTES_PER_MB = 1_000_000
 
 
+class MissingSourceImages(FileNotFoundError):
+    def __init__(self, count: int):
+        super().__init__(f"{count} source image files are missing")
+        self.count = count
+
+
 def pack_files(src: Path, meta: dict, picked: list[dict]) -> tuple[dict, dict[Path, Path]]:
     """Map each destination to the file copied there, counting shared frames once."""
     clips = {}
@@ -180,10 +187,41 @@ def pack_files(src: Path, meta: dict, picked: list[dict]) -> tuple[dict, dict[Pa
     return clips, files
 
 
-def preview_pack(dataset_dir: Path, meta: dict, picked: list[dict]) -> dict[str, int | float]:
-    """Estimate only the files copied by the pack, before writing any generated manifests."""
+def _sample_lines(picked: list[dict]):
+    return (json.dumps(record, ensure_ascii=False) + "\n" for record in picked)
+
+
+def _packed_dataset(src: Path, out: Path, meta: dict, clips: dict, count: int) -> dict:
+    tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}
+    return {**meta, "num_samples": count, "clips": clips, "traj_tokenizer": tok_cfg, "packed_from": relative(src, out)}
+
+
+def preview_pack(dataset_dir: Path, meta: dict, picked: list[dict], *, out_dir: Path,
+                 export_metadata: str) -> dict[str, int | float]:
+    """Estimate the files copied and the manifests written by an export."""
     clips, files = pack_files(dataset_dir, meta, picked)
-    size = sum(path.stat().st_size for path in files.values())
+    size = 0
+    missing_images = set()
+    missing_payload = None
+    for dest, path in files.items():
+        try:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise FileNotFoundError(path)
+            size += info.st_size
+        except FileNotFoundError:
+            if dest.parts[0] == "clips" and dest.parts[2:] != ("calibration.json",):
+                missing_images.add(path)
+            else:
+                missing_payload = path
+    if missing_images:
+        raise MissingSourceImages(len(missing_images))
+    if missing_payload is not None:
+        raise FileNotFoundError(missing_payload)
+    packed = _packed_dataset(dataset_dir, out_dir, meta, clips, len(picked))
+    size += sum(len(line.encode("utf-8")) for line in _sample_lines(picked))
+    size += len(json.dumps(packed, indent=2, ensure_ascii=False).encode("utf-8"))
+    size += len(export_metadata.encode("utf-8"))
     return {"samples": len(picked), "clips": len(clips), "est_size_mb": size / BYTES_PER_MB}
 
 
@@ -205,10 +243,8 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
         shutil.copy2(source, target)
 
     out.mkdir(parents=True, exist_ok=True)
-    with open(out / "samples.jsonl", "w") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in picked)
-    tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}
-    packed = {**meta, "num_samples": len(picked), "clips": clips, "traj_tokenizer": tok_cfg,
-              "packed_from": relative(src, out)}
-    (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False))
+    with open(out / "samples.jsonl", "w", encoding="utf-8") as f:
+        f.writelines(_sample_lines(picked))
+    packed = _packed_dataset(src, out, meta, clips, len(picked))
+    (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False), encoding="utf-8")
     return packed

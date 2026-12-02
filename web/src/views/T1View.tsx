@@ -5,6 +5,7 @@ import Timeline from "../components/Timeline";
 import { useRunJson } from "../hooks";
 import { useT } from "../i18n";
 import { findFile, useClipView, useDataFormatting, ViewStatus, type StepViewProps } from "./common";
+import ImageFrame from "../components/ImageFrame";
 
 interface Checks {
   samples?: { t0_s: number; ok: boolean }[];
@@ -83,7 +84,7 @@ export default function T1View({ runId, clip, files }: StepViewProps) {
             </select>
           </label>
           <figure className="plain calibration-image">
-            <img src={fileUrl(runId, projection.path)} loading="lazy" alt={caption} />
+            <ImageFrame src={fileUrl(runId, projection.path)} alt={caption} />
             <MediaCaption items={[
               { label: t("data.lidar_depth"), mark: "gradient" },
               { label: t("data.lidar_lane"), color: "#00b600" },

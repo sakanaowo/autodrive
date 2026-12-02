@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Node's test types are not part of the browser project.
 import test from "node:test";
+import edges from "./edges.fixture.json" with { type: "json" };
 // @ts-expect-error Node 26 imports the TypeScript file directly.
 import * as layout from "./layout.ts";
 
 const {
   CARD_HEIGHT, CARD_WIDTH, LANES, LANE_LABEL_WIDTH, LANE_WIDTH,
   PLACEHOLDER_HEIGHT, PLACEHOLDER_POSITIONS, PLACEHOLDER_WIDTH, POSITIONS,
-  TRAINING_SINKS, column, directNeighbors, drawnEdges, edgeRoute, focusViewport, rowY,
+  TRAINING_SINKS, column, directNeighbors, drawnEdges, edgeRoute, focusViewport, intersectedCards, roundedPath, rowY,
 } = layout;
 
 function edgesFrom(pairs: string) {
@@ -17,13 +18,6 @@ function edgesFrom(pairs: string) {
     return { source, target };
   });
 }
-
-// The 23 dependencies exposed by /api/pipeline.
-const edges = edgesFrom(
-  "raw→T1 raw→T3 T1→T2 T1→T4 T1→P1.1 T1→P2.1 T1→P2.2 T1→P2.3 T1→P2.5 " +
-  "T2→P2.1 T2→P2.2 T3→T3e T3→P2.1 T4→P1.1 T4→P2.5 P1.1→P1.2 P1.1→E1 " +
-  "P2.1→P2.2 P2.2→P2.3 P2.2→P2.4 P2.2→P2.5 P2.4→P2.5 P2.5→E2",
-);
 
 test("transitive reduction keeps exactly the 16 visible pipeline dependencies", () => {
   const expected = edgesFrom(
@@ -34,6 +28,7 @@ test("transitive reduction keeps exactly the 16 visible pipeline dependencies", 
   assert.equal(drawnEdges(edges).length, 16);
   assert.equal(edges.length, 23);
   assert.deepEqual(drawnEdges(edgesFrom("a→b a→c b→d c→d a→d")), edgesFrom("a→b a→c b→d c→d"));
+  assert.deepEqual(drawnEdges(edgesFrom("a→b a→b b→c a→c a→c")), edgesFrom("a→b b→c"));
 });
 
 test("direct neighbors include dependencies removed from the drawing", () => {
@@ -109,31 +104,32 @@ test("routes have no card intersections and exactly one wire crossing", () => {
   const routes = [
     ...drawnEdges(edges),
     ...Object.values(TRAINING_SINKS).map(({ id, source }) => ({ source, target: id })),
-  ].map(({ source, target }) => ({
-    source, target, id: `${source}→${target}`, segments: segments(edgeRoute(source, target).points),
-  }));
+  ].map(({ source, target }) => {
+    const route = edgeRoute(source, target);
+    assert.equal(route.warning, false);
+    assert.deepEqual(intersectedCards(source, target, route.points), []);
+    return { id: `${source}→${target}`, segments: segments(route.points) };
+  });
 
   const crossings = new Set<string>();
   for (const [index, route] of routes.entries()) {
     for (const a of route.segments) {
-      for (const card of cards) {
-        if (card.id === route.source || card.id === route.target) continue;
-        assert.ok(
-          a.right < card.x || card.x + card.width < a.left || a.bottom < card.y || card.y + card.height < a.top,
-          `${route.id} intersects ${card.id}`,
-        );
-      }
       for (const other of routes.slice(index + 1)) {
         for (const b of other.segments) {
           if (a.right < b.left || b.right < a.left || a.bottom < b.top || b.bottom < a.top) continue;
 
-          // The two branches from T4 are allowed to share their initial horizontal segment.
-          if (route.source === "T4" && other.source === "T4") {
-            const [first, second] = [route.segments[0], other.segments[0]];
-            assert.equal(first.left, second.left);
-            assert.equal(first.top, second.top);
-            assert.ok(a === first || b === second);
-            continue;
+          // Count the fork at the end of the shorter branch as part of the shared horizontal run.
+          const shared = [route, other].find(({ id }) => id === "T4→P1.1");
+          const longer = [route, other].find(({ id }) => id === "T4→P2.5");
+          const shortSegment = shared === route ? a : b;
+          const longSegment = longer === route ? a : b;
+          if (shared && longer && longSegment === longer.segments[0] && longSegment.horizontal) {
+            const trunk = shared.segments[0];
+            const overlaps = shortSegment === trunk && trunk.horizontal &&
+              trunk.left === longSegment.left && trunk.top === longSegment.top && trunk.right < longSegment.right;
+            const branches = shortSegment === shared.segments[1] && !shortSegment.horizontal &&
+              shortSegment.left === trunk.right && shortSegment.top === longSegment.top;
+            if (overlaps || branches) continue;
           }
           assert.notEqual(a.horizontal, b.horizontal, `${route.id} and ${other.id} share a segment`);
           const horizontal = a.horizontal ? a : b;
@@ -148,6 +144,34 @@ test("routes have no card intersections and exactly one wire crossing", () => {
   assert.deepEqual([...crossings], [
     `P1.1→E1 / T4→P2.5 at ${column(6) + CARD_WIDTH / 2},${rowY("phase1", 0) + CARD_HEIGHT / 2}`,
   ]);
+});
+
+test("unexpected edges use one warning and a straight fallback, including when it crosses a card", () => {
+  const messages: unknown[] = [];
+  const original = console.error;
+  console.error = (message) => { messages.push(message); };
+  try {
+    const route = edgeRoute("raw", "T2");
+    assert.equal(route.warning, true);
+    assert.equal(route.points.length, 2);
+    assert.deepEqual(intersectedCards("raw", "T2", route.points), ["T1"]);
+    edgeRoute("raw", "T2");
+    assert.equal(messages.length, 1);
+    assert.match(String(messages[0]), /raw.*T2.*T1/);
+    assert.deepEqual(edgeRoute("raw", "missing").points, []);
+    assert.equal(messages.length, 2);
+    assert.match(String(messages[1]), /raw.*missing/);
+  } finally {
+    console.error = original;
+  }
+});
+
+test("orthogonal corners round by 6 px and leave short segments and endpoints intact", () => {
+  assert.equal(roundedPath([{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }]),
+    "M 0 0 L 14 0 Q 20 0 20 6 L 20 20");
+  assert.equal(roundedPath([{ x: 30, y: 4 }, { x: 20, y: 4 }, { x: 20, y: 0 }]),
+    "M 30 4 L 22 4 Q 20 4 20 2 L 20 0");
+  assert.equal(roundedPath([{ x: 0, y: 0 }, { x: 10, y: 9 }]), "M 0 0 L 10 9");
 });
 
 test("routes use matched rows, check ports, and ordered wire lanes into P2.1", () => {
@@ -183,21 +207,26 @@ function visible(id: string, view: { x: number; y: number; zoom: number }, width
 
 test("focus fits direct neighbors where possible and keeps the selected card visible at minimum zoom", () => {
   const keyframeNeighbors = ["T1", "T2", "T3", "P2.2"];
-  const wide = focusViewport("P2.1", keyframeNeighbors, 760, 850);
+  const wide = focusViewport("P2.1", keyframeNeighbors, 760, 850)!;
   assert.ok(wide.zoom > 0.65 && wide.zoom <= 1);
   for (const id of ["P2.1", ...keyframeNeighbors]) assert.ok(visible(id, wide, 760, 850), id);
 
-  const tight = focusViewport("P2.1", keyframeNeighbors, 515, 625);
+  const tight = focusViewport("P2.1", keyframeNeighbors, 515, 625)!;
   assert.equal(tight.zoom, 0.65);
   for (const id of ["P2.1", ...keyframeNeighbors]) assert.ok(visible(id, tight, 515, 625), id);
 
   const input = directNeighbors(edges, "T1");
-  const narrow = focusViewport("T1", [...input.inputs, ...input.consumers], 550, 635);
+  const narrow = focusViewport("T1", [...input.inputs, ...input.consumers], 550, 635)!;
   assert.equal(narrow.zoom, 0.65);
   for (const id of ["T1", "raw", "T2", "T4"]) assert.ok(visible(id, narrow, 550, 635), id);
 
-  const large = focusViewport("E1", ["P1.1"], 2000, 1500);
+  const large = focusViewport("E1", ["P1.1"], 2000, 1500)!;
   assert.equal(large.zoom, 1);
   assert.ok(visible("E1", large, 2000, 1500));
   assert.ok(visible("P1.1", large, 2000, 1500));
+});
+
+test("focus falls back to the full graph for an unknown selection and ignores unplaced neighbors", () => {
+  assert.equal(focusViewport("missing", ["T1"], 550, 635), undefined);
+  assert.deepEqual(focusViewport("T1", ["missing"], 550, 635), focusViewport("T1", [], 550, 635));
 });

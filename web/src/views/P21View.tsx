@@ -4,6 +4,7 @@ import { MediaCaption } from "../components/ColorLegend";
 import { useT } from "../i18n";
 import { useDebounced } from "../hooks";
 import { useLanes, useKeyframeText, useDataFormatting, useClipView, ViewStatus, type StepViewProps } from "./common";
+import ImageFrame from "../components/ImageFrame";
 
 const FRONT = "CAM_P_F";
 
@@ -47,7 +48,7 @@ export default function P21View({ runId, clip }: StepViewProps) {
         <section className="data-block">
           <h3>{t("data.camera.F")}</h3>
           <figure className="plain">
-            <img src={frameUrl(runId, clip, FRONT, frameT, 960)} alt={caption} />
+            <ImageFrame src={frameUrl(runId, clip, FRONT, frameT, 960)} alt={caption} />
             <MediaCaption items={[{ label: t("data.camera_color") }]}>{caption}</MediaCaption>
           </figure>
         </section>

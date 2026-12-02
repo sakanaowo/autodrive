@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import shutil
 from pathlib import Path
 from typing import Literal
@@ -12,8 +11,8 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from tagdrive.pipeline.exports import ExportEntry, ExportScope, export_history
-from tagdrive.train.export import evenly_spaced, pack_phase1, preview_pack
+from tagdrive.pipeline.exports import ExportEntry, ExportScope, export_history, export_metadata, preview_export_pack
+from tagdrive.train.export import MissingSourceImages, evenly_spaced, pack_phase1
 
 from .jobs import JobBusy
 from .paths import get_run
@@ -58,7 +57,8 @@ def _selection(body: ExportBody, records: dict[str, dict]) -> tuple[list[dict], 
         unknown = [i for i in body.ids if i not in records]
         if unknown:
             raise HTTPException(422, f"id không có trong mẫu phase {body.phase}: {unknown}")
-        return [records[i] for i in dict.fromkeys(body.ids)], "pick", len(body.ids)
+        picked = [records[i] for i in dict.fromkeys(body.ids)]
+        return picked, "pick", len(picked)
     ordered = list(records.values())
     if body.n is not None:
         if not 1 <= body.n <= len(ordered):
@@ -74,9 +74,15 @@ def list_exports(request: Request, run_id: str, phase: int = Query(ge=1, le=2)) 
 
 def _preview(request: Request, run_id: str, body: ExportBody) -> dict:
     _validate(body)
-    _, directory, meta, records, _ = _dataset(request, run_id, body.phase)
-    picked, _, _ = _selection(body, records)
-    return preview_pack(directory, meta, picked)
+    run, directory, meta, records, _ = _dataset(request, run_id, body.phase)
+    picked, scope, requested = _selection(body, records)
+    base = run.data_root / "exports" / run_id
+    try:
+        return preview_export_pack(directory, base, body.phase, meta, picked, scope, requested)
+    except MissingSourceImages as error:
+        raise HTTPException(422, {"code": "missing_source_images", "count": error.count}) from None
+    except FileNotFoundError:
+        raise HTTPException(422, {"code": "missing_export_file"}) from None
 
 
 @router.get("/exports/preview")
@@ -113,11 +119,12 @@ def export_samples(request: Request, run_id: str, body: ExportBody) -> dict:
         staging.mkdir()
         try:
             pack_phase1(directory, staging, [record["id"] for record in picked])
-            (staging / "export.json").write_text(json.dumps({
-                "phase": body.phase, "scope": scope, "n_requested": n_requested,
-                "samples": len(picked), "created": created.isoformat(),
-            }) + "\n", encoding="utf-8")
+            metadata = export_metadata(body.phase, scope, n_requested, len(picked), created)
+            (staging / "export.json").write_text(metadata, encoding="utf-8")
             staging.rename(out)
+        except FileNotFoundError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise HTTPException(422, {"code": "missing_export_file"}) from None
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise

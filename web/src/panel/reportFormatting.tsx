@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import type { CheckDefinition, ReportUnit } from "../api";
 import { useLanguage, useT } from "../i18n";
+import { formatStorageSize } from "./export_display";
 
 const operators: Record<string, string> = { "==": "=", "<=": "≤", ">=": "≥" };
 
@@ -16,6 +17,10 @@ export function useReportFormatting() {
 
   function formatValue(value: number | string, unit: ReportUnit | "ms" | "mps" | "deg" | "score") {
     if (typeof value === "string") return value || "—";
+    if (unit === "mb") {
+      const size = formatStorageSize(value, lang);
+      return t(`unit.${size.unit}`, { value: size.value });
+    }
     if (unit === "count" || unit === "ratio") return formatters[unit].format(value);
     if (unit === "score") return formatters.fixed.format(value);
     const formatted = (unit === "usd" ? formatters.fixed : formatters.number).format(value);

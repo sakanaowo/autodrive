@@ -320,6 +320,9 @@ const vi = {
   "unit.m": "{value} m",
   "unit.usd": "{value} USD",
   "unit.mb": "{value} MB",
+  "unit.gb": "{value} GB",
+  "image.loading": "Đang tải ảnh {image}",
+  "image.error": "Không tải được ảnh",
   "unit.kb": "{value} KB",
 
   "term.t0": "t0",
@@ -627,6 +630,7 @@ const vi = {
   "data.export.summary": "{count} mẫu · khoảng {size}",
   "data.export.preview_loading": "Đang tính dung lượng…",
   "data.export.preview_error": "Không tính được dung lượng.",
+  "data.export.missing_source_images": "Thiếu {count} file ảnh nguồn",
   "data.export.in_progress": "Đang xuất…",
   "data.export.invalid_count": "Nhập số nguyên từ 1 đến {count}",
   "data.export.choose_samples": "Chọn ít nhất một mẫu",

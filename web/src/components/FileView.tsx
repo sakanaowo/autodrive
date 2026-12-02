@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { fileUrl, videoUrl, type FileInfo } from "../api";
 import { useLanguage, useT } from "../i18n";
+import ImageFrame from "./ImageFrame";
 
 const MAX_TEXT = 200 * 1024;
 
@@ -41,7 +42,7 @@ export default function FileView({ runId, file }: { runId: string; file: FileInf
   const name = file.path.split("/").pop() ?? file.path;
   let body;
   switch (file.kind) {
-    case "image": body = <img src={url} loading="lazy" alt={name} />; break;
+    case "image": body = <ImageFrame src={url} alt={name} />; break;
     case "video": body = <video src={videoUrl(runId, file.path)} controls preload="metadata" />; break;
     case "json":
     case "yaml":

@@ -7,6 +7,7 @@ import TrajectoryPlot from "../components/TrajectoryPlot";
 import { useCursor, useDebounced, useSample, useSamples } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, type StepViewProps } from "./common";
+import ImageFrame from "../components/ImageFrame";
 
 type Phase = 1 | 2;
 
@@ -44,7 +45,7 @@ function SampleDetailView({ runId, sample }: { runId: string; sample: SampleDeta
               <div className="framecap">{t(captionKey)}</div>
               {sample.frames[cam].map((frame, index) => (
                 <figure key={index} className="plain">
-                  <img loading="lazy" src={frameByIdxUrl(runId, sample.clip_id, cam, frame.idx, 240)}
+                  <ImageFrame src={frameByIdxUrl(runId, sample.clip_id, cam, frame.idx, 240)}
                     alt={t("data.camera_at", { camera: t(captionKey), time: format(frame.t_s, "s") })} />
                   <figcaption className="mono muted">{t("data.sample_frame", {
                     index: format(index, "count"), time: format(frame.t_s, "s"),

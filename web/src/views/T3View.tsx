@@ -5,6 +5,7 @@ import Timeline from "../components/Timeline";
 import { useRunJsonl } from "../hooks";
 import { useT } from "../i18n";
 import { findFile, useLanes, useDataFormatting, useClipView, ViewStatus, type StepViewProps } from "./common";
+import ImageFrame from "../components/ImageFrame";
 
 interface CutInTag {
   tag: string; start_s: number; end_s: number; confidence?: number;
@@ -43,8 +44,8 @@ export default function T3View({ runId, clip, files }: StepViewProps) {
         {lateral && (
           <section className="data-block">
             <h3>{t("data.lateral_distance")}</h3>
-            <figure className="plain">
-              <img src={fileUrl(runId, lateral.path)} alt={t("data.lateral_chart")} />
+            <figure className="plain lateral-image">
+              <ImageFrame src={fileUrl(runId, lateral.path)} alt={t("data.lateral_chart")} />
               <MediaCaption items={[
                 { label: t("data.lateral_cut_in"), color: "#f00" },
                 { label: t("data.lateral_lane"), color: "#dff0df" },

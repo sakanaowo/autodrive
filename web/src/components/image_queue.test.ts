@@ -1,0 +1,47 @@
+// @ts-expect-error Node's test types are not part of the browser project.
+import assert from "node:assert/strict";
+// @ts-expect-error Node's test types are not part of the browser project.
+import test from "node:test";
+// @ts-expect-error Node 26 imports the TypeScript file directly.
+import { createImageQueue } from "./image_queue.ts";
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+test("starts images in order with six slots and advances after successes and failures", async () => {
+  const enqueue = createImageQueue();
+  const started: number[] = [];
+  const images = Array.from({ length: 9 }, deferred);
+  for (const [index, { promise }] of images.entries()) {
+    enqueue(() => {
+      started.push(index);
+      return promise;
+    });
+  }
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5]);
+  images[3].resolve();
+  await Promise.resolve();
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5, 6]);
+  images[4].reject(new Error("Image unavailable"));
+  await Promise.resolve();
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5, 6, 7]);
+});
+
+test("removes stale queued images and keeps an active slot until the request settles", async () => {
+  const enqueue = createImageQueue(1);
+  const started: string[] = [];
+  const active = deferred();
+  const cancelActive = enqueue(() => { started.push("active"); return active.promise; });
+  const cancelQueued = enqueue(async () => { started.push("stale"); });
+  enqueue(async () => { started.push("current"); });
+  cancelActive();
+  cancelQueued();
+  assert.deepEqual(started, ["active"]);
+  active.resolve();
+  await Promise.resolve();
+  assert.deepEqual(started, ["active", "current"]);
+});

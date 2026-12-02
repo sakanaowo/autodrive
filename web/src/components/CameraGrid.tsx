@@ -3,6 +3,7 @@ import { useDebounced } from "../hooks";
 import { useT } from "../i18n";
 import { useReportFormatting } from "../panel/reportFormatting";
 import { MediaCaption } from "./ColorLegend";
+import ImageFrame from "./ImageFrame";
 
 /** Vehicle layout: front row, sides, rear row. */
 export const CAMERA_ORDER = ["FL", "F", "FR", "L", "R", "LB", "B", "RB"].map((position) => ({
@@ -31,7 +32,7 @@ export default function CameraGrid({ runId, clip, cameras, tS, frames }: Props) 
               <div key={cam} className="framerow">
                 <div className="framecap">{camera}</div>
                 {(frames[cam] ?? []).map((frame, index) => (
-                  <img key={index} loading="lazy" src={frameByIdxUrl(runId, clip, cam, frame.idx, 240)}
+                  <ImageFrame key={index} src={frameByIdxUrl(runId, clip, cam, frame.idx, 240)}
                     alt={t("data.camera_at", { camera, time: formatValue(frame.t_s, "s") })} />
                 ))}
               </div>
@@ -48,7 +49,7 @@ export default function CameraGrid({ runId, clip, cameras, tS, frames }: Props) 
       <div className="cameragrid">
         {shown.map(({ cam, captionKey }) => (
           <figure key={cam}>
-            <img src={frameUrl(runId, clip, cam, time, 480)}
+            <ImageFrame src={frameUrl(runId, clip, cam, time, 480)}
               alt={t("data.camera_at", { camera: t(captionKey), time: formatValue(time, "s") })} />
             <figcaption>{t(captionKey)}</figcaption>
           </figure>

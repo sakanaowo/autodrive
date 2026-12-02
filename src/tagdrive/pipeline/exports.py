@@ -5,10 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterator, Literal, NotRequired, TypedDict
 
-from tagdrive.train.export import BYTES_PER_MB, FORMAT, pack_files, read_samples
+from tagdrive.train.export import BYTES_PER_MB, FORMAT, pack_files, preview_pack, read_samples
 
 from .run import Run
 
@@ -25,6 +26,30 @@ class ExportEntry(TypedDict):
     size_mb: NotRequired[float]
 
 
+def export_metadata(phase: int, scope: ExportScope, requested: int | None, count: int, created: dt.datetime) -> str:
+    return json.dumps({
+        "phase": phase, "scope": scope, "n_requested": requested, "samples": count,
+        "created": created.isoformat(timespec="microseconds"),
+    }) + "\n"
+
+
+def preview_export_pack(directory: Path, base: Path, phase: int, meta: dict, picked: list[dict],
+                        scope: ExportScope, requested: int | None) -> dict[str, int | float]:
+    metadata = export_metadata(phase, scope, requested, len(picked), dt.datetime.now().astimezone())
+    # The estimate uses the same directory depth as the staged and final packages.
+    return preview_pack(directory, meta, picked, out_dir=base / ".export_preview", export_metadata=metadata)
+
+
+def manifest_stamp(path: Path, *manifests: str) -> tuple[int | None, ...]:
+    def mtime(file: Path) -> int | None:
+        try:
+            return file.stat().st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    return (mtime(path), *(mtime(path / name) for name in manifests))
+
+
 def completed_packs(run: Run, phase: int) -> Iterator[tuple[Path, dt.datetime, int]]:
     base = run.data_root / "exports" / run.run_id
     name_format = re.compile(rf"phase{phase}_(\d{{8}}-\d{{6}})(?:_(\d+))?")
@@ -39,7 +64,7 @@ def completed_packs(run: Run, phase: int) -> Iterator[tuple[Path, dt.datetime, i
             continue
 
 
-def _entry(path: Path, phase: int, legacy_created: dt.datetime) -> tuple[ExportEntry, dt.datetime]:
+def _read_entry(path: Path, phase: int, legacy_created: dt.datetime) -> tuple[ExportEntry, dt.datetime]:
     dataset, records = read_samples(path)
     if not isinstance(dataset, dict) or any(
         not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in records
@@ -64,20 +89,35 @@ def _entry(path: Path, phase: int, legacy_created: dt.datetime) -> tuple[ExportE
     entry: ExportEntry = {
         "name": path.name, "created": created.isoformat(), "scope": scope,
         "samples": len(records), "path": str(path.resolve()),
+        "size_mb": sum(file.stat().st_size for file in path.rglob("*") if file.is_file()) / BYTES_PER_MB,
     }
     return entry, created
+
+
+@lru_cache(maxsize=256)
+def _entry(path: Path, phase: int, legacy_created: dt.datetime,
+           stamp: tuple[int | None, ...]) -> tuple[ExportEntry, float] | None:
+    try:
+        entry, created = _read_entry(path, phase, legacy_created)
+        return entry, created.timestamp()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError):
+        return None
 
 
 def export_history(run: Run, phase: int, *, include_size: bool = False) -> list[ExportEntry]:
     entries = []
     for path, legacy_created, suffix in completed_packs(run, phase):
         try:
-            entry, created = _entry(path, phase, legacy_created)
-            if include_size:
-                size = sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
-                entry["size_mb"] = size / BYTES_PER_MB
-            entries.append((created.timestamp(), suffix, path.name, entry))
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError):
+            stamp = manifest_stamp(path, "dataset.json", "samples.jsonl", "export.json")
+        except OSError:
             continue
+        cached = _entry(path, phase, legacy_created, stamp)
+        if cached is None:
+            continue
+        saved, created = cached
+        entry = saved.copy()
+        if not include_size:
+            entry.pop("size_mb", None)
+        entries.append((created, suffix, path.name, entry))
     entries.sort(key=lambda item: item[:3], reverse=True)
     return [entry for _, _, _, entry in entries]

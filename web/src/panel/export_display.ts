@@ -22,3 +22,25 @@ export function exportTimestamp(created: string): string {
   const match = /^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(created);
   return match ? `${match[2]}/${match[1]} ${match[3]}` : "—";
 }
+
+const MB_PER_GB = 1000;
+
+export function formatStorageSize(megabytes: number, lang: string) {
+  const inGigabytes = megabytes >= MB_PER_GB;
+  const digits = inGigabytes ? 2 : 1;
+  const format = new Intl.NumberFormat(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return {
+    unit: inGigabytes ? "gb" : "mb",
+    value: format.format(inGigabytes ? megabytes / MB_PER_GB : megabytes),
+  };
+}
+
+export function missingSourceImageCount(error: unknown) {
+  if (!error || typeof error !== "object" || !("status" in error) || error.status !== 422
+      || !("detail" in error)) return undefined;
+  const { detail } = error;
+  if (!detail || typeof detail !== "object" || !("code" in detail) || detail.code !== "missing_source_images"
+      || !("count" in detail) || typeof detail.count !== "number"
+      || !Number.isInteger(detail.count) || detail.count <= 0) return undefined;
+  return detail.count;
+}

@@ -322,6 +322,9 @@ const en: Record<keyof typeof vi, string> = {
   "unit.m": "{value} m",
   "unit.usd": "{value} USD",
   "unit.mb": "{value} MB",
+  "unit.gb": "{value} GB",
+  "image.loading": "Loading image {image}",
+  "image.error": "Could not load image",
   "unit.kb": "{value} KB",
 
   "term.t0": "t0",
@@ -629,6 +632,7 @@ const en: Record<keyof typeof vi, string> = {
   "data.export.summary": "{count} samples · about {size}",
   "data.export.preview_loading": "Estimating size…",
   "data.export.preview_error": "Could not estimate the size.",
+  "data.export.missing_source_images": "Missing source image files: {count}",
   "data.export.in_progress": "Exporting…",
   "data.export.invalid_count": "Enter an integer from 1 to {count}",
   "data.export.choose_samples": "Select at least one sample",

@@ -6,11 +6,12 @@ import {
 import "@xyflow/react/dist/style.css";
 import type { NodeStatus, PipelineGraph, PipelineLaneId, RunReport } from "../api";
 import { useT } from "../i18n";
+import { nodeStatusKey } from "../panel/export_display";
 import NodeCard, { CardHandle, PipelineIcon, type StepNode } from "./NodeCard";
 import {
   CARD_HEIGHT, CARD_WIDTH, FIT_MAX_ZOOM, FIT_PADDING, GRAPH_HEIGHT, LANES, LANE_LABEL_WIDTH, LANE_WIDTH,
   PLACEHOLDER_HEIGHT, PLACEHOLDER_POSITIONS, PLACEHOLDER_WIDTH, POSITIONS, TRAINING_SINKS,
-  directNeighbors, drawnEdges, edgeRoute, focusViewport, type Point,
+  directNeighbors, drawnEdges, edgeRoute, focusViewport, roundedPath, type Point,
 } from "./layout";
 
 interface PipelineCanvasProps {
@@ -51,7 +52,7 @@ function Placeholder({ data: { label } }: NodeProps<PlaceholderNode>) {
 
 function Dependency({ id, data, markerEnd, style }: EdgeProps<CanvasEdge>) {
   if (!data) return null;
-  const path = `M ${data.points.map(({ x, y }) => `${x} ${y}`).join(" L ")}`;
+  const path = roundedPath(data.points);
   return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={0} />;
 }
 
@@ -83,7 +84,8 @@ function CanvasControls({ selected, neighbors }: { selected: string | null; neig
 
   const fit = useCallback(() => {
     if (!viewportInitialized || width <= 0 || height <= 0) return;
-    if (selected) void setViewport(focusViewport(selected, neighbors, width, height));
+    const focus = selected ? focusViewport(selected, neighbors, width, height) : undefined;
+    if (focus) void setViewport(focus);
     else void fitView(FIT_VIEW_OPTIONS);
   }, [fitView, setViewport, viewportInitialized, width, height, selected, neighbors]);
 
@@ -153,10 +155,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
   const t = useT();
   const placed = useMemo(() => positionedSteps(graph), [graph]);
   const stepIds = useMemo(() => new Set(placed.map(({ step }) => step.id)), [placed]);
-  const dependencies = useMemo(
-    () => graph.edges.filter(({ source, target }) => stepIds.has(source) && stepIds.has(target)),
-    [graph.edges, stepIds],
-  );
+  const dependencies = graph.edges;
   const visibleDependencies = useMemo(() => drawnEdges(dependencies), [dependencies]);
   const { inputs, consumers } = useMemo(() => directNeighbors(dependencies, selected), [dependencies, selected]);
   const neighbors = useMemo(() => [...new Set([...inputs, ...consumers])], [inputs, consumers]);
@@ -183,23 +182,25 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
     }));
     const steps: StepNode[] = placed.map(({ step, position }) => {
       const nodeReport = report?.nodes[step.id];
-      const status = nodeReport ? ` ${t(`status.${nodeReport.status}`)}` : "";
+      const status = nodeReport ? ` ${t(nodeStatusKey(nodeReport.status, step.kind === "export"))}` : "";
+      const relation = inputs.has(step.id) ? "input" : consumers.has(step.id) ? "consumer" : undefined;
+      const description = [
+        relation && t(`legend.${relation}`),
+        nodeReport?.error && t("panel.result_unreadable"),
+      ].filter(Boolean).join(". ");
       return {
         id: step.id,
         type: "step",
         position,
         ...fixedSize(CARD_WIDTH, CARD_HEIGHT),
         selected: step.id === selected,
-        data: {
-          step, report: nodeReport,
-          relation: inputs.has(step.id) ? "input" : consumers.has(step.id) ? "consumer" : undefined,
-        },
+        data: { step, report: nodeReport, relation },
         ariaLabel: `${step.id} ${t(`node.${step.id}.name`)}${status}`,
         ariaRole: "button",
         domAttributes: {
           "aria-pressed": step.id === selected,
           "aria-roledescription": undefined,
-          "aria-description": nodeReport?.error ? t("panel.result_unreadable") : undefined,
+          "aria-description": description || undefined,
         },
       };
     });
@@ -209,11 +210,12 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
   const edges = useMemo<CanvasEdge[]>(() => [
     ...visibleDependencies.map(({ source, target }) => ({ source, target, training: false })),
     ...sinks.filter(({ source }) => stepIds.has(source)).map(({ source, id }) => ({ source, target: id, training: true })),
-  ].map(({ source, target, training }) => {
+  ].flatMap<CanvasEdge>(({ source, target, training }) => {
       const highlighted = source === selected || target === selected;
-      const { points, ...handles } = edgeRoute(source, target);
-      const stroke = highlighted ? "var(--accent)" : "var(--muted)";
-      return {
+      const { points, warning, ...handles } = edgeRoute(source, target);
+      if (!points.length) return [];
+      const stroke = warning ? "var(--warn)" : highlighted ? "var(--accent)" : "var(--muted)";
+      return [{
         ...handles,
         id: `${source}:${target}`,
         source,
@@ -222,10 +224,10 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
         data: { points },
         selectable: false,
         ariaLabel: t("canvas.dependency", { source, target: training ? t("sink.training") : target }),
-        zIndex: highlighted ? 1 : 0,
+        zIndex: highlighted || warning ? 1 : 0,
         style: {
-          stroke, opacity: highlighted ? 1 : 0.74, strokeWidth: highlighted ? 2.8 : 1.8,
-          strokeDasharray: training ? "5 5" : undefined, strokeLinejoin: "round",
+          stroke, opacity: highlighted || warning ? 1 : 0.74, strokeWidth: highlighted || warning ? 2.8 : 1.8,
+          strokeDasharray: training || warning ? "5 5" : undefined, strokeLinejoin: "round",
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
@@ -234,7 +236,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
           width: highlighted ? 23 : 20,
           height: highlighted ? 23 : 20,
         },
-      };
+      }];
     }), [visibleDependencies, selected, sinks, stepIds, t]);
 
   function onNodesChange(changes: NodeChange<CanvasNode>[]) {

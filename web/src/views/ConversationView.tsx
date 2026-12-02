@@ -7,6 +7,7 @@ import { useRunText, useSample } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, ViewStatus, type StepViewProps } from "./common";
 import { inspectionSamples, parseConversation, parseTokens, tokenCounts } from "./conversation_data";
+import ImageFrame from "../components/ImageFrame";
 
 const ROLE_COLORS = { system: "var(--tone-0)", user: "var(--tone-1)", assistant: "var(--tone-4)" };
 type InspectionSample = ReturnType<typeof inspectionSamples>[number];
@@ -30,7 +31,7 @@ function ModelInput({ runId, output, clipId, conversation, loaded }: {
         ? <CameraGrid runId={runId} clip={sample.clip_id} cameras={cameras} frames={sample.frames} />
         : waiting ? <ViewStatus />
           : output.input ? <figure className="plain inspection-image">
-            <img src={fileUrl(runId, output.input)} alt={t("data.input_images")} />
+            <ImageFrame src={fileUrl(runId, output.input)} alt={t("data.input_images")} />
             <MediaCaption items={[{ label: t("data.camera_color") }]} />
           </figure> : <ViewStatus noResult />}
     </section>

@@ -9,7 +9,7 @@ import logging
 import operator
 import re
 from collections import Counter, defaultdict
-from functools import partial
+from functools import lru_cache, partial
 from math import fsum, isfinite
 from pathlib import Path
 from statistics import fmean
@@ -19,9 +19,9 @@ from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.constants import PHASE1_LOSS_TOKENS
-from tagdrive.train.export import preview_pack, read_samples
+from tagdrive.train.export import read_samples
 
-from .exports import SAMPLE_STEPS, completed_packs, export_history
+from .exports import SAMPLE_STEPS, completed_packs, export_history, manifest_stamp, preview_export_pack
 from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
 from .steps import BY_ID, REUSE, RUN
@@ -313,26 +313,41 @@ def _report_p1_2(run: Run) -> StepReport:
                    [_check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS)])
 
 
-def _report_exports(run: Run, phase: int) -> StepReport:
-    out = run.step_dir(SAMPLE_STEPS[phase])
-    exports = len(export_history(run, phase))
+@lru_cache(maxsize=128)
+def _export_readiness(out: Path, base: Path, phase: int,
+                      stamp: tuple[int | None, ...]) -> tuple[int, int, float | str]:
     try:
         meta, records = read_samples(out)
     except FileNotFoundError:
-        meta, records = {}, []
+        return 0, 0, 0
+    if not records:
+        return 0, 0, 0
+    try:
+        size = preview_export_pack(out, base, phase, meta, records, "all", None)["est_size_mb"]
+    except FileNotFoundError:
+        # Keep the export action available so the dialog can diagnose the missing source files.
+        size = ""
+    return len(records), len({record["clip_id"] for record in records}), size
+
+
+def _report_exports(run: Run, phase: int) -> StepReport:
+    out = run.step_dir(SAMPLE_STEPS[phase])
+    base = run.data_root / "exports" / run.run_id
+    exports = len(export_history(run, phase))
+    stamp = manifest_stamp(out, "dataset.json", "samples.jsonl")
+    samples, clips, size = _export_readiness(out, base, phase, stamp)
     try:
         skipped = len(_read_json(out / "checks.json").get("skipped", []))
     except FileNotFoundError:
         skipped = 0
 
-    preview = preview_pack(out, meta, records)
     return {
-        "available": bool(records),
+        "available": bool(samples),
         "metrics": [
-            _metric("samples_ready", preview["samples"]),
-            _metric("clips", preview["clips"]),
+            _metric("samples_ready", samples),
+            _metric("clips", clips),
             _metric("skipped", skipped),
-            _metric("est_size_mb", preview["est_size_mb"], "mb"),
+            _metric("est_size_mb", size, "mb"),
             _metric("exports", exports),
         ],
         "checks": [],

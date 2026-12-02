@@ -5,6 +5,7 @@ import { useCoc } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, type StepViewProps } from "./common";
 import { cocValueKey, keyframeKey } from "./coc_data";
+import ImageFrame from "../components/ImageFrame";
 
 const FRONT = "CAM_P_F";
 const STAGES = ["stage1", "stage2", "stage3"] as const;
@@ -53,7 +54,7 @@ export function FrameStrip({ runId, item }: { runId: string; item: CocItem }) {
               const offset = frame.t_s - item.t_s;
               return (
                 <figure key={`${frame.idx}/${index}`} className="plain">
-                  <img loading="lazy" src={frameByIdxUrl(runId, item.clip_id, FRONT, frame.idx, 240)}
+                  <ImageFrame src={frameByIdxUrl(runId, item.clip_id, FRONT, frame.idx, 240)}
                     alt={t("data.camera_at", { camera, time })} />
                   <figcaption className="numeric muted" title={t("data.keyframe_frame", { time, offset: format(offset, "s") })}>
                     {time}

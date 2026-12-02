@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { clipLabel, exportSamples, previewExport, type ExportPreview, type ExportScope, type ExportSelection } from "../api";
 import { useSamples } from "../hooks";
 import { useT } from "../i18n";
+import { missingSourceImageCount } from "../panel/export_display";
 import { useDataFormatting } from "../views/common";
 import Dialog from "./Dialog";
 
@@ -22,7 +23,7 @@ export default function ExportDialog({ runId, phase, revision, jobBusy, onClose,
   const [scope, setScope] = useState<ExportScope>("all");
   const [requested, setRequested] = useState<string>();
   const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [result, setResult] = useState<{ selection: ExportSelection; data?: ExportPreview }>();
+  const [result, setResult] = useState<{ selection: ExportSelection; data?: ExportPreview; missingImages?: number }>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -41,7 +42,7 @@ export default function ExportDialog({ runId, phase, revision, jobBusy, onClose,
     let live = true;
     previewExport(runId, selection)
       .then((data) => { if (live) setResult({ selection, data }); })
-      .catch(() => { if (live) setResult({ selection }); });
+      .catch((error: unknown) => { if (live) setResult({ selection, missingImages: missingSourceImageCount(error) }); });
     return () => { live = false; };
   }, [runId, selection]);
 
@@ -51,7 +52,9 @@ export default function ExportDialog({ runId, phase, revision, jobBusy, onClose,
     : !count ? t("data.export.no_samples")
     : jobBusy && !busy ? t("job.busy")
     : !selection ? t(scope === "even" ? "data.export.invalid_count" : "data.export.choose_samples", { count })
-    : !preview ? t("data.export.preview_loading") : !preview.data ? t("data.export.preview_error")
+    : !preview ? t("data.export.preview_loading")
+    : preview.missingImages ? t("data.export.missing_source_images", { count: format(preview.missingImages, "count") })
+    : !preview.data ? t("data.export.preview_error")
     : t("data.export.summary", { count: format(preview.data.samples, "count"), size: format(preview.data.est_size_mb, "mb") });
 
   function toggle(id: string) {
@@ -121,7 +124,8 @@ export default function ExportDialog({ runId, phase, revision, jobBusy, onClose,
             </div>
           )}
         </fieldset>
-        <p className={preview?.data ? "export-summary numeric" : "export-summary muted"} role="status">{notice}</p>
+        <p className={`export-summary ${preview?.data ? "numeric" : preview?.missingImages ? "error" : "muted"}`}
+          role="status">{notice}</p>
         {failed && <p className="error" role="alert">{t("data.export.error")}</p>}
         <footer className="actions dialog-actions">
           <button type="button" className="plain" disabled={busy} onClick={onClose}>{t("action.cancel")}</button>
