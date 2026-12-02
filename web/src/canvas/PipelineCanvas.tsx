@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import {
-  BaseEdge, Controls, MarkerType, ReactFlow, getSmoothStepPath,
+  BaseEdge, Controls, MarkerType, ReactFlow, getSmoothStepPath, useReactFlow, useStore,
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -61,6 +61,23 @@ const PASSIVE_NODE = {
 const ICONS = ["api", "human", "export"] as const;
 const STATUSES: NodeStatus[] = ["run", "reuse", "running", "failed", "not_run", "waiting_human", "n_a"];
 
+function fixedSize(width: number, height: number) {
+  // Selection replaces the controlled nodes, so give React Flow their known dimensions for fitView.
+  return { width, height, measured: { width, height } };
+}
+
+function FitOnResize() {
+  const { fitView, viewportInitialized } = useReactFlow();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+
+  useEffect(() => {
+    if (viewportInitialized && width > 0 && height > 0) void fitView(FIT_VIEW_OPTIONS);
+  }, [fitView, viewportInitialized, width, height]);
+
+  return null;
+}
+
 function positionedSteps(graph: PipelineGraph) {
   return graph.nodes.flatMap((step) => {
     const position = Object.hasOwn(POSITIONS, step.id) ? POSITIONS[step.id] : undefined;
@@ -104,8 +121,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       type: "lane",
       data: { lane: id },
       position: { x: 0, y: LANES[id].y },
-      width: LANE_WIDTH,
-      height: LANES[id].height,
+      ...fixedSize(LANE_WIDTH, LANES[id].height),
       zIndex: -1,
     }));
     const placeholders: PlaceholderNode[] = [{
@@ -113,8 +129,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       id: "phase0_placeholder",
       type: "placeholder",
       position: PHASE0_PLACEHOLDER,
-      width: CARD_WIDTH,
-      height: 50,
+      ...fixedSize(CARD_WIDTH, 50),
       data: { label: "pipeline.not_implemented" },
     }];
     for (const { lane } of graph.sinks) {
@@ -125,8 +140,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
           id: `${lane}_sink`,
           type: "placeholder",
           position,
-          width: CARD_WIDTH,
-          height: 50,
+          ...fixedSize(CARD_WIDTH, 50),
           data: { label: "sink.training" },
         });
       }
@@ -135,8 +149,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       id: step.id,
       type: "step",
       position,
-      width: CARD_WIDTH,
-      height: CARD_HEIGHT,
+      ...fixedSize(CARD_WIDTH, CARD_HEIGHT),
       handles: CARD_HANDLES,
       selected: step.id === selected,
       data: { step, report: report?.nodes[step.id] },
@@ -207,6 +220,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
             "controls.fitView.ariaLabel": t("canvas.fit_view"),
           }}
         >
+          <FitOnResize />
           <Controls
             aria-label={t("canvas.controls")}
             orientation="horizontal"

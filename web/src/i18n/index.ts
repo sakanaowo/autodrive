@@ -42,12 +42,17 @@ export function useLanguage() {
 
 function translate(lang: Lang, key: string, vars?: Vars): string {
   const dictionary = dictionaries[lang];
+  const breakdown = /^(metric\.[^.]+(?:\.[^.]+)?\.(?:skipped|dropped|source))\.(.+)$/.exec(key);
+  if (breakdown && Object.hasOwn(dictionary, breakdown[1])) {
+    return `${dictionary[breakdown[1]]} · ${dictionary[key] ?? breakdown[2]}`;
+  }
+
   if (Object.hasOwn(dictionary, key)) {
     return dictionary[key].replace(/\{(\w+)\}/g, (placeholder, name: string) =>
       vars && Object.hasOwn(vars, name) ? String(vars[name]) : placeholder);
   }
 
-  const metric = /^(metric\.(?:T2\.share|P1\.1\.skipped|P2\.1\.dropped|P2\.5\.(?:skipped|source)))\.(.+)$/.exec(key);
+  const metric = /^(metric\.T2\.share)\.(.+)$/.exec(key);
   if (metric) return `${dictionary[metric[1]]} · ${metric[2]}`;
 
   const stage = /^metric\.P2\.3\.stage(\d+)\.(.+)$/.exec(key);

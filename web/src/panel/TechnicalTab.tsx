@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { clipLabel, getCurrentJob, getFiles, getJobLog, type FileInfo, type Job } from "../api";
+import { clipLabel, getFiles, getJobLog, getRunJobs, type FileInfo, type Job } from "../api";
 import FileView from "../components/FileView";
 import { useT } from "../i18n";
 
@@ -14,9 +14,6 @@ const configFiles: Record<string, string[]> = {
   "P2.3": ["configs/coc.yaml"],
   "P2.5": [tokenizerConfig],
 };
-
-// V1 discovers jobs only while they are current. Keep the last observed ID per run and step.
-const observedJobs = new Map<string, string>();
 
 interface Props {
   runId: string;
@@ -34,52 +31,31 @@ function StepLog({ runId, nodeId }: { runId: string; nodeId: string }) {
   const t = useT();
   const [log, setLog] = useState<LogState>();
   useEffect(() => {
-    const stepId = nodeId.toLowerCase();
-    const key = JSON.stringify([runId, stepId]);
     let live = true;
     let timer: number | undefined;
-    let jobId = observedJobs.get(key);
     let lines: string[] = [];
-    let next = 0;
-    let status: Job["status"] | undefined;
 
-    async function loadLog() {
+    async function loadLog(jobId: string, since: number) {
       try {
-        const job = await getCurrentJob();
+        const update = await getJobLog(jobId, since);
         if (!live) return;
-        if (job?.run_id === runId && job.steps.some((step) => step.toLowerCase() === stepId) && job.job_id !== jobId) {
-          jobId = job.job_id;
-          observedJobs.set(key, jobId);
-          lines = [];
-          next = 0;
-          status = undefined;
+        if (update.lines.length) lines = [...lines, ...update.lines];
+        setLog({ jobId, status: update.status, lines });
+        if (update.status === "running") {
+          timer = window.setTimeout(() => { void loadLog(jobId, update.next); }, 1200);
         }
-
-        if (!jobId) {
-          setLog("empty");
-        } else if (!status || status === "running") {
-          const update = await getJobLog(jobId, next);
-          if (!live) return;
-          next = update.next;
-          status = update.status;
-          if (update.lines.length) lines = [...lines, ...update.lines];
-          setLog({ jobId, status, lines });
-        } else {
-          setLog({ jobId, status, lines });
-        }
-      } catch (error) {
-        if (!live) return;
-        if (jobId && (error as { status?: number }).status === 404) {
-          observedJobs.delete(key);
-          jobId = undefined;
-        }
-        setLog("failed");
-      } finally {
-        if (live) timer = window.setTimeout(loadLog, 1200);
+      } catch {
+        if (live) setLog("failed");
       }
     }
 
-    void loadLog();
+    getRunJobs(runId, nodeId)
+      .then(([latest]) => {
+        if (!live) return;
+        if (latest) void loadLog(latest.job_id, 0);
+        else setLog("empty");
+      })
+      .catch(() => { if (live) setLog("failed"); });
     return () => {
       live = false;
       window.clearTimeout(timer);

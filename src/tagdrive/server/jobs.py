@@ -387,6 +387,17 @@ def start_api_job(request: Request, run_id: str, body: ApiJob) -> dict:
     return _start(request, run, build_commands(run, steps, overwrite=body.overwrite, api=True), steps)
 
 
+@router.get("/runs/{run_id}/jobs")
+def run_jobs(request: Request, run_id: str, step: str) -> list[dict]:
+    run = get_run(request, run_id)
+    step_key = step.lower()
+    return [
+        job for job in list_jobs(run.path)
+        if isinstance(job.get("steps"), list)
+        and any(isinstance(step_id, str) and step_id.lower() == step_key for step_id in job["steps"])
+    ]
+
+
 @router.get("/jobs/current")
 def current_job(request: Request) -> dict | None:
     return _runner(request).current()

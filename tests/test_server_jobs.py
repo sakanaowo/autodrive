@@ -130,6 +130,40 @@ def test_log_endpoint(root, run):
     assert c.get("/api/jobs/../x/log").status_code == 404
 
 
+def test_run_job_history_filters_step_and_returns_newest_first(client, run):
+    jobs = run.path / ".web" / "jobs"
+    jobs.mkdir(parents=True)
+
+    def write_job(second, steps):
+        job_id = f"20261201-0000{second:02d}-abcdef"
+        at = f"2026-12-01T00:00:{second:02d}"
+        path = jobs / f"{job_id}.json"
+        path.write_text(json.dumps({
+            "job_id": job_id, "run_id": RUN_ID, "steps": steps, "status": "done",
+            "returncode": 0, "started": at, "ended": at,
+        }))
+        os.utime(path, (second, second))
+        return job_id
+
+    oldest = write_job(1, ["t1"])
+    newest = write_job(2, ["T1", "t2"])
+    other = write_job(3, ["t2"])
+    write_job(4, None)
+
+    url = f"/api/runs/{RUN_ID}/jobs"
+    response = client.get(url, params={"step": "T1"})
+    assert response.status_code == 200
+    assert [job["job_id"] for job in response.json()] == [newest, oldest]
+    assert [job["job_id"] for job in client.get(url, params={"step": "t2"}).json()] == [other, newest]
+    assert client.get(url, params={"step": "T3"}).json() == []
+
+
+def test_run_job_history_unknown_run_404(client):
+    response = client.get("/api/runs/2026-12-01_full/jobs", params={"step": "T1"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "run not found"}
+
+
 # ---- steps -> argv -----------------------------------------------------------------------------------------
 def test_step_mapping(run):
     cmds = build_commands(run, ["p2.1", "t1", "p1.2", "t2"], overwrite=True, sample=f"{CLIP_ID}:2.0")

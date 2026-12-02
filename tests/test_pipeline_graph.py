@@ -21,9 +21,11 @@ def test_nodes_and_lanes():
     kinds = {"raw": "source", "E1": "export", "E2": "export"}
     costs = {"P2.2": "api", "P2.3": "api", "T3e": "human", "P2.4": "human"}
     for node_id, node in nodes.items():
-        assert set(node) == {"id", "lane", "kind", "cost", "per_clip", "modes"}
+        assert set(node) == {"id", "lane", "kind", "cost", "per_clip", "modes", "metrics", "checks"}
         assert node["kind"] == kinds.get(node_id, "step")
         assert node["cost"] == costs.get(node_id, "")
+        assert node["metrics"] and len(node["metrics"]) == len(set(node["metrics"]))
+        assert all(set(check) == {"key", "op", "threshold", "unit", "params"} for check in node["checks"])
     assert nodes["T4"]["modes"] == ["full"]
 
 
@@ -55,3 +57,16 @@ def test_get_pipeline(tmp_path):
     assert response.status_code == 200
     assert len(response.json()["nodes"]) == 15
     assert response.json() == pipeline_graph()
+
+
+def test_graph_reads_prep_thresholds_per_request(tmp_path, monkeypatch):
+    config = tmp_path / "prep.yaml"
+    monkeypatch.setattr("tagdrive.pipeline.graph.PREP_CONFIG", config)
+    client = TestClient(create_app(tmp_path))
+    for threshold in (0.14, 0.26):
+        config.write_text(f"pos_std_max_m: {threshold}\n", encoding="utf-8")
+        response = client.get("/api/pipeline")
+        assert response.status_code == 200
+        t1 = next(node for node in response.json()["nodes"] if node["id"] == "T1")
+        nav = next(check for check in t1["checks"] if check["key"] == "nav_poor")
+        assert nav["params"]["pos_std_max_m"] == threshold

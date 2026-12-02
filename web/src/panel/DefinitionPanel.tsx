@@ -1,5 +1,7 @@
+import type { CheckDefinition } from "../api";
 import { useTermText } from "../components/Term";
 import { useT } from "../i18n";
+import { useReportFormatting } from "./reportFormatting";
 import stepArtifacts from "./steps.json";
 
 interface Artifacts {
@@ -16,35 +18,30 @@ const artifacts: Record<string, Artifacts> = {
   E2: { inputs: ["P2.5", "samples.jsonl", "dataset.json"], outputs: packFiles },
 };
 
-const checksByNode: Record<string, string[]> = {
-  T1: ["nav_poor", "speed_mismatch", "camera_gap"],
-  T2: ["coverage"],
-  T4: ["no_empty_split"],
-  "P1.2": ["loss_tokens"],
-};
-
-const exportMetrics = ["exports", "last_samples", "last_size_mb"];
-const metricsByNode: Record<string, string[]> = {
-  raw: ["clips", "dates", "vehicles"],
-  T1: ["clips", "valid_t0", "poor_intervals", "duration_s"],
-  T2: ["long_segments", "lat_segments", "share"],
-  T3: ["cut_in_tags", "tracks", "cut_in_duration_s"],
-  T3e: ["tp", "fp", "fn", "precision", "recall", "tiou_mean", "d_start_s", "d_end_s", "unlabeled_clips"],
-  T4: ["train.clips", "train.samples", "val.clips", "val.samples", "test.clips", "test.samples"],
-  "P1.1": ["samples", "skipped", "decode_err_median_m", "decode_err_max_m"],
-  "P1.2": ["total_tokens", "image_tokens", "loss_tokens"],
-  E1: exportMetrics,
-  "P2.1": ["keyframes", "dropped"],
-  "P2.2": ["traces", "input_tokens", "output_tokens", "cost_usd"],
-  "P2.3": [
-    "stage1.visual_evidence_score", "stage1.scene_factor_hallucination_score",
-    "stage2.behavior_match_score", "stage2.longitudinal_match_score", "stage2.lateral_match_score",
-    "stage2.behavior_hallucination_score", "stage3.causal_evidence_score",
-    "stage3.causal_consistency_score", "stage3.causal_hallucination_score",
-  ],
-  "P2.4": ["reviewed", "total", "ok", "wrong", "unsure", "corrected"],
-  "P2.5": ["samples", "skipped", "source", "decode_err_median_m", "decode_err_max_m"],
-  E2: exportMetrics,
+const artifactDescriptions: Record<string, string> = {
+  "`raw/<clip>`: JPG 8 camera, NAV, calibration": "all_raw_cameras",
+  "egomotion của T1": "t1_egomotion",
+  "`raw/<clip>`: `CAM_P_F`, LiDAR, calibration": "cut_in_raw_inputs",
+  "weights YOLO11s": "yolo_weights",
+  "`tags.jsonl` của T3": "t3_tags",
+  "nhãn cut-in do người gán (`human_labels/`)": "human_cut_in_labels",
+  "`meta.json` của T1, mọi clip": "t1_clip_metadata",
+  "clip chuẩn T1, mọi clip": "t1_clips",
+  "`split.json` của T4 (mode full)": "t4_split",
+  "một mẫu của P1.1": "p11_sample",
+  "processor Qwen3-VL-8B (`data/hf`)": "vlm_processor",
+  "clip chuẩn T1": "t1_clips",
+  "meta-action T2": "t2_meta_actions",
+  "tag cut-in T3": "t3_cut_in_tags",
+  "keyframe P2.1": "p21_keyframes",
+  "16 ảnh `CAM_P_F` (2 Hz)": "front_camera_images",
+  "meta-action dạng chữ": "meta_action_text",
+  "prompt CoC có cấu trúc": "structured_coc_prompt",
+  "câu CoC của P2.2": "p22_traces",
+  "cùng bộ ảnh": "p22_images",
+  "câu CoC P2.2": "p22_traces",
+  "kết quả duyệt P2.4": "p24_review",
+  "pack/ (smoke)": "smoke_pack",
 };
 
 export function PanelSource({ nodeId }: { nodeId: string }) {
@@ -54,28 +51,37 @@ export function PanelSource({ nodeId }: { nodeId: string }) {
   return source !== key && <p className="panel-source">{t("panel.source", { source })}</p>;
 }
 
-function ArtifactList({ items, descriptionKey }: { items: readonly string[]; descriptionKey?: string }) {
+function ArtifactList({ items }: { items: readonly string[] }) {
   const t = useT();
   if (items.length === 0) return <p className="muted">{t("panel.none")}</p>;
 
   return (
     <ul className="artifact-list">
-      {items.map((item, index) => {
-        const key = `${descriptionKey}.${index + 1}`;
-        const description = descriptionKey ? t(key) : key;
-        const label = description === key ? item : description;
-        return <li key={item}><code>{label.replaceAll("`", "")}</code></li>;
+      {items.map((item) => {
+        const description = artifactDescriptions[item];
+        if (!description && !item.includes("`")) {
+          return <li key={item}><code>{item}</code></li>;
+        }
+        const label = description ? t(`artifact.${description}`) : item;
+        return (
+          <li key={item}>
+            {label.split("`").map((part, index) => index % 2 ? <code key={index}>{part}</code> : part)}
+          </li>
+        );
       })}
     </ul>
   );
 }
 
-export default function DefinitionPanel({ nodeId }: { nodeId: string }) {
+export default function DefinitionPanel({ nodeId, checks = [], metrics = [] }: {
+  nodeId: string;
+  checks?: CheckDefinition[];
+  metrics?: string[];
+}) {
   const t = useT();
   const withTerms = useTermText();
+  const { formatThreshold } = useReportFormatting();
   const { inputs, outputs } = artifacts[nodeId] ?? { inputs: [], outputs: [] };
-  const checks = checksByNode[nodeId] ?? [];
-  const metrics = metricsByNode[nodeId] ?? [];
 
   return (
     <div className="definition-panel">
@@ -86,7 +92,7 @@ export default function DefinitionPanel({ nodeId }: { nodeId: string }) {
       <div className="definition-artifacts">
         <section>
           <h3>{t("panel.inputs")}</h3>
-          <ArtifactList items={inputs} descriptionKey={`artifact.${nodeId}.input`} />
+          <ArtifactList items={inputs} />
         </section>
         <section>
           <h3>{t("panel.outputs")}</h3>
@@ -97,10 +103,10 @@ export default function DefinitionPanel({ nodeId }: { nodeId: string }) {
         <h3>{t("panel.checks")}</h3>
         {checks.length ? (
           <ul className="definition-checks">
-            {checks.map((key) => (
-              <li key={key}>
-                {withTerms(t(`check.${nodeId}.${key}`))}
-                <span className="muted">{t(`rule.${nodeId}.${key}`)}</span>
+            {checks.map((check) => (
+              <li key={check.key}>
+                {withTerms(t(`check.${nodeId}.${check.key}`))}
+                <div className="muted">{formatThreshold(check)}</div>
               </li>
             ))}
           </ul>

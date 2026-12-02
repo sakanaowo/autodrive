@@ -101,7 +101,7 @@ export default function NodePanel({
               )}
             </div>
           </>
-        ) : <DefinitionPanel nodeId={nodeId} />}
+        ) : <DefinitionPanel nodeId={nodeId} checks={node?.checks} metrics={node?.metrics} />}
       </aside>
     </TermContextProvider>
   );

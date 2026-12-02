@@ -15,7 +15,7 @@ function TextFile({ url, size }: { url: string; size: number }) {
     setErr(false);
     fetch(url, size > MAX_TEXT ? { headers: { Range: `bytes=0-${MAX_TEXT - 1}` } } : undefined)
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-      .then((t) => live && setText(t.slice(0, MAX_TEXT)))
+      .then((contents) => live && setText(contents.slice(0, MAX_TEXT)))
       .catch(() => live && setErr(true));
     return () => { live = false; };
   }, [url, size]);

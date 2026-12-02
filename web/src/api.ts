@@ -16,6 +16,8 @@ export interface PipelineNode {
   cost: "" | "api" | "human";
   per_clip: boolean;
   modes: string[];
+  metrics: string[];
+  checks: CheckDefinition[];
 }
 export interface PipelineGraph {
   lanes: { id: PipelineLaneId }[];
@@ -27,14 +29,16 @@ export interface PipelineGraph {
 export type NodeStatus = "run" | "reuse" | "running" | "failed" | "not_run" | "waiting_human" | "n_a";
 export type ReportUnit = "" | "s" | "m" | "usd" | "count" | "ratio" | "mb";
 export interface ReportMetric { key: string; value: number | string; unit: ReportUnit }
-export interface ReportCheck {
+export interface CheckDefinition {
   key: string;
-  passed: boolean;
-  value: number;
   unit: ReportUnit;
-  op: "==" | "<=" | ">=";
+  op: string;
   threshold: number;
   params: Record<string, unknown>;
+}
+export interface ReportCheck extends CheckDefinition {
+  passed: boolean;
+  value: number;
 }
 export interface NodeReport {
   status: NodeStatus;
@@ -195,6 +199,8 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
 }
 
 export const getCurrentJob = () => getJson<Job | null>("/api/jobs/current");
+export const getRunJobs = (runId: string, step: string) =>
+  getJson<Job[]>(`/api/runs/${enc(runId)}/jobs?step=${enc(step)}`);
 export const getJobLog = (jobId: string, since: number) => getJson<JobLog>(`/api/jobs/${enc(jobId)}/log?since=${since}`);
 export const startJob = (runId: string, steps: string[], overwrite: boolean) =>
   send<Job>("POST", `/api/runs/${enc(runId)}/jobs`, { steps, overwrite });

@@ -4,7 +4,9 @@ import logging
 import pytest
 
 from tagdrive.pipeline import Run
+from tagdrive.pipeline.graph import PREP_CONFIG, pipeline_graph
 from tagdrive.pipeline.report import step_report
+from tagdrive.prep.config import PrepConfig
 
 
 CLIPS = ("clip_a", "clip_b", "clip_c")
@@ -113,6 +115,30 @@ def test_t2_coverage(run):
     _t2_tags(run, CLIPS[1], [("steady", 0, 1.75), ("accelerate", 0.5, 1.5)], [("straight", 0.25, 2)])
     _t2_tags(run, CLIPS[2], [], [])
     assert step_report(run, "T2")["checks"] == [_check("coverage", False, 3, "s")]
+
+
+def test_graph_checks_match_step_reports(run):
+    thresholds = PrepConfig.from_yaml(PREP_CONFIG).thresholds()
+    for clip in CLIPS:
+        _t2_tags(run, clip, [("maintain_speed", 0, 2)], [("go_straight", 0, 2)])
+        out = run.step_dir("T1", clip)
+        _write(out / "checks/checks.json", {"valid_t0": {"all_cameras": 10}})
+        _write(out / "quality.json", {"thresholds": thresholds, "intervals": []})
+    _write(run.step_dir("T4") / "split.json", {
+        "clips": {clip: {"split": split} for clip, split in zip(CLIPS, ("train", "val", "test"))},
+    })
+    _write(run.step_dir("P1.2") / "sample_summary.json",
+           {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 130})
+
+    nodes = {node["id"]: node for node in pipeline_graph()["nodes"]}
+    for node_id in ("raw", "T1", "T2", "T4", "P1.2"):
+        result = step_report(run, node_id)
+        assert result["available"], node_id
+        assert nodes[node_id]["checks"] == [
+            {field: value for field, value in check.items() if field not in ("value", "passed")}
+            for check in result["checks"]
+        ], node_id
+        assert {metric["key"] for metric in result["metrics"]} <= set(nodes[node_id]["metrics"])
 
 
 def test_t3_metrics(run):
