@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { getPipeline, getRunReport, getRuns, type PipelineGraph, type RunReport, type RunSummary } from "./api";
 import PipelineCanvas from "./canvas/PipelineCanvas";
+import { POSITIONS } from "./canvas/layout";
 import TopBar from "./components/TopBar";
 import { I18nProvider, useT } from "./i18n";
+import NodePanel from "./panel/NodePanel";
 
 type Tab = "overview" | "data" | "technical";
 
@@ -60,7 +62,7 @@ function AppContent() {
   const [graph, setGraph] = useState<PipelineGraph | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
-  const [reportResult, setReportResult] = useState<{ runId: string; report?: RunReport; error?: string } | null>(null);
+  const [reportResult, setReportResult] = useState<{ runId: string; report?: RunReport; failed?: true } | null>(null);
   const { runId } = route;
 
   useEffect(() => {
@@ -87,13 +89,17 @@ function AppContent() {
     let live = true;
     getRunReport(runId)
       .then((report) => { if (live) setReportResult({ runId, report }); })
-      .catch((error: Error & { status?: number }) => {
-        if (live && error.status !== 404) setReportResult({ runId, error: error.message });
-      });
+      .catch(() => { if (live) setReportResult({ runId, failed: true }); });
     return () => { live = false; };
   }, [runId]);
 
   const currentReport = reportResult?.runId === runId ? reportResult : undefined;
+  const selectedNode = route.node && Object.hasOwn(POSITIONS, route.node)
+    ? graph?.nodes.find(({ id }) => id === route.node)
+    : undefined;
+  const clips = currentReport?.report?.clips ?? runs.find((run) => run.run_id === runId)?.clips;
+
+  const selectNode = (node: string | null) => navigate({ node, tab: null, t: null });
 
   return (
     <div className="app">
@@ -102,21 +108,37 @@ function AppContent() {
         runId={runId}
         onSelectRun={(runId) => navigate({ runId, node: null, tab: null, clip: null, t: null })}
       />
-      <div className="body">
+      <div className={selectedNode ? "body body-with-panel" : "body"}>
         <main className="pipeline-main">
           <h1>{runId ?? t("pipeline.definition")}</h1>
           {runsError && <p className="error" role="alert">{t("error.load_runs", { error: runsError })}</p>}
           {graphError && <p className="error" role="alert">{t("error.load_pipeline", { error: graphError })}</p>}
-          {currentReport?.error && <p className="error" role="alert">{t("error.load_report", { error: currentReport.error })}</p>}
+          {currentReport?.failed && <p className="run-report-notice" role="status">{t("run.report_unavailable")}</p>}
           {graph && (
             <PipelineCanvas
               graph={graph}
               report={currentReport?.report}
-              selected={route.node}
-              onSelect={(node) => navigate({ node, tab: null, t: null })}
+              selected={selectedNode?.id ?? null}
+              onSelect={selectNode}
             />
           )}
         </main>
+        {selectedNode && (
+          <NodePanel
+            key={JSON.stringify([runId, selectedNode.id])}
+            nodeId={selectedNode.id}
+            node={selectedNode}
+            runId={runId ?? undefined}
+            report={currentReport?.report?.nodes[selectedNode.id]}
+            reportLoading={!!runId && !currentReport}
+            clips={clips}
+            clip={route.clip}
+            tab={route.tab === "technical" ? "technical" : "overview"}
+            onSelectClip={(clip) => navigate({ clip, t: null })}
+            onSelectTab={(tab) => navigate({ tab })}
+            onClose={() => selectNode(null)}
+          />
+        )}
       </div>
     </div>
   );

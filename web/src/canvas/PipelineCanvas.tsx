@@ -61,6 +61,15 @@ const PASSIVE_NODE = {
 const ICONS = ["api", "human", "export"] as const;
 const STATUSES: NodeStatus[] = ["run", "reuse", "running", "failed", "not_run", "waiting_human", "n_a"];
 
+function positionedSteps(graph: PipelineGraph) {
+  return graph.nodes.flatMap((step) => {
+    const position = Object.hasOwn(POSITIONS, step.id) ? POSITIONS[step.id] : undefined;
+    if (position) return [{ step, position }];
+    console.warn(`Missing canvas position for step ${step.id}`);
+    return [];
+  });
+}
+
 function CanvasLegend({ showStatuses }: { showStatuses: boolean }) {
   const t = useT();
   return (
@@ -86,6 +95,8 @@ function CanvasLegend({ showStatuses }: { showStatuses: boolean }) {
 
 export default function PipelineCanvas({ graph, report, selected, onSelect }: PipelineCanvasProps) {
   const t = useT();
+  const placed = useMemo(() => positionedSteps(graph), [graph]);
+  const stepIds = useMemo(() => new Set(placed.map(({ step }) => step.id)), [placed]);
   const nodes = useMemo<CanvasNode[]>(() => {
     const lanes: LaneNode[] = graph.lanes.map(({ id }) => ({
       ...PASSIVE_NODE,
@@ -120,10 +131,10 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
         });
       }
     }
-    const steps: StepNode[] = graph.nodes.map((step) => ({
+    const steps: StepNode[] = placed.map(({ step, position }) => ({
       id: step.id,
       type: "step",
-      position: POSITIONS[step.id],
+      position,
       width: CARD_WIDTH,
       height: CARD_HEIGHT,
       handles: CARD_HANDLES,
@@ -133,9 +144,11 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       domAttributes: { "aria-pressed": step.id === selected, "aria-roledescription": undefined },
     }));
     return [...lanes, ...placeholders, ...steps];
-  }, [graph, report, selected]);
+  }, [graph, placed, report, selected]);
 
-  const edges = useMemo<CanvasEdge[]>(() => graph.edges.map(({ source, target }) => {
+  const edges = useMemo<CanvasEdge[]>(() => graph.edges
+    .filter(({ source, target }) => stepIds.has(source) && stepIds.has(target))
+    .map(({ source, target }) => {
     const highlighted = source === selected || target === selected;
     const { channel, ...handles } = edgeRoute(source, target);
     const stroke = highlighted ? "var(--accent)" : "var(--text)";
@@ -158,7 +171,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
         height: highlighted ? 14 : 12,
       },
     };
-  }), [graph, selected, t]);
+  }), [graph, selected, stepIds, t]);
 
   function onNodesChange(changes: NodeChange<CanvasNode>[]) {
     const selection = changes.filter((change) => change.type === "select");

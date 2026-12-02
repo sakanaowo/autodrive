@@ -1,0 +1,139 @@
+{
+  "T1": {
+    "inputs": [
+      "`raw/<clip>`: JPG 8 camera, NAV, calibration",
+      "`configs/prep.yaml`"
+    ],
+    "outputs": [
+      "meta.json",
+      "camera/*.timestamps.parquet",
+      "egomotion.parquet",
+      "calibration.json",
+      "quality.json"
+    ]
+  },
+  "T2": {
+    "inputs": [
+      "egomotion của T1"
+    ],
+    "outputs": [
+      "tags.jsonl",
+      "ego.csv"
+    ]
+  },
+  "T3": {
+    "inputs": [
+      "`raw/<clip>`: `CAM_P_F`, LiDAR, calibration",
+      "`configs/cut_in.yaml`",
+      "weights YOLO11s"
+    ],
+    "outputs": [
+      "tags.jsonl",
+      "tracks.csv",
+      "lane.csv",
+      "run.yaml"
+    ]
+  },
+  "T3e": {
+    "inputs": [
+      "`tags.jsonl` của T3",
+      "nhãn cut-in do người gán (`human_labels/`)"
+    ],
+    "outputs": [
+      "results.json",
+      "human_labels/<clip>.yaml",
+      "label_videos/<clip>.mp4"
+    ]
+  },
+  "T4": {
+    "inputs": [
+      "`meta.json` của T1, mọi clip"
+    ],
+    "outputs": [
+      "split.json"
+    ]
+  },
+  "P1.1": {
+    "inputs": [
+      "clip chuẩn T1, mọi clip",
+      "`split.json` của T4 (mode full)"
+    ],
+    "outputs": [
+      "samples.jsonl",
+      "arrays/<clip>/<t0>.npz",
+      "dataset.json",
+      "checks.json",
+      "pack/ (smoke)"
+    ]
+  },
+  "P1.2": {
+    "inputs": [
+      "một mẫu của P1.1",
+      "processor Qwen3-VL-8B (`data/hf`)"
+    ],
+    "outputs": [
+      "*_conversation.txt",
+      "*_tokens.txt",
+      "*_input.png",
+      "*_answer.png"
+    ]
+  },
+  "P2.1": {
+    "inputs": [
+      "clip chuẩn T1",
+      "meta-action T2",
+      "tag cut-in T3",
+      "`configs/coc.yaml`"
+    ],
+    "outputs": [
+      "keyframes.json"
+    ]
+  },
+  "P2.2": {
+    "inputs": [
+      "keyframe P2.1",
+      "16 ảnh `CAM_P_F` (2 Hz)",
+      "meta-action dạng chữ",
+      "prompt CoC có cấu trúc"
+    ],
+    "outputs": [
+      "<clip>/cot_<t>.yaml",
+      "usage.jsonl",
+      "run.yaml"
+    ]
+  },
+  "P2.3": {
+    "inputs": [
+      "câu CoC của P2.2",
+      "cùng bộ ảnh"
+    ],
+    "outputs": [
+      "coc_eval_stage1_evidence.json(l)",
+      "coc_eval_stage2_behavior.json(l)",
+      "coc_eval_stage3_causal.json(l)",
+      "usage.jsonl"
+    ]
+  },
+  "P2.4": {
+    "inputs": [
+      "câu CoC của P2.2"
+    ],
+    "outputs": [
+      "review.yaml"
+    ]
+  },
+  "P2.5": {
+    "inputs": [
+      "câu CoC P2.2",
+      "kết quả duyệt P2.4",
+      "clip chuẩn T1"
+    ],
+    "outputs": [
+      "samples.jsonl",
+      "arrays/",
+      "dataset.json",
+      "checks.json",
+      "pack/ (smoke)"
+    ]
+  }
+}

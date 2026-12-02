@@ -1,6 +1,6 @@
 import { Handle, type Node, type NodeProps } from "@xyflow/react";
 import type { NodeReport, PipelineNode } from "../api";
-import Term, { TermContextProvider } from "../components/Term";
+import { TermContextProvider, useTermText } from "../components/Term";
 import { useT } from "../i18n";
 import { PORTS } from "./layout";
 
@@ -21,16 +21,9 @@ export function PipelineIcon({ kind }: { kind: IconKind }) {
   );
 }
 
-const cardTerms = ["t0", "meta_action", "ego", "calibration", "keyframe", "coc", "vlm"] as const;
-
 export default function NodeCard({ data: { step, report } }: NodeProps<StepNode>) {
   const t = useT();
-  const terms = new Map(cardTerms.map((id) => [t(`term.${id}`), id]));
-  const pattern = new RegExp(`(${[...terms.keys()].join("|")})`, "g");
-  const withTerms = (text: string) => text.split(pattern).map((part, index) => {
-    const id = terms.get(part);
-    return id ? <Term key={index} id={id} /> : part;
-  });
+  const withTerms = useTermText();
   const isExport = step.kind === "export";
   const className = [
     "pipeline-card",
@@ -53,7 +46,6 @@ export default function NodeCard({ data: { step, report } }: NodeProps<StepNode>
         <div className="pipeline-card-name">{withTerms(t(`node.${step.id}.name`))}</div>
         <div className="pipeline-card-goal">
           {withTerms(t(`node.${step.id}.goal`))}
-          {step.id === "P2.1" && <> (<Term id="t0" />)</>}
         </div>
         {report && <div className="pipeline-card-status">{t(`status.${report.status}`)}</div>}
       </div>
