@@ -8,6 +8,7 @@ def make_client(tmp_path):
     (static / "assets").mkdir(parents=True)
     (static / "index.html").write_text("<html>app</html>")
     (static / "assets" / "a.js").write_text("console.log(1)")
+    (static / "assets" / "index-Ba54p86q.js").write_text("console.log(2)")
     return TestClient(create_app(tmp_path / "data", static_dir=static))
 
 
@@ -36,3 +37,7 @@ def test_missing_asset_and_extension_paths_404_index_no_cache(tmp_path):
     assert c.get("/favicon.ico").status_code == 404
     assert c.get("/run/x").status_code == 200
     assert c.get("/").headers["cache-control"] == "no-cache"
+    assert c.get("/index.html").headers["cache-control"] == "no-cache"
+    assert c.get("/run/x").headers["cache-control"] == "no-cache"
+    assert c.get("/assets/index-Ba54p86q.js").headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert "cache-control" not in c.get("/assets/a.js").headers

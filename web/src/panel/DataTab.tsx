@@ -4,7 +4,6 @@ import { useRunJson } from "../hooks";
 import { useT } from "../i18n";
 import { P22View, P23View } from "../views/CocView";
 import ConversationView from "../views/ConversationView";
-import ExportView from "../views/ExportView";
 import P21View from "../views/P21View";
 import ReviewView from "../views/ReviewView";
 import { P11View, P25View } from "../views/SamplesView";
@@ -109,7 +108,6 @@ interface Props {
   report?: NodeReport;
   reportLoading?: boolean;
   dataRevision?: number;
-  busy?: boolean;
   onSelectClip?: (clip: string) => void;
   onSaved?: () => void;
   onRun?: () => void;
@@ -155,14 +153,13 @@ function DataContent({
   );
 }
 
-export default function DataTab({ runId, nodeId, clips, clip, report, reportLoading, dataRevision, busy,
+export default function DataTab({ runId, nodeId, clips, clip, report, reportLoading, dataRevision,
   onSelectClip, onSaved, onRun, runDisabledReason }: Props) {
   const t = useT();
   const [localClip, setLocalClip] = useState<string>();
   const requestedClip = clip ?? localClip;
   const selectedClip = requestedClip && clips.includes(requestedClip) ? requestedClip : clips[0] ?? "";
   const showClip = clipViews.has(nodeId);
-  const phase = nodeId === "E1" ? 1 : nodeId === "E2" ? 2 : null;
   const noResult = !report?.available || report.status === "not_run" || report.status === "n_a";
   const showData = !noResult || nodeId === "raw" || nodeId === "T3e";
   // Keep human edit forms mounted while refreshing their step's artifacts.
@@ -179,8 +176,7 @@ export default function DataTab({ runId, nodeId, clips, clip, report, reportLoad
         </label>
       )}
       {report?.error && <ReportError error={report.error} />}
-      {phase ? <ExportView runId={runId} phase={phase} revision={dataRevision} jobBusy={busy} onExported={onSaved} />
-        : reportLoading && nodeId !== "raw" ? <ViewStatus />
+      {reportLoading && nodeId !== "raw" ? <ViewStatus />
         : !showData ? !report?.error && <ViewStatus noResult />
         : showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
         <DataContent

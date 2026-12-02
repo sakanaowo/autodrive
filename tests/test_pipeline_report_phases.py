@@ -206,36 +206,36 @@ def test_p2_4_counts(run):
     }
 
 
-@pytest.mark.parametrize("phase", [1, 2])
-def test_export_unavailable_then_available(run, phase):
+@pytest.mark.parametrize("phase,source", [(1, "P1.1"), (2, "P2.5")])
+def test_export_readiness_and_history(run, phase, source):
     node = f"E{phase}"
-    assert step_report(run, node) == UNAVAILABLE
+    assert step_report(run, node)["available"] is False
+    out = run.step_dir(source)
+    clip = {"prepared_dir": "../prepared", "source_dir": "../raw"}
+    _json(out / "dataset.json", {"clips": {"clip_a": clip, "clip_b": clip}})
+    records = [
+        {"id": f"{cid}/{i}", "clip_id": cid, "arrays": f"{i}.npz", "images": {"front": ["frame.jpg"]}}
+        for i, cid in enumerate(("clip_a", "clip_a", "clip_b"))
+    ]
+    _write(out / "samples.jsonl", "".join(json.dumps(row) + "\n" for row in records))
+    for record in records:
+        _write(out / record["arrays"], "array")
+    _write(out.parent / "prepared" / "calibration.json", "{}")
+    _write(out.parent / "raw" / "frame.jpg", "frame")
+    _json(out / "checks.json", {"skipped": [{"reason": "a"}, {"reason": "b"}]})
+    expected = {"samples_ready": 3, "clips": 2, "skipped": 2, "est_size_mb": 29 / 1_000_000, "exports": 0}
+    assert _values(step_report(run, node)) == expected
+
     base = run.data_root / "exports" / run.run_id
-    for name, n in [("20261202-073000_9", 1), ("20261201-073000", 1), ("20261202-073000_10", 2)]:
-        pack = base / f"phase{phase}_{name}"
-        _json(pack / "dataset.json", {"num_samples": 999})
-        _write(pack / "samples.jsonl", '{"id": "sample"}\n' * n)
-        _write(pack / "clips" / "clip_a" / "calibration.json", "{}")
-    other_phase = base / f"phase{3 - phase}_20261202-103000"
-    other_run = base.with_name("2026-12-02_smoke_b") / f"phase{phase}_20261202-103000"
-    for other in (other_phase, other_run):
-        _json(other / "dataset.json", {})
-        _write(other / "samples.jsonl", "")
-    (base / f"phase{phase}_20261202-100000").mkdir()  # Writing an export has not reached its manifest yet.
-    latest = base / f"phase{phase}_20261202-073000_10"
-    size = sum(p.stat().st_size for p in latest.rglob("*") if p.is_file())
+    pack = base / f"phase{phase}_20261202-073000"
+    _json(pack / "dataset.json", {})
+    _write(pack / "samples.jsonl", '{"id": "sample"}\n')
+    _json(base / f"phase{phase}_20261202-073001" / "dataset.json", {})  # damaged, no samples.jsonl
+    _json(base / f"phase{3 - phase}_20261202-073000" / "dataset.json", {})
     report = step_report(run, node)
-    assert _values(report) == {"exports": 3, "last_samples": 2, "last_size_mb": size / 1_000_000}
-
-
-@pytest.mark.parametrize("phase", [1, 2])
-def test_export_missing_samples_reports_error(run, phase):
-    pack = run.data_root / "exports" / run.run_id / f"phase{phase}_20261202-073000"
-    _json(pack / "dataset.json", {"num_samples": 1})
-    report = step_report(run, f"E{phase}")
-    assert report["available"] is False
-    assert report["metrics"] == report["checks"] == []
-    assert "samples.jsonl" in report["error"]
+    assert _values(report) == {**expected, "exports": 1}
+    assert [metric["key"] for metric in report["metrics"]] == list(expected)
+    assert report["metrics"][3]["unit"] == "mb"
 
 
 @pytest.mark.parametrize("node, artifact", [

@@ -31,6 +31,8 @@ def test_nodes_and_lanes():
         assert node["metrics"] and len(node["metrics"]) == len(set(node["metrics"]))
         assert all(set(check) == {"key", "op", "threshold", "unit", "params"} for check in node["checks"])
     assert nodes["T4"]["modes"] == ["full"]
+    for node_id in ("E1", "E2"):
+        assert nodes[node_id]["metrics"] == ["samples_ready", "clips", "skipped", "est_size_mb", "exports"]
 
 
 def test_edges():

@@ -214,8 +214,30 @@ export const getRawClips = (clips?: string[]) => {
 };
 export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });
 
+export type ExportScope = "all" | "even" | "pick";
+export interface ExportEntry {
+  name: string;
+  created: string;
+  scope: ExportScope | null;
+  samples: number;
+  size_mb: number;
+  path: string;
+}
+export type ExportSelection = { phase: 1 | 2; n?: number; ids?: string[] };
+export interface ExportPreview { samples: number; clips: number; est_size_mb: number }
 export interface ExportResult { out_dir: string; count: number }
-export const exportSamples = (runId: string, body: { phase: number; ids?: string[]; n?: number }) =>
+
+const exportsUrl = (runId: string) => `/api/runs/${enc(runId)}/exports`;
+export const getExports = (runId: string, phase: 1 | 2) =>
+  getJson<ExportEntry[]>(`${exportsUrl(runId)}?phase=${phase}`);
+export const previewExport = (runId: string, body: ExportSelection) => {
+  const url = `${exportsUrl(runId)}/preview`;
+  if (body.ids) return send<ExportPreview>("POST", url, body);
+  const query = new URLSearchParams({ phase: String(body.phase), scope: body.n === undefined ? "all" : "even" });
+  if (body.n !== undefined) query.set("n", String(body.n));
+  return getJson<ExportPreview>(`${url}?${query}`);
+};
+export const exportSamples = (runId: string, body: ExportSelection) =>
   send<ExportResult>("POST", `/api/runs/${enc(runId)}/export`, body);
 
 // ---- human cut-in labels (T3e) -------------------------------------------------------------------------------

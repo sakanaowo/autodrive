@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -54,7 +55,7 @@ def test_full_has_splits_and_no_pack(setup):
     assert not (run.step_dir("P1.1") / "pack").exists()
 
 
-VLM = Path(__file__).resolve().parents[2] / "data/hf/Qwen3-VL-8B-Instruct"
+VLM = Path(os.environ.get("TAGDRIVE_TEST_VLM", Path(__file__).resolve().parents[2] / "data/hf/Qwen3-VL-8B-Instruct"))
 
 
 @pytest.mark.skipif(not (VLM / "tokenizer.json").exists(), reason=f"no processor files in {VLM}")

@@ -2,6 +2,7 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { NodeReport, PipelineNode } from "../api";
 import { TermContextProvider, useTermText } from "../components/Term";
 import { useT } from "../i18n";
+import { nodeStatusKey } from "../panel/export_display";
 import { CHECK_STEPS, PORTS } from "./layout";
 
 export type StepNode = Node<{
@@ -71,7 +72,7 @@ export default function NodeCard({ data: { step, report, relation } }: NodeProps
         </div>
         <div className="pipeline-card-name" title={name}>{withTerms(name)}</div>
         <div className="pipeline-card-goal" title={goal}>{goal}</div>
-        {report && <div className="pipeline-card-status">{t(`status.${report.status}`)}</div>}
+        {report && <div className="pipeline-card-status">{t(nodeStatusKey(report.status, isExport))}</div>}
       </div>
       {(Object.keys(PORTS) as (keyof typeof PORTS)[]).map((port) => <CardHandle key={port} port={port} />)}
     </TermContextProvider>

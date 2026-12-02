@@ -244,13 +244,14 @@ def test_report_source_and_exports(tmp_path):
     nodes = client.get(REPORT_URL).json()["nodes"]
     assert nodes["raw"]["status"] == "not_run"
     assert nodes["E1"]["status"] == "run"
-    assert nodes["E1"]["available"] is False and "error" in nodes["E1"]
+    assert nodes["E1"]["available"] is False
+    assert nodes["E1"]["metrics"][-1] == {"key": "exports", "value": 1, "unit": "count"}
     assert nodes["E2"]["status"] == "not_run"
 
     _json(e2 / "dataset.json", {})
     _write(e2 / "samples.jsonl", '{"id": "sample"}\n')
     nodes = client.get(REPORT_URL).json()["nodes"]
-    assert nodes["E2"]["status"] == "run" and nodes["E2"]["available"] is True
+    assert nodes["E2"]["status"] == "run" and nodes["E2"]["available"] is False
 
 
 def test_raw_dates_and_vehicles(tmp_path, monkeypatch):

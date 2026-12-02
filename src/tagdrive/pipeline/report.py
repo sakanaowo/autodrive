@@ -19,8 +19,9 @@ from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.data.loaders.image_folder import clip_date
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.constants import PHASE1_LOSS_TOKENS
-from tagdrive.train.export import read_samples
+from tagdrive.train.export import preview_pack, read_samples
 
+from .exports import SAMPLE_STEPS, completed_packs, export_history
 from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
 from .steps import BY_ID, REUSE, RUN
@@ -59,7 +60,6 @@ _LONG = "ego.long."
 _LAT = "ego.lat."
 _US_PER_S = 1_000_000
 _NS_PER_S = 1_000_000_000
-_BYTES_PER_MB = 1_000_000
 _CLIP_VEHICLE = re.compile(r"^\d{8}_\d{4}_([A-Za-z0-9]+(?:_\d{2})?)(?:_|$)")
 _TOKEN_FIELDS = ("total_tokens", "image_tokens", "loss_tokens")
 _TOKEN_HEADER = re.compile(r"(\d+) token, (\d+) vị trí tính loss")
@@ -316,29 +316,30 @@ def _report_p1_2(run: Run) -> StepReport:
                    [_check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS)])
 
 
-def _completed_exports(run: Run, phase: int) -> Iterator[tuple[str, int, Path]]:
-    base = run.data_root / "exports" / run.run_id
-    name_format = re.compile(rf"phase{phase}_(\d{{8}}-\d{{6}})(?:_(\d+))?")
-    for path in base.glob(f"phase{phase}_*"):
-        match = name_format.fullmatch(path.name)
-        # The exporter writes dataset.json last, after copying the files and writing samples.jsonl.
-        if match and (path / "dataset.json").is_file():
-            yield match[1], int(match[2] or 1), path
-
-
 def _report_exports(run: Run, phase: int) -> StepReport:
-    exports = list(_completed_exports(run, phase))
-    if not exports:
-        return _unavailable()
-
-    _, _, latest = max(exports)
+    out = run.step_dir(SAMPLE_STEPS[phase])
+    exports = len(export_history(run, phase))
     try:
-        _, records = read_samples(latest)
-    except FileNotFoundError as exc:
-        raise ValueError(f"{latest.name} is missing {Path(exc.filename).name}") from exc
-    size = sum(path.stat().st_size for path in latest.rglob("*") if path.is_file())
-    return _report([_metric("exports", len(exports)), _metric("last_samples", len(records)),
-                    _metric("last_size_mb", size / _BYTES_PER_MB, "mb")])
+        meta, records = read_samples(out)
+    except FileNotFoundError:
+        meta, records = {}, []
+    try:
+        skipped = len(_read_json(out / "checks.json").get("skipped", []))
+    except FileNotFoundError:
+        skipped = 0
+
+    preview = preview_pack(out, meta, records)
+    return {
+        "available": bool(records),
+        "metrics": [
+            _metric("samples_ready", preview["samples"]),
+            _metric("clips", preview["clips"]),
+            _metric("skipped", skipped),
+            _metric("est_size_mb", preview["est_size_mb"], "mb"),
+            _metric("exports", exports),
+        ],
+        "checks": [],
+    }
 
 
 def _report_p2_1(run: Run, clips: list[str]) -> StepReport:
@@ -505,15 +506,14 @@ def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
         return RUN if clips else "not_run"
     if node_id in ("E1", "E2"):
         report = step_report(run, node_id) if report is None else report
-        if report["available"]:
+        if any(metric["key"] == "exports" and metric["value"] for metric in report["metrics"]):
             return RUN
-        if "error" in report:
-            # An export's completion marker can still exist when its metrics cannot be read.
-            try:
-                if next(_completed_exports(run, int(node_id[1])), None) is not None:
-                    return RUN
-            except (OSError, ValueError):
-                pass
+        # Keep the completion marker authoritative for older packs whose contents were later damaged.
+        try:
+            if next(completed_packs(run, int(node_id[1])), None) is not None:
+                return RUN
+        except OSError:
+            pass
         return "not_run"
 
     if node_id in ("P2.4", "T3e"):

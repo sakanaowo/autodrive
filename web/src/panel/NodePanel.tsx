@@ -1,15 +1,17 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { startJob, type Job, type NodeReport, type PipelineNode } from "../api";
 import ApiConfirm from "../components/ApiConfirm";
+import ConfirmDialog from "../components/ConfirmDialog";
+import ExportDialog from "../components/ExportDialog";
 import { TermContextProvider, useTermText } from "../components/Term";
+import { useExports } from "../hooks";
 import { useT } from "../i18n";
 import DataTab from "./DataTab";
 import DefinitionPanel from "./DefinitionPanel";
+import { ExportOverview, ExportTechnical } from "./ExportDetails";
+import { nodeStatusKey, panelTabs, panelTab, type PanelTab } from "./export_display";
 import OverviewTab from "./OverviewTab";
 import TechnicalTab from "./TechnicalTab";
-
-const panelTabs = ["overview", "data", "technical"] as const;
-type PanelTab = typeof panelTabs[number];
 
 interface Props {
   nodeId: string;
@@ -43,11 +45,16 @@ export default function NodePanel({
   const [localTab, setLocalTab] = useState<PanelTab>("overview");
   const [starting, setStarting] = useState(false);
   const [jobError, setJobError] = useState<string>();
-  const selectedTab = tab ?? localTab;
+  const [confirmRerun, setConfirmRerun] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportRevision, setExportRevision] = useState(0);
+  const [exportToast, setExportToast] = useState<number>();
+  const phase = nodeId === "E1" ? 1 : nodeId === "E2" ? 2 : undefined;
+  const { data: exports, error: exportsError } = useExports(runId, phase, (dataRevision ?? 0) + exportRevision);
+  const selectedTab = panelTab(phase, tab ?? localTab);
   const selectTab = onSelectTab ?? setLocalTab;
   const status = report?.status;
   const isApi = node?.cost === "api";
-  const isExport = nodeId === "E1" || nodeId === "E2";
   const hasOutput = report?.has_output ?? (status === "run" || status === "reuse");
   const disabledReason = starting ? t("job.starting")
     : busy || status === "running" ? t("job.busy")
@@ -55,9 +62,14 @@ export default function NodePanel({
     : !report ? t("panel.status_unavailable")
     : status === "n_a" ? t("job.not_applicable") : undefined;
 
+  useEffect(() => {
+    if (exportToast === undefined) return;
+    const timer = window.setTimeout(() => setExportToast(undefined), 4000);
+    return () => window.clearTimeout(timer);
+  }, [exportToast, exportRevision]);
+
   async function runStep() {
     if (!runId || disabledReason) return;
-    if (hasOutput && !window.confirm(t("job.confirm_overwrite", { step: nodeId }))) return;
     setStarting(true);
     setJobError(undefined);
     try {
@@ -69,10 +81,24 @@ export default function NodePanel({
     }
   }
 
-  const action = nodeId === "raw" ? "new_run" : isExport ? "export"
+  function requestRun() {
+    if (!runId || disabledReason) return;
+    if (hasOutput) setConfirmRerun(true);
+    else void runStep();
+  }
+
+  function exported(count: number) {
+    setExportOpen(false);
+    setExportToast(count);
+    setExportRevision((revision) => revision + 1);
+    onDataSaved?.();
+  }
+
+  const action = nodeId === "raw" ? "new_run" : phase ? "export_dataset"
     : hasOutput || nodeId === "T3e" ? "rerun" : nodeId === "P2.4" ? "create_review" : "run";
-  const actionReason = nodeId === "raw" || isExport ? undefined : disabledReason;
-  const handleAction = nodeId === "raw" ? onNewRun : isExport ? () => selectTab("data") : runStep;
+  const actionReason = nodeId === "raw" ? undefined : disabledReason
+    ?? (phase && !report?.available ? t("data.export.no_samples") : undefined);
+  const handleAction = nodeId === "raw" ? onNewRun : phase ? () => setExportOpen(true) : requestRun;
 
   const panel = (apiAction?: ReactNode, apiDetails?: ReactNode) => (
     <TermContextProvider lane={node?.lane}>
@@ -83,7 +109,7 @@ export default function NodePanel({
               <span className="mono">{nodeId}</span>
               {runId && (
                 <span className={`node-status${status ? ` pipeline-status-${status}` : ""}`}>
-                  {t(status ? `status.${status}` : reportLoading ? "panel.loading" : "panel.status_unavailable")}
+                  {t(status ? nodeStatusKey(status, !!phase) : reportLoading ? "panel.loading" : "panel.status_unavailable")}
                 </span>
               )}
             </div>
@@ -105,7 +131,7 @@ export default function NodePanel({
             {jobError && <p className="node-action-error error" role="alert">{t("job.start_error", { error: jobError })}</p>}
             {apiDetails}
             <div className="node-tabs" role="group" aria-label={t("panel.tabs")}>
-              {panelTabs.map((id) => (
+              {panelTabs(phase).map((id) => (
                 <button
                   aria-controls={contentId}
                   aria-pressed={selectedTab === id}
@@ -119,11 +145,15 @@ export default function NodePanel({
               ))}
             </div>
             <div className="node-tab-content" id={contentId}>
-              {selectedTab === "technical" ? (
+              {phase ? (
+                selectedTab === "technical"
+                  ? <ExportTechnical entries={exports} error={exportsError} />
+                  : <ExportOverview entries={exports} error={exportsError} nodeId={nodeId} report={report} reportLoading={reportLoading} />
+              ) : selectedTab === "technical" ? (
                 <TechnicalTab
                   runId={runId}
                   nodeId={nodeId}
-                  hasStepFiles={node ? node.kind === "step" : nodeId !== "raw" && nodeId !== "E1" && nodeId !== "E2"}
+                  hasStepFiles={node ? node.kind === "step" : nodeId !== "raw"}
                   perClip={node?.per_clip ?? false}
                   clips={clips}
                   clip={clip}
@@ -135,9 +165,9 @@ export default function NodePanel({
               ) : selectedTab === "data" ? (
                 <DataTab
                   runId={runId} nodeId={nodeId} clips={clips} clip={clip}
-                  report={report} reportLoading={reportLoading} dataRevision={dataRevision} busy={busy}
+                  report={report} reportLoading={reportLoading} dataRevision={dataRevision}
                   onSelectClip={onSelectClip} onSaved={onDataSaved}
-                  onRun={nodeId === "T3e" ? runStep : undefined} runDisabledReason={disabledReason}
+                  onRun={nodeId === "T3e" ? requestRun : undefined} runDisabledReason={disabledReason}
                 />
               ) : reportLoading ? <p className="muted">{t("panel.loading")}</p> : (
                 <OverviewTab nodeId={nodeId} report={report} />
@@ -145,6 +175,21 @@ export default function NodePanel({
             </div>
           </>
         ) : <DefinitionPanel nodeId={nodeId} checks={node?.checks} metrics={node?.metrics} />}
+        {runId && phase && exportOpen && (
+          <ExportDialog runId={runId} phase={phase} revision={dataRevision} jobBusy={busy}
+            onClose={() => setExportOpen(false)} onExported={exported} />
+        )}
+        {phase && <div className="export-toast-region" role="status">
+          {exportToast !== undefined && <span className="export-toast">
+            {t("data.export.finished", { count: exportToast })}
+          </span>}
+        </div>}
+        {confirmRerun && (
+          <ConfirmDialog title={t("job.rerun_title", { step: t(`node.${nodeId}.name`) })}
+            message={t("job.confirm_overwrite")} confirmLabel={t("action.rerun")}
+            onClose={() => setConfirmRerun(false)}
+            onConfirm={() => { setConfirmRerun(false); void runStep(); }} />
+        )}
       </aside>
     </TermContextProvider>
   );

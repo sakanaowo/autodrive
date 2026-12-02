@@ -155,6 +155,38 @@ def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]
     return [records[i] for i in idx]
 
 
+BYTES_PER_MB = 1_000_000
+
+
+def pack_files(src: Path, meta: dict, picked: list[dict]) -> tuple[dict, dict[Path, Path]]:
+    """Map each destination to the file copied there, counting shared frames once."""
+    clips = {}
+    files = {}
+    for record in picked:
+        cid = record["clip_id"]
+        clip_path = Path("clips") / cid
+        clip = meta["clips"][cid]
+        if cid not in clips:
+            calibration = resolve(src, clip["prepared_dir"]) / "calibration.json"
+            files[clip_path / calibration.name] = calibration
+            clips[cid] = {**clip, "source_dir": clip_path.as_posix(), "prepared_dir": clip_path.as_posix(),
+                          "num_samples": 0}
+        clips[cid]["num_samples"] += 1
+        source = resolve(src, clip["source_dir"])
+        for rel in (p for paths in record["images"].values() for p in paths):
+            files[clip_path / rel] = source / rel
+        arrays = Path(record["arrays"])
+        files[arrays] = src / arrays
+    return clips, files
+
+
+def preview_pack(dataset_dir: Path, meta: dict, picked: list[dict]) -> dict[str, int | float]:
+    """Estimate only the files copied by the pack, before writing any generated manifests."""
+    clips, files = pack_files(dataset_dir, meta, picked)
+    size = sum(path.stat().st_size for path in files.values())
+    return {"samples": len(picked), "clips": len(clips), "est_size_mb": size / BYTES_PER_MB}
+
+
 def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) -> dict[str, Any]:
     """Copy the samples `ids` with their arrays, JPGs and calibration. Returns the new dataset.json content."""
     src = Path(dataset_dir)
@@ -166,22 +198,11 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
         raise KeyError(f"not in {src}: {missing}")
     picked = [by_id[i] for i in ids]
 
-    clips = {}
-    for r in picked:
-        cid = r["clip_id"]
-        clip_out = out / "clips" / cid
-        if cid not in clips:
-            clip = meta["clips"][cid]
-            clip_out.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(resolve(src, clip["prepared_dir"]) / "calibration.json", clip_out)
-            clips[cid] = {**clip, "source_dir": f"clips/{cid}", "prepared_dir": f"clips/{cid}", "num_samples": 0}
-        clips[cid]["num_samples"] += 1
-        source = resolve(src, meta["clips"][cid]["source_dir"])
-        for rel in (p for paths in r["images"].values() for p in paths):
-            (clip_out / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source / rel, clip_out / rel)
-        (out / r["arrays"]).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src / r["arrays"], out / r["arrays"])
+    clips, files = pack_files(src, meta, picked)
+    for dest, source in files.items():
+        target = out / dest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
 
     out.mkdir(parents=True, exist_ok=True)
     with open(out / "samples.jsonl", "w") as f:

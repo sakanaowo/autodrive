@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { fileUrl, getCoc, getFileJson, getSample, getSamples, getTimeline, type CocItem, type SampleDetail, type SampleList, type Timeline } from "./api";
+import { fileUrl, getCoc, getExports, getFileJson, getSample, getSamples, getTimeline, type CocItem, type ExportEntry, type SampleDetail, type SampleList, type Timeline } from "./api";
 
 interface Loaded<T> { data: T | null; error: string | null }
 
@@ -88,8 +88,11 @@ async function getJsonl<T>(url: string): Promise<T[]> {
 export const useRunJsonl = <T,>(runId: string, path: string | null) =>
   useLoad<T[]>(path ? () => getJsonl<T>(fileUrl(runId, path)) : null, [runId, path]);
 
-export const useSamples = (runId: string, phase: 1 | 2) =>
-  useLoad<SampleList>(() => getSamples(runId, phase), [runId, phase]);
+export const useExports = (runId: string | undefined, phase: 1 | 2 | undefined, revision: number) =>
+  useLoad<ExportEntry[]>(runId && phase ? () => getExports(runId, phase) : null, [runId, phase, revision], true);
+
+export const useSamples = (runId: string, phase: 1 | 2, revision = 0) =>
+  useLoad<SampleList>(() => getSamples(runId, phase), [runId, phase, revision]);
 
 export const useSample = (runId: string, phase: 1 | 2, id: string | null) =>
   useLoad<SampleDetail>(id ? () => getSample(runId, phase, id) : null, [runId, phase, id]);

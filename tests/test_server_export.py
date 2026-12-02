@@ -1,3 +1,5 @@
+import datetime as dt
+import json
 import os
 import shutil
 from pathlib import Path
@@ -10,6 +12,8 @@ from tagdrive.server.app import create_app
 from tagdrive.train.export import read_samples
 
 URL = f"/api/runs/{RUN_ID}/export"
+HISTORY = f"{URL}s"
+PREVIEW = f"{HISTORY}/preview"
 
 
 @pytest.fixture
@@ -92,6 +96,73 @@ def test_busy_runner_refuses_then_frees(client):
 def test_unknown_run_is_404(client):
     c, _ = client
     assert c.post("/api/runs/2020-01-01_smoke/export", json={"phase": 1}).status_code == 404
+    assert c.get("/api/runs/2020-01-01_smoke/exports", params={"phase": 1}).status_code == 404
+    assert c.get("/api/runs/2020-01-01_smoke/exports/preview", params={"phase": 1, "scope": "all"}).status_code == 404
+
+
+def test_history_metadata_legacy_and_corrupt_packs(client):
+    c, data_root = client
+    assert c.get(HISTORY, params={"phase": 1}).json() == []
+    old = Path(c.post(URL, json={"phase": 1, "n": 1}).json()["out_dir"])
+    legacy = old.with_name("phase1_20261201-070809")
+    old.rename(legacy)
+    (legacy / "export.json").unlink()
+    corrupt = legacy.with_name("phase1_20991231-235959")
+    shutil.copytree(legacy, corrupt)
+    (corrupt / "samples.jsonl").write_text("{")
+    incomplete = legacy.with_name("phase1_20991231-235958")
+    shutil.copytree(legacy, incomplete)
+    next((incomplete / "arrays").rglob("*.npz")).unlink()
+    c.post(URL, json={"phase": 2})
+
+    out = Path(c.post(URL, json={"phase": 1, "n": 2}).json()["out_dir"])
+    metadata = json.loads((out / "export.json").read_text())
+    assert metadata == {"phase": 1, "scope": "even", "n_requested": 2, "samples": 2,
+                        "created": metadata["created"]}
+    dt.datetime.fromisoformat(metadata["created"])
+    history = c.get(HISTORY, params={"phase": 1}).json()
+    assert history == [
+        {"name": pack.name, "created": created, "scope": scope, "samples": samples,
+         "size_mb": sum(p.stat().st_size for p in pack.rglob("*") if p.is_file()) / 1_000_000,
+         "path": str(pack.resolve())}
+        for pack, created, scope, samples in [
+            (out, metadata["created"], "even", 2), (legacy, "2026-12-01T07:08:09", None, 1),
+        ]
+    ]
+    assert not list((data_root / "exports" / RUN_ID).glob(".export_*"))
+    assert [row["scope"] for row in c.get(HISTORY, params={"phase": 2}).json()] == ["all"]
+
+
+@pytest.mark.parametrize("phase,scope", [(1, "all"), (1, "even"), (2, "pick")])
+def test_preview_matches_unique_copied_files(client, phase, scope):
+    c, data_root = client
+    ids = _ids(c, phase)
+    body = {"phase": phase}
+    if scope == "even":
+        body["n"] = 2
+    if scope == "pick":
+        body["ids"] = [ids[0], ids[0]]
+        preview = c.post(PREVIEW, json=body)
+    else:
+        preview = c.get(PREVIEW, params={**body, "scope": scope})
+    assert preview.status_code == 200
+    assert not (data_root / "exports").exists()
+    result = c.post(URL, json=body).json()
+    pack = Path(result["out_dir"])
+    copied = [p for folder in ("arrays", "clips") for p in (pack / folder).rglob("*") if p.is_file()]
+    assert preview.json() == {"samples": result["count"], "clips": 1,
+                              "est_size_mb": sum(p.stat().st_size for p in copied) / 1_000_000}
+    metadata = json.loads((pack / "export.json").read_text())
+    assert metadata["scope"] == scope
+    assert metadata["n_requested"] == (2 if scope in ("even", "pick") else None)
+
+
+def test_preview_validation(client):
+    c, _ = client
+    for params in ({"phase": 3, "scope": "all"}, {"phase": 1, "scope": "even"},
+                   {"phase": 1, "scope": "even", "n": 0}, {"phase": 1, "scope": "unknown"}):
+        assert c.get(PREVIEW, params=params).status_code == 422
+    assert c.post(PREVIEW, json={"phase": 1, "ids": ["missing"]}).status_code == 422
 
 
 def test_collator_reads_the_pack(client):

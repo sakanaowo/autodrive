@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { clipLabel, getEstimate, getRun, startApiJob, type Estimate, type Job } from "../api";
 import { useT } from "../i18n";
 import { useDataFormatting } from "../views/common";
+import ConfirmDialog from "./ConfirmDialog";
 
 interface Props {
   runId: string;
@@ -20,6 +21,7 @@ export default function ApiConfirm({ runId, disabledReason, hasOutput, dataRevis
   const [keyError, setKeyError] = useState(false);
   const [estimate, setEstimate] = useState<Estimate>();
   const [pending, setPending] = useState<"estimate" | "call">();
+  const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -32,7 +34,7 @@ export default function ApiConfirm({ runId, disabledReason, hasOutput, dataRevis
     return () => { live = false; };
   }, [runId]);
 
-  useEffect(() => { setEstimate(undefined); }, [dataRevision]);
+  useEffect(() => { setEstimate(undefined); setConfirm(false); }, [dataRevision]);
 
   const usd = (amount: number | null) => amount === null ? t("api.unknown_cost") : `$${amount.toFixed(2)}`;
   const total = estimate?.total_usd ?? null;
@@ -58,7 +60,6 @@ export default function ApiConfirm({ runId, disabledReason, hasOutput, dataRevis
 
   async function callApi() {
     if (callReason || total === null) return;
-    if (hasOutput && !window.confirm(t("api.confirm_overwrite"))) return;
     setPending("call");
     setError(undefined);
     try {
@@ -73,7 +74,7 @@ export default function ApiConfirm({ runId, disabledReason, hasOutput, dataRevis
   }
 
   const action = estimate ? (
-    <button className="node-action" type="button" disabled={!!callReason} title={callReason} onClick={callApi}>
+    <button className="node-action" type="button" disabled={!!callReason} title={callReason} onClick={() => { if (hasOutput) setConfirm(true); else void callApi(); }}>
       {known ? t("api.call_with_cost", { cost: usd(total) }) : t("action.call_api")}
     </button>
   ) : (
@@ -119,5 +120,14 @@ export default function ApiConfirm({ runId, disabledReason, hasOutput, dataRevis
     </section>
   );
 
-  return children(action, details);
+  return (
+    <>
+      {children(action, details)}
+      {confirm && (
+        <ConfirmDialog title={t("api.confirm_title")} message={t("api.confirm_overwrite")}
+          confirmLabel={t("action.call_api")} onClose={() => setConfirm(false)}
+          onConfirm={() => { setConfirm(false); void callApi(); }} />
+      )}
+    </>
+  );
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -41,7 +42,12 @@ def _add_spa(app: FastAPI, static: Path) -> None:
             raise HTTPException(404)
         target = (static / path).resolve()
         if path and target.is_relative_to(static) and target.is_file():
-            return FileResponse(target)
+            headers = {}
+            if target == static / "index.html":
+                headers["Cache-Control"] = "no-cache"
+            elif target.is_relative_to(static / "assets") and re.search(r"-[A-Za-z0-9_-]{8}\.[^.]+$", target.name):
+                headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            return FileResponse(target, headers=headers)
         if path.startswith("assets/") or Path(path).suffix:
             raise HTTPException(404)  # a missing asset must not turn into index.html
         return FileResponse(static / "index.html", headers={"Cache-Control": "no-cache"})

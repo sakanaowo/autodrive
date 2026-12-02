@@ -29,7 +29,7 @@ _ACTION_LABELS = {
     "lat": ("reverse_right", "reverse_left", "steer_right", "steer_left", "sharp_steer_right",
             "sharp_steer_left", "go_straight"),
 }
-_EXPORT_METRICS = ("exports", "last_samples", "last_size_mb")
+_EXPORT_METRICS = ("samples_ready", "clips", "skipped", "est_size_mb", "exports")
 _DECODE_METRICS = ("decode_err_median_m", "decode_err_max_m")
 _METRICS = {
     "raw": ("clips", "dates", "vehicles"),

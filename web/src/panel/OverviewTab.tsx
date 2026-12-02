@@ -1,9 +1,27 @@
-import type { NodeReport } from "../api";
+import type { NodeReport, ReportMetric } from "../api";
 import { useTermText } from "../components/Term";
 import { useT } from "../i18n";
 import { PanelSource } from "./DefinitionPanel";
 import ReportError from "./ReportError";
 import { useReportFormatting } from "./reportFormatting";
+
+export function MetricCards({ nodeId, metrics }: { nodeId: string; metrics: ReportMetric[] }) {
+  const t = useT();
+  const { formatValue } = useReportFormatting();
+  const withTerms = useTermText();
+  if (!metrics.length) return null;
+
+  return (
+    <dl className="metric-cards">
+      {metrics.map(({ key, value, unit }, index) => (
+        <div className="metric-card" key={`${key}:${index}`}>
+          <dt>{withTerms(t(`metric.${nodeId}.${key}`))}</dt>
+          <dd>{formatValue(value, nodeId === "P2.3" ? "score" : unit)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export default function OverviewTab({ nodeId, report }: { nodeId: string; report?: NodeReport }) {
   const t = useT();
@@ -15,16 +33,7 @@ export default function OverviewTab({ nodeId, report }: { nodeId: string; report
 
   return (
     <div className="node-overview">
-      {report.metrics.length > 0 && (
-        <dl className="metric-cards">
-          {report.metrics.map(({ key, value, unit }, index) => (
-            <div className="metric-card" key={`${key}:${index}`}>
-              <dt>{withTerms(t(`metric.${nodeId}.${key}`))}</dt>
-              <dd>{formatValue(value, nodeId === "P2.3" ? "score" : unit)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <MetricCards nodeId={nodeId} metrics={report.metrics} />
       {report.checks.length > 0 && (
         <div className="check-table-frame">
           <table className="check-table">

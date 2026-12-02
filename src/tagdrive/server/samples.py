@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from tagdrive.pipeline.exports import SAMPLE_STEPS
 from tagdrive.train.export import read_samples
 from tagdrive.train.tokens import CONFIG_KEYS, TrajTokenizer
 
@@ -18,9 +19,6 @@ from .paths import get_run, safe_join
 
 router = APIRouter(prefix="/api/runs/{run_id}/samples")
 log = logging.getLogger(__name__)
-
-STEP = {1: "P1.1", 2: "P2.5"}
-
 
 @lru_cache(maxsize=4)
 def _load(directory: str, mtime_ns: int) -> tuple[dict, dict[str, dict], dict]:
@@ -32,9 +30,9 @@ def _load(directory: str, mtime_ns: int) -> tuple[dict, dict[str, dict], dict]:
 
 def _dataset(request: Request, run_id: str, phase: int):
     run = get_run(request, run_id)
-    if phase not in STEP:
+    if phase not in SAMPLE_STEPS:
         raise HTTPException(404, "phase must be 1 or 2")
-    directory = run.step_dir(STEP[phase])
+    directory = run.step_dir(SAMPLE_STEPS[phase])
     stamp = directory / "samples.jsonl"
     if not stamp.is_file() or not (directory / "dataset.json").is_file():
         raise HTTPException(404, "samples not built")
