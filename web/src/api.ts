@@ -8,6 +8,49 @@ export interface Step {
 export interface RunDetail { run_id: string; mode: string; clips: string[]; steps: Step[]; has_api_key: boolean }
 export interface FileInfo { path: string; kind: "image" | "video" | "json" | "yaml" | "text" | "other"; size: number }
 
+export type PipelineLaneId = "phase0" | "preprocess" | "phase1" | "phase2";
+export interface PipelineNode {
+  id: string;
+  lane: PipelineLaneId;
+  kind: "source" | "step" | "export";
+  cost: "" | "api" | "human";
+  per_clip: boolean;
+  modes: string[];
+}
+export interface PipelineGraph {
+  lanes: { id: PipelineLaneId }[];
+  nodes: PipelineNode[];
+  edges: { source: string; target: string }[];
+  sinks: { lane: PipelineLaneId }[];
+}
+
+export type NodeStatus = "run" | "reuse" | "running" | "failed" | "not_run" | "waiting_human" | "n_a";
+export type ReportUnit = "" | "s" | "m" | "usd" | "count" | "ratio" | "mb";
+export interface ReportMetric { key: string; value: number | string; unit: ReportUnit }
+export interface ReportCheck {
+  key: string;
+  passed: boolean;
+  value: number;
+  unit: ReportUnit;
+  op: "==" | "<=" | ">=";
+  threshold: number;
+  params: Record<string, unknown>;
+}
+export interface NodeReport {
+  status: NodeStatus;
+  failed_checks: number;
+  available: boolean;
+  metrics: ReportMetric[];
+  checks: ReportCheck[];
+  error?: string;
+}
+export interface RunReport {
+  run_id: string;
+  mode: string;
+  clips: string[];
+  nodes: Record<string, NodeReport>;
+}
+
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
   if (!r.ok) {
@@ -25,7 +68,9 @@ async function getJson<T>(url: string): Promise<T> {
 
 const enc = encodeURIComponent;
 
+export const getPipeline = () => getJson<PipelineGraph>("/api/pipeline");
 export const getRuns = () => getJson<RunSummary[]>("/api/runs");
+export const getRunReport = (runId: string) => getJson<RunReport>(`/api/runs/${enc(runId)}/report`);
 export const getRun = (runId: string) => getJson<RunDetail>(`/api/runs/${enc(runId)}`);
 export const getFiles = (runId: string, stepId: string, clip?: string) =>
   getJson<FileInfo[]>(`/api/runs/${enc(runId)}/steps/${enc(stepId)}/files${clip ? `?clip=${enc(clip)}` : ""}`);
