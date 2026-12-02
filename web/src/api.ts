@@ -61,7 +61,7 @@ async function getJson<T>(url: string): Promise<T> {
       else if (d && typeof d === "object" && !Array.isArray(d) && typeof d.message === "string") msg = d.message;
       else if (d !== undefined) msg = JSON.stringify(d);
     } catch { /* not JSON: keep the status and url */ }
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: r.status });
   }
   return r.json() as Promise<T>;
 }

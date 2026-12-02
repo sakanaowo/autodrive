@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { getPipeline, getRuns, type PipelineGraph, type PipelineNode, type RunSummary } from "./api";
-import Term, { TermContextProvider } from "./components/Term";
+import { getPipeline, getRunReport, getRuns, type PipelineGraph, type RunReport, type RunSummary } from "./api";
+import PipelineCanvas from "./canvas/PipelineCanvas";
 import TopBar from "./components/TopBar";
 import { I18nProvider, useT } from "./i18n";
 
@@ -53,24 +53,6 @@ function navigate(patch: Partial<Route>) {
   window.location.hash = formatHash({ ...parseHash(window.location.hash), ...patch });
 }
 
-function NodeSummary({ node }: { node: PipelineNode }) {
-  const t = useT();
-  const goal = t(`node.${node.id}.goal`);
-  const [before, after] = goal.split("t0", 2);
-
-  return (
-    <TermContextProvider lane={node.lane}>
-      <section>
-        <h2>{t(`node.${node.id}.name`)}</h2>
-        <p>
-          {after === undefined ? goal : <>{before}<Term id="t0" />{after}</>}
-          {node.id === "P2.1" && <> (<Term id="t0" />)</>}
-        </p>
-      </section>
-    </TermContextProvider>
-  );
-}
-
 function AppContent() {
   const t = useT();
   const [route, setRoute] = useState(() => parseHash(window.location.hash));
@@ -78,6 +60,8 @@ function AppContent() {
   const [graph, setGraph] = useState<PipelineGraph | null>(null);
   const [runsError, setRunsError] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
+  const [reportResult, setReportResult] = useState<{ runId: string; report?: RunReport; error?: string } | null>(null);
+  const { runId } = route;
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash(window.location.hash));
@@ -96,33 +80,42 @@ function AppContent() {
     return () => { live = false; };
   }, []);
 
-  const node = graph?.nodes.find((entry) => entry.id === route.node);
+  useEffect(() => {
+    setReportResult(null);
+    if (!runId) return;
+
+    let live = true;
+    getRunReport(runId)
+      .then((report) => { if (live) setReportResult({ runId, report }); })
+      .catch((error: Error & { status?: number }) => {
+        if (live && error.status !== 404) setReportResult({ runId, error: error.message });
+      });
+    return () => { live = false; };
+  }, [runId]);
+
+  const currentReport = reportResult?.runId === runId ? reportResult : undefined;
 
   return (
     <div className="app">
       <TopBar
         runs={runs}
-        runId={route.runId}
+        runId={runId}
         onSelectRun={(runId) => navigate({ runId, node: null, tab: null, clip: null, t: null })}
       />
       <div className="body">
-        <main>
-          <h1>{route.runId ?? t("pipeline.definition")}</h1>
+        <main className="pipeline-main">
+          <h1>{runId ?? t("pipeline.definition")}</h1>
           {runsError && <p className="error" role="alert">{t("error.load_runs", { error: runsError })}</p>}
           {graphError && <p className="error" role="alert">{t("error.load_pipeline", { error: graphError })}</p>}
+          {currentReport?.error && <p className="error" role="alert">{t("error.load_report", { error: currentReport.error })}</p>}
           {graph && (
-            <select
-              aria-label={t("pipeline.select_node")}
-              value={node?.id ?? ""}
-              onChange={(event) => navigate({ node: event.target.value || null, tab: null, t: null })}
-            >
-              <option value="">{t("pipeline.select_node")}</option>
-              {graph.nodes.map((entry) => (
-                <option key={entry.id} value={entry.id}>{entry.id} · {t(`node.${entry.id}.name`)}</option>
-              ))}
-            </select>
+            <PipelineCanvas
+              graph={graph}
+              report={currentReport?.report}
+              selected={route.node}
+              onSelect={(node) => navigate({ node, tab: null, t: null })}
+            />
           )}
-          {node && <NodeSummary node={node} />}
         </main>
       </div>
     </div>
