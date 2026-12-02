@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "../i18n";
-import { getCutInLabels, getJobLog, putCutInLabels, startJob, type CutInLabel } from "../api";
+import { getCutInLabels, putCutInLabels, type CutInLabel } from "../api";
 
 /** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
 interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string; extra: Record<string, unknown> }
@@ -32,13 +32,13 @@ interface Props {
   runId: string; clip: string;
   /** Current video time (s), the time copied by the form. */
   cursor: number;
-  /** Called when the T3e job ends, so the page reloads scores and the human lane. */
-  onJobDone?: () => void;
+  onRun?: () => void;
+  runDisabledReason?: string;
   onSaved?: () => void;
 }
 
 /** Form to label the clip's cut-ins by hand: start / enter / end per segment, saved to human_labels/<clip>.yaml. */
-export default function CutInLabelForm({ runId, clip, cursor, onJobDone, onSaved }: Props) {
+export default function CutInLabelForm({ runId, clip, cursor, onRun, runDisabledReason, onSaved }: Props) {
   const t = useT();
   const [rows, setRows] = useState<Row[]>([]);
   const [labeled, setLabeled] = useState(false);
@@ -46,23 +46,11 @@ export default function CutInLabelForm({ runId, clip, cursor, onJobDone, onSaved
   const [msg, setMsg] = useState<Message | null>(null);
   const [dirty, setDirty] = useState(false);
   const [comments, setComments] = useState(false);
-  const [tail, setTail] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const mounted = useRef(false);
-  const [job, setJob] = useState<"idle" | "running" | "done" | "failed">("idle");
-  const timer = useRef<number | null>(null);
-  const done = useRef(onJobDone);
-  done.current = onJobDone;
-  const stopPolling = () => { if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null; } };
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; stopPolling(); };
-  }, []);
-
   useEffect(() => {
     let live = true;
-    setLoaded(false); setMsg(null); setDirty(false); setSaved(false); setJob("idle");
+    setLoaded(false); setMsg(null); setDirty(false); setSaved(false);
     getCutInLabels(runId, clip)
       .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setLoaded(true); } })
       .catch((e: Error) => { if (live) setMsg({ kind: "error", operation: "load", error: e.message }); });
@@ -95,26 +83,6 @@ export default function CutInLabelForm({ runId, clip, cursor, onJobDone, onSaved
       })
       .catch((e: Error) => setMsg({ kind: "error", operation: "save", error: e.message }))
       .finally(() => setSaving(false));
-  };
-
-  const runT3e = () => {
-    setJob("running"); setMsg(null); setTail([]);
-    startJob(runId, ["t3e"], true).then((j) => {
-      if (!mounted.current) return;
-      stopPolling();
-      timer.current = window.setInterval(() => {
-        getJobLog(j.job_id, 0).then((l) => {
-          if (!mounted.current || l.status === "running") return;
-          stopPolling();
-          setJob(l.status === "failed" ? "failed" : "done");
-          setTail(l.lines.slice(-8));
-          if (l.status !== "failed") done.current?.();
-        }).catch(() => undefined);
-      }, 1200);
-    }).catch((e: Error) => {
-      setJob("failed");
-      setTail([e.message]);
-    });
   };
 
   let message: string | undefined;
@@ -167,15 +135,11 @@ export default function CutInLabelForm({ runId, clip, cursor, onJobDone, onSaved
         {message && <span className={msg?.kind === "saved" ? "saved" : "error"} role="status">{message}</span>}
         {dirty && !saving && !msg && <span className="muted">{t("data.label.unsaved")}</span>}
       </div>
-      {saved && !dirty && (
+      {saved && !dirty && onRun && (
         <div className="saverow">
-          <button type="button" onClick={runT3e} disabled={job === "running"}>{t("data.label.rerun")}</button>
-          <span className="muted">
-            {job === "running" && t("data.label.rerun_running")}
-            {job === "done" && t("data.label.rerun_done")}
-            {job === "failed" && t("data.label.rerun_error")}
-          </span>
-          {job === "failed" && <pre className="mono">{tail.join("\n") || t("technical.no_log")}</pre>}
+          <button type="button" onClick={onRun} disabled={!!runDisabledReason} title={runDisabledReason}>
+            {t("data.label.rerun")}
+          </button>
         </div>
       )}
     </section>

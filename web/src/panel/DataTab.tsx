@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { clipLabel, getFiles, getRawClips, type FileInfo } from "../api";
+import { clipLabel, getFiles, getRawClips, type FileInfo, type NodeReport, type RawClip } from "../api";
 import { useRunJson } from "../hooks";
 import { useT } from "../i18n";
 import { P22View, P23View } from "../views/CocView";
@@ -12,7 +12,7 @@ import T1View from "../views/T1View";
 import T2View from "../views/T2View";
 import T3View from "../views/T3View";
 import T3eView from "../views/T3eView";
-import { findFile, type StepViewProps } from "../views/common";
+import { ClipIssues, findFile, ViewStatus, type StepViewProps } from "../views/common";
 
 interface DataViewProps extends StepViewProps {
   clips: string[];
@@ -20,14 +20,15 @@ interface DataViewProps extends StepViewProps {
 
 function RawView({ clips }: DataViewProps) {
   const t = useT();
-  const [result, setResult] = useState<{ folders: Set<string> } | { error: string }>();
+  const [result, setResult] = useState<{ folders: Map<string, RawClip> } | { error: string }>();
   useEffect(() => {
+    if (!clips.length) return;
     let live = true;
-    getRawClips()
-      .then((rows) => { if (live) setResult({ folders: new Set(rows.map((row) => row.clip_id)) }); })
+    getRawClips(clips)
+      .then((rows) => { if (live) setResult({ folders: new Map(rows.map((row) => [row.clip_id, row])) }); })
       .catch((error: Error) => { if (live) setResult({ error: error.message }); });
     return () => { live = false; };
-  }, []);
+  }, [clips]);
 
   if (!clips.length) return <p className="muted">{t("data.no_clip")}</p>;
   if (!result) return <p className="muted">{t("panel.loading")}</p>;
@@ -36,12 +37,20 @@ function RawView({ clips }: DataViewProps) {
   return (
     <table className="grid raw-clips">
       <thead><tr><th>{t("data.clip")}</th><th>{t("data.raw_folder")}</th></tr></thead>
-      <tbody>{clips.map((id) => (
-        <tr key={id}>
-          <td><code>{id}</code></td>
-          <td>{t(result.folders.has(id) ? "data.raw_present" : "data.raw_missing")}</td>
-        </tr>
-      ))}</tbody>
+      <tbody>{clips.map((id) => {
+        const folder = result.folders.get(id);
+        const missing = folder?.missing;
+        return (
+          <tr key={id}>
+            <td><code>{id}</code></td>
+            <td>
+              {t(!folder ? "data.raw_missing" : !missing ? "data.raw_present"
+                : missing.length ? "data.raw_check_missing" : "data.raw_check_passed")}
+              {!!missing?.length && <ClipIssues missing={missing} />}
+            </td>
+          </tr>
+        );
+      })}</tbody>
     </table>
   );
 }
@@ -79,13 +88,11 @@ export const DATA_VIEWS: Record<string, ComponentType<DataViewProps>> = {
   T4: SplitView,
   "P1.1": P11View,
   "P1.2": ConversationView,
-  E1: ExportView,
   "P2.1": P21View,
   "P2.2": P22View,
   "P2.3": P23View,
   "P2.4": ReviewView,
   "P2.5": P25View,
-  E2: ExportView,
 };
 
 // T3e scores are run-wide artifacts. P1.1 samples are stored run-wide but browsed by clip.
@@ -98,15 +105,22 @@ interface Props {
   nodeId: string;
   clips: string[];
   clip?: string | null;
+  report?: NodeReport;
+  reportLoading?: boolean;
+  dataRevision?: number;
+  busy?: boolean;
   onSelectClip?: (clip: string) => void;
   onSaved?: () => void;
+  onRun?: () => void;
+  runDisabledReason?: string;
 }
 
-function DataContent({ runId, nodeId, clips, clip = "", onSaved }: Props & { clip: string }) {
+function DataContent({
+  runId, nodeId, clips, clip, dataRevision, onSaved, onRun, runDisabledReason, noResult,
+}: Props & { clip: string; noResult: boolean }) {
   const t = useT();
   const [files, setFiles] = useState<FileInfo[]>();
   const [error, setError] = useState<string>();
-  const [revision, setRevision] = useState(0);
   const needsFiles = fileViews.has(nodeId);
   const fileClip = clipFiles.has(nodeId) ? clip : undefined;
   const View = Object.hasOwn(DATA_VIEWS, nodeId) ? DATA_VIEWS[nodeId] : undefined;
@@ -122,7 +136,7 @@ function DataContent({ runId, nodeId, clips, clip = "", onSaved }: Props & { cli
       })
       .catch((error: Error) => { if (live) setError(error.message); });
     return () => { live = false; };
-  }, [runId, nodeId, fileClip, needsFiles, revision]);
+  }, [runId, nodeId, fileClip, needsFiles, dataRevision]);
 
   if (!View) return <p className="muted">{t("panel.no_result")}</p>;
   if (needsFiles && !files) {
@@ -136,21 +150,26 @@ function DataContent({ runId, nodeId, clips, clip = "", onSaved }: Props & { cli
     clips={clips}
     clip={clip}
     files={files ?? []}
-    revision={revision}
+    revision={dataRevision}
+    noResult={noResult}
     onSaved={onSaved}
-    onFinished={() => {
-      setRevision((value) => value + 1);
-      onSaved?.();
-    }}
+    onRun={onRun}
+    runDisabledReason={runDisabledReason}
   />;
 }
 
-export default function DataTab({ runId, nodeId, clips, clip, onSelectClip, onSaved }: Props) {
+export default function DataTab({ runId, nodeId, clips, clip, report, reportLoading, dataRevision, busy,
+  onSelectClip, onSaved, onRun, runDisabledReason }: Props) {
   const t = useT();
   const [localClip, setLocalClip] = useState<string>();
   const requestedClip = clip ?? localClip;
   const selectedClip = requestedClip && clips.includes(requestedClip) ? requestedClip : clips[0] ?? "";
   const showClip = clipViews.has(nodeId);
+  const phase = nodeId === "E1" ? 1 : nodeId === "E2" ? 2 : null;
+  const noResult = !report?.available || report.status === "not_run" || report.status === "n_a";
+  const showData = !noResult || nodeId === "raw" || nodeId === "T3e";
+  // Keep human edit forms mounted while refreshing their step's artifacts.
+  const contentRevision = nodeId === "T3e" || nodeId === "P2.4" ? undefined : dataRevision;
 
   return (
     <div className="data-tab">
@@ -162,14 +181,21 @@ export default function DataTab({ runId, nodeId, clips, clip, onSelectClip, onSa
           </select>
         </label>
       )}
-      {showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
+      {phase ? <ExportView runId={runId} initialPhase={phase} revision={dataRevision} jobBusy={busy} onExported={onSaved} />
+        : reportLoading && nodeId !== "raw" ? <ViewStatus />
+        : !showData ? <ViewStatus noResult />
+        : showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
         <DataContent
-          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null])}
+          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, contentRevision])}
           runId={runId}
           nodeId={nodeId}
           clips={clips}
           clip={selectedClip}
           onSaved={onSaved}
+          onRun={onRun}
+          runDisabledReason={runDisabledReason}
+          dataRevision={dataRevision}
+          noResult={noResult}
         />
       )}
     </div>

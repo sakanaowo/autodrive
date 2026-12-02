@@ -9,8 +9,10 @@ export interface StepViewProps {
   clip: string;
   files: FileInfo[];
   revision?: number;
+  noResult?: boolean;
   onSaved?: () => void;
-  onFinished?: () => void;
+  onRun?: () => void;
+  runDisabledReason?: string;
 }
 
 export const findFile = (files: FileInfo[], re: RegExp) => files.find((f) => re.test(f.path));
@@ -53,11 +55,26 @@ export function useClipView(runId: string, clip: string, revision?: number) {
   return { tl, error, cursor, setCursor };
 }
 
-export function ViewStatus({ error }: { error: string | null }) {
+export function ViewStatus({ error, noResult }: { error?: string | null; noResult?: boolean }) {
   const t = useT();
+  if (noResult) return <p className="muted">{t("panel.no_result")}</p>;
   return error
     ? <p className="error">{t("data.timeline_error", { error })}</p>
     : <p className="muted">{t("panel.loading")}</p>;
+}
+
+export function ClipIssues({ missing }: { missing: string[] }) {
+  const t = useT();
+  return (
+    <ul className="clip-issues">
+      {missing.map((issue) => {
+        const cameras = /^(CAMERA\/CAM_P_\*) \(có (\d+)\/(\d+) camera\)$/.exec(issue);
+        return <li key={issue}>{cameras
+          ? t("data.raw_camera_count", { path: cameras[1], count: cameras[2], expected: cameras[3] })
+          : <code>{issue}</code>}</li>;
+      })}
+    </ul>
+  );
 }
 
 export function useKeyframeText() {

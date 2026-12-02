@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from tagdrive.data.calib import load_calibration_period
@@ -49,8 +49,18 @@ class ClipBody(BaseModel):
 
 
 @router.get("")
-def list_clips(request: Request) -> list[dict]:
-    return [{"clip_id": c} for c in raw_clips(request.app.state.data_root)]
+def list_clips(request: Request, check: bool = False, clip: list[str] | None = Query(None)) -> list[dict]:
+    root = request.app.state.data_root
+    selected = set(clip) if clip is not None else None
+    rows = []
+    for clip_id in raw_clips(root):
+        if selected is not None and clip_id not in selected:
+            continue
+        row = {"clip_id": clip_id}
+        if check:
+            row["missing"] = check_raw_clip(root / "raw" / clip_id)
+        rows.append(row)
+    return rows
 
 
 @router.post("")

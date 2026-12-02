@@ -3,14 +3,14 @@ import { fileUrl, getCoc, getFileJson, getSample, getSamples, getTimeline, type 
 
 interface Loaded<T> { data: T | null; error: string | null }
 
-function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]): Loaded<T> {
+function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[], keepPrevious = false): Loaded<T> {
   const [state, setState] = useState<Loaded<T>>({ data: null, error: null });
   useEffect(() => {
-    setState({ data: null, error: null });
+    if (!keepPrevious) setState({ data: null, error: null });
     if (!load) return;
     let live = true;
     load().then((data) => live && setState({ data, error: null }))
-      .catch((e: Error) => live && setState({ data: null, error: e.message }));
+      .catch((e: Error) => live && setState((previous) => ({ data: keepPrevious ? previous.data : null, error: e.message })));
     return () => { live = false; };
   }, deps);
   return state;
@@ -99,4 +99,5 @@ export const useRunText = (runId: string, path: string | null) =>
   useLoad<string>(path ? () => fetch(fileUrl(runId, path)).then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status))))) : null,
     [runId, path]);
 
-export const useCoc = (runId: string) => useLoad<CocItem[]>(() => getCoc(runId), [runId]);
+export const useCoc = (runId: string, revision = 0) =>
+  useLoad<CocItem[]>(() => getCoc(runId), [runId, revision], revision > 0);

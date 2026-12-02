@@ -44,6 +44,7 @@ export interface NodeReport {
   status: NodeStatus;
   failed_checks: number;
   available: boolean;
+  has_output?: boolean;
   metrics: ReportMetric[];
   checks: ReportCheck[];
   error?: string;
@@ -177,6 +178,7 @@ export interface Job {
   job_id: string; run_id: string; steps: string[]; status: "running" | "done" | "failed";
   returncode: number | null; started: string; ended: string | null;
 }
+export type CurrentJob = Pick<Job, "job_id" | "steps" | "status"> & { run_id: string | null };
 export interface JobLog { lines: string[]; next: number; status: Job["status"]; returncode: number | null; run_id: string }
 export interface EstimateRow { clip_id: string; t_us: number; images: number; input_tokens: number; output_tokens: number; cost_usd: number | null }
 export interface Estimate { run_id: string; keyframes_hash: string; rows: EstimateRow[]; total_usd: number | null }
@@ -198,7 +200,7 @@ async function send<T>(method: string, url: string, body?: unknown): Promise<T> 
   return res.json() as Promise<T>;
 }
 
-export const getCurrentJob = () => getJson<Job | null>("/api/jobs/current");
+export const getCurrentJob = () => getJson<CurrentJob | null>("/api/jobs/current");
 export const getRunJobs = (runId: string, step: string) =>
   getJson<Job[]>(`/api/runs/${enc(runId)}/jobs?step=${enc(step)}`);
 export const getJobLog = (jobId: string, since: number) => getJson<JobLog>(`/api/jobs/${enc(jobId)}/log?since=${since}`);
@@ -208,7 +210,15 @@ export const getEstimate = (runId: string) => send<Estimate>("POST", `/api/runs/
 export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: number, overwrite: boolean) =>
   send<Job>("POST", `/api/runs/${enc(runId)}/jobs/api`, { steps, confirm_total_usd: confirmTotalUsd, overwrite });
 export const createRun = (mode: string, clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { mode, clips });
-export const getRawClips = () => getJson<{ clip_id: string }[]>("/api/clips");
+export interface RawClip { clip_id: string; missing?: string[] }
+export const getRawClips = (clips?: string[]) => {
+  const params = new URLSearchParams();
+  if (clips) {
+    params.set("check", "true");
+    clips.forEach((clip) => params.append("clip", clip));
+  }
+  return getJson<RawClip[]>(`/api/clips${clips ? `?${params}` : ""}`);
+};
 export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });
 
 export interface ExportResult { out_dir: string; count: number }

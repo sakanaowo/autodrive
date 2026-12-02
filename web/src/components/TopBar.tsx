@@ -5,7 +5,7 @@ interface TopBarProps {
   runs: RunSummary[];
   runId: string | null;
   onSelectRun: (runId: string | null) => void;
-  onNewRun?: () => void;
+  onNewRun: () => void;
 }
 
 export default function TopBar({ runs, runId, onSelectRun, onNewRun }: TopBarProps) {
@@ -27,7 +27,7 @@ export default function TopBar({ runs, runId, onSelectRun, onNewRun }: TopBarPro
           ))}
         </select>
       </label>
-      <button className="plain" type="button" disabled={!onNewRun} onClick={onNewRun}>
+      <button className="plain" type="button" onClick={onNewRun}>
         {t("action.new_run")}
       </button>
       <button

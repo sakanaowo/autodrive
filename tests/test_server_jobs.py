@@ -198,6 +198,27 @@ def test_create_run(root):
 
 
 # ---- clips -------------------------------------------------------------------------------------------------
+def test_list_raw_clips(root):
+    raw = root / "raw"
+    incomplete = raw / "20260303_incomplete"
+    incomplete.mkdir()
+    (raw / "not_a_clip.txt").touch()
+    (raw / "broken_link").symlink_to(root / "absent", target_is_directory=True)
+    (root / "outside_raw").mkdir()
+    client = TestClient(create_app(root))
+
+    assert client.get("/api/clips").json() == [
+        {"clip_id": CLIP_ID}, {"clip_id": incomplete.name},
+    ]
+    assert client.get("/api/clips", params=[("check", "true"), ("clip", CLIP_ID)]).json() == [
+        {"clip_id": CLIP_ID, "missing": []},
+    ]
+    assert client.get("/api/clips", params={"check": "true", "clip": incomplete.name}).json() == [
+        {"clip_id": incomplete.name, "missing": check_raw_clip(incomplete)},
+    ]
+    assert client.get("/api/clips", params={"check": "true", "clip": "../outside_raw"}).json() == []
+
+
 def test_check_raw_clip_ok_and_missing_nav(root, tmp_path):
     clip = root / "raw" / CLIP_ID
     assert check_raw_clip(clip) == []
@@ -233,6 +254,9 @@ def test_add_clip_symlinks_and_never_copies(client, root, tmp_path):
     assert link.is_symlink() and link.resolve() == renamed.resolve()
     assert client.post("/api/clips", json={"path": str(renamed)}).status_code == 409
     assert renamed.name in [c["clip_id"] for c in client.get("/api/clips").json()]
+    assert client.get("/api/clips", params={"check": "true", "clip": renamed.name}).json() == [
+        {"clip_id": renamed.name, "missing": []},
+    ]
 
 
 def test_add_clip_refusals(client, root, tmp_path):

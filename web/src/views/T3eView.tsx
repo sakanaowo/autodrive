@@ -13,19 +13,21 @@ interface Match { label: Span; pred: Span; tiou: number; d_start: number | null;
 interface ClipScores { matches?: Match[]; false_positives?: Span[]; false_negatives?: Span[] }
 interface Results { clips: Record<string, ClipScores> }
 
-export default function T3eView({ runId, clip, files, revision = 0, onSaved, onFinished }: StepViewProps) {
+export default function T3eView({ runId, clip, files, revision = 0, noResult, onSaved, onRun, runDisabledReason }: StepViewProps) {
   const t = useT();
   const format = useDataFormatting();
   const lanes = useLanes();
   const [labelRevision, setLabelRevision] = useState(0);
   const { tl, error, cursor, setCursor } = useClipView(runId, clip, labelRevision + revision);
   const video = files.find((file) => file.path.endsWith(`/label_videos/${clip}.mp4`));
-  const res = useRunJson<Results>(runId, findFile(files, /\/eval\/results\.json$/)?.path ?? null, revision).data;
+  const resultPath = noResult ? null : findFile(files, /\/eval\/results\.json$/)?.path ?? null;
+  const res = useRunJson<Results>(runId, resultPath, revision).data;
   const mine = res?.clips[clip];
   const span = (label: Span) => `${format(label.start_s)}–${format(label.end_s, "s")}`;
 
   return (
     <section className="view">
+      {noResult && <ViewStatus noResult />}
       {video ? (
         <figure className="data-media data-video">
           <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
@@ -33,10 +35,11 @@ export default function T3eView({ runId, clip, files, revision = 0, onSaved, onF
         </figure>
       ) : <p className="muted">{t("data.t3e_no_video")}</p>}
       {tl ? <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
-        lanes={[lanes.cutIn(tl), lanes.human(tl)]} /> : <ViewStatus error={error} />}
+        lanes={[lanes.cutIn(tl), lanes.human(tl)]} /> : !noResult && <ViewStatus error={error} />}
       {tl?.human_error && <p className="muted">{t("data.human_error", { error: tl.human_error })}</p>}
       <CutInLabelForm runId={runId} clip={clip} cursor={cursor}
-        onSaved={() => { setLabelRevision((value) => value + 1); onSaved?.(); }} onJobDone={onFinished} />
+        onSaved={() => { setLabelRevision((value) => value + 1); onSaved?.(); }}
+        onRun={onRun} runDisabledReason={runDisabledReason} />
 
       {mine && Boolean(mine.matches?.length || mine.false_positives?.length || mine.false_negatives?.length) && (
         <div className="data-table-scroll">

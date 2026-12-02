@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { clipLabel, getFiles, getJobLog, getRunJobs, type FileInfo, type Job } from "../api";
+import { clipLabel, getFiles, getJobLog, getRunJobs, type FileInfo, type Job, type NodeStatus } from "../api";
 import FileView from "../components/FileView";
 import { useT } from "../i18n";
 
@@ -23,11 +23,14 @@ interface Props {
   clips: string[];
   clip?: string | null;
   onSelectClip?: (clip: string) => void;
+  status?: NodeStatus;
+  activeJobId?: string;
+  dataRevision?: number;
 }
 
 type LogState = { jobId: string; status: Job["status"]; lines: string[] } | "empty" | "failed";
 
-function StepLog({ runId, nodeId }: { runId: string; nodeId: string }) {
+function StepLog({ runId, nodeId, status, activeJobId }: Pick<Props, "runId" | "nodeId" | "status" | "activeJobId">) {
   const t = useT();
   const [log, setLog] = useState<LogState>();
   useEffect(() => {
@@ -60,7 +63,7 @@ function StepLog({ runId, nodeId }: { runId: string; nodeId: string }) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [runId, nodeId]);
+  }, [runId, nodeId, status, activeJobId]);
 
   if (!log) return <p className="muted">{t("panel.loading")}</p>;
   if (log === "empty") return <p className="muted">{t("technical.no_job")}</p>;
@@ -77,12 +80,13 @@ function StepLog({ runId, nodeId }: { runId: string; nodeId: string }) {
   );
 }
 
-function StepFiles({ runId, nodeId, clip, hasStepFiles, needsClip }: {
+function StepFiles({ runId, nodeId, clip, hasStepFiles, needsClip, dataRevision }: {
   runId: string;
   nodeId: string;
   clip?: string;
   hasStepFiles: boolean;
   needsClip: boolean;
+  dataRevision?: number;
 }) {
   const t = useT();
   const canListFiles = hasStepFiles && (!needsClip || !!clip);
@@ -96,7 +100,7 @@ function StepFiles({ runId, nodeId, clip, hasStepFiles, needsClip }: {
       .then((files) => { if (live) setResult(files); })
       .catch(() => { if (live) setResult("failed"); });
     return () => { live = false; };
-  }, [runId, nodeId, clip, canListFiles]);
+  }, [runId, nodeId, clip, canListFiles, dataRevision]);
 
   const files = Array.isArray(result) ? result : [];
   const groups = new Map<FileInfo["kind"], FileInfo[]>();
@@ -139,7 +143,8 @@ function StepFiles({ runId, nodeId, clip, hasStepFiles, needsClip }: {
   );
 }
 
-export default function TechnicalTab({ runId, nodeId, hasStepFiles, perClip, clips, clip, onSelectClip }: Props) {
+export default function TechnicalTab({ runId, nodeId, hasStepFiles, perClip, clips, clip, onSelectClip,
+  status, activeJobId, dataRevision }: Props) {
   const t = useT();
   const [localClip, setLocalClip] = useState<string>();
   const [logOpen, setLogOpen] = useState(false);
@@ -164,6 +169,7 @@ export default function TechnicalTab({ runId, nodeId, hasStepFiles, perClip, cli
         clip={perClip ? selectedClip : undefined}
         hasStepFiles={hasStepFiles}
         needsClip={perClip}
+        dataRevision={dataRevision}
       />
       <details className="technical-params">
         <summary>{t("technical.parameters")}</summary>
@@ -175,7 +181,9 @@ export default function TechnicalTab({ runId, nodeId, hasStepFiles, perClip, cli
       </details>
       <details className="technical-log" onToggle={(event) => setLogOpen(event.currentTarget.open)}>
         <summary>{t("technical.log")}</summary>
-        {logOpen && <div className="technical-section-body"><StepLog runId={runId} nodeId={nodeId} /></div>}
+        {logOpen && <div className="technical-section-body">
+          <StepLog runId={runId} nodeId={nodeId} status={status} activeJobId={activeJobId} />
+        </div>}
       </details>
     </div>
   );

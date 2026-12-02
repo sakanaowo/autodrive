@@ -172,6 +172,17 @@ def test_report_ignores_job_without_steps(run):
     assert nodes["T1"]["status"] == "not_run"
 
 
+def test_report_detects_partial_output_after_failed_job(run):
+    client = TestClient(create_app(run.data_root))
+    _job(run, 1, "failed", ["t1"])
+    assert client.get(REPORT_URL).json()["nodes"]["T1"]["has_output"] is False
+
+    _write(run.step_dir("T1", CLIP) / "partial.txt", "partial output")
+    node = client.get(REPORT_URL).json()["nodes"]["T1"]
+    assert node["status"] == "failed" and node["available"] is False
+    assert node["has_output"] is True
+
+
 def test_report_marks_dead_job_failed(run):
     _job(run, 1, "running", ["t1"])
     response = TestClient(create_app(run.data_root)).get(REPORT_URL)
@@ -192,7 +203,8 @@ def test_report_corrupt_nodes_are_isolated(run):
         node = nodes[node_id]
         assert node["error"]
         assert node == {"status": "not_run", "failed_checks": 0, "available": False,
-                        "metrics": [], "checks": [], "error": node["error"]}
+                        "metrics": [], "checks": [], "error": node["error"],
+                        "has_output": node_id != "P2.4"}
     assert nodes["raw"]["status"] == "run"
 
 

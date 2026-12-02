@@ -93,11 +93,22 @@ def run_report(request: Request, run_id: str) -> dict:
     nodes = {}
     for node_id in DATA_NODES:
         report = step_report(run, node_id, clips=clips)
+        status = node_status(run, node_id, jobs, steps, clips=clips, report=report)
         nodes[node_id] = {
-            "status": node_status(run, node_id, jobs, steps, clips=clips, report=report),
+            "status": status,
             "failed_checks": sum(not check["passed"] for check in report["checks"]),
             **report,
         }
+        if node_id not in ("raw", "E1", "E2"):
+            entry = steps.get(node_id) if isinstance(steps, dict) else None
+            recorded = isinstance(entry, dict) and entry.get("how") in ("run", "reuse")
+            output_clips = clips if step(node_id).per_clip else [None]
+            try:
+                nodes[node_id]["has_output"] = recorded or any(
+                    run.step_output_entries(node_id, clip) for clip in output_clips
+                )
+            except OSError as exc:
+                log.warning("Cannot list output for %s in %s: %s", node_id, run_id, exc)
     return {"run_id": run_id, "mode": mode, "clips": clips, "nodes": nodes}
 
 

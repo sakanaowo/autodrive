@@ -160,15 +160,22 @@ class Run:
     def in_mode(self, step_id: str) -> bool:
         return self.mode in step(step_id).modes
 
+    def step_output_entries(self, step_id: str, clip: str | None = None) -> list[str]:
+        """Names of existing outputs that require overwrite, excluding human files and the README."""
+        out = self.step_dir(step_id, clip)
+        if not out.is_dir():
+            return []
+        human = step(step_id).human
+        return [p.name for p in out.iterdir() if p.name != "README.md" and p.name not in human]
+
     def prepare(self, step_id: str, clip: str | None = None, overwrite: bool = False) -> Path:
         """Create the step's output dir. Refuses a dir that already has output unless `overwrite`;
         human files are left alone either way (writers check them with `guard`)."""
         if not self.in_mode(step_id):
             raise ValueError(f"step {step_id} does not run in mode {self.mode}")
         out = self.step_dir(step_id, clip)
-        s = step(step_id)
-        if out.is_dir() and not overwrite:
-            existing = [p.name for p in out.iterdir() if p.name != "README.md" and p.name not in s.human]
+        if not overwrite:
+            existing = self.step_output_entries(step_id, clip)
             if existing:
                 raise StepExists(f"{out} already has output ({', '.join(sorted(existing)[:5])}); use overwrite")
         out.mkdir(parents=True, exist_ok=True)

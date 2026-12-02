@@ -319,18 +319,15 @@ pre.conv > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere
 .actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0; }
 .actions button, .topbar button.plain, button.plain { padding: 5px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; cursor: pointer; }
 .actions button:not(.plain) { background: var(--accent); color: #fff; border-color: var(--accent); }
-.actions button.danger:not(:disabled) { background: var(--err); border-color: var(--err); }
 .actions button:disabled { opacity: .5; cursor: not-allowed; }
-.jobpanel { margin: 12px 0; }
-.joblog pre { max-height: 260px; overflow: auto; margin: 6px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; }
-.badge-job-running { background: var(--accent-bg); color: var(--accent); } .badge-job-done { background: var(--ok); color: #fff; } .badge-job-failed { background: var(--err); color: #fff; }
-.apiconfirm { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; }
-.apiconfirm h2 { margin-top: 0; }
-table.estimate th, table.estimate td { text-align: left; padding: 3px 12px 3px 0; }
-.modal { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .45); }
-.modalbox { width: min(560px, 92vw); max-height: 86vh; overflow: auto; padding: 18px 22px; background: var(--bg, var(--panel)); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+.apiconfirm, .node-action-error { margin: 0 clamp(14px, 2.4vw, 28px) 12px; }
+.apiconfirm { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; }
+.apiconfirm > p:first-child { margin-top: 0; }
+.modalbox { box-sizing: border-box; width: min(560px, 92vw); max-height: 86vh; overflow: auto; padding: 18px 22px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+.modalbox::backdrop { background: rgba(0, 0, 0, .45); }
 .modalbox h2 { margin-top: 0; }
-.modalbox fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
+.modalbox fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; overflow-wrap: anywhere; }
+.clip-issues { margin: 4px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .radio { display: block; margin: 4px 0; }
 .pathinput { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text); }
 

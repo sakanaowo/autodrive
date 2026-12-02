@@ -72,8 +72,8 @@ function ReviewCard({ runId, item, onSaved }: { runId: string; item: CocItem; on
   );
 }
 
-export default function ReviewView({ runId, onSaved }: StepViewProps) {
-  const { data: items, error } = useCoc(runId);
+export default function ReviewView({ runId, revision, onSaved }: StepViewProps) {
+  const { data: items, error } = useCoc(runId, revision);
   if (!items?.length) return <CocStatus error={error} loading={!items} />;
   return (
     <section className="view">
