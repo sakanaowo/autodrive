@@ -203,7 +203,14 @@ export const getEstimate = (runId: string) => send<Estimate>("POST", `/api/runs/
 export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: number, overwrite: boolean) =>
   send<Job>("POST", `/api/runs/${enc(runId)}/jobs/api`, { steps, confirm_total_usd: confirmTotalUsd, overwrite });
 export const createRun = (mode: string, clips: string[]) => send<{ run_id: string }>("POST", "/api/runs", { mode, clips });
-export interface RawClip { clip_id: string; missing?: string[] }
+export interface RawClip {
+  clip_id: string;
+  missing?: string[];
+  date?: string | null;
+  vehicle?: string | null;
+  duration_s?: number | null;
+  camera_count?: number;
+}
 export const getRawClips = (clips?: string[]) => {
   const params = new URLSearchParams();
   if (clips) {

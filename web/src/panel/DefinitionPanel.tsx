@@ -18,32 +18,6 @@ const artifacts: Record<string, Artifacts> = {
   E2: { inputs: ["P2.5", "samples.jsonl", "dataset.json"], outputs: packFiles },
 };
 
-const artifactDescriptions: Record<string, string> = {
-  "`raw/<clip>`: JPG 8 camera, NAV, calibration": "all_raw_cameras",
-  "egomotion của T1": "t1_egomotion",
-  "`raw/<clip>`: `CAM_P_F`, LiDAR, calibration": "cut_in_raw_inputs",
-  "weights YOLO11s": "yolo_weights",
-  "`tags.jsonl` của T3": "t3_tags",
-  "nhãn cut-in do người gán (`human_labels/`)": "human_cut_in_labels",
-  "`meta.json` của T1, mọi clip": "t1_clip_metadata",
-  "clip chuẩn T1, mọi clip": "t1_clips",
-  "`split.json` của T4 (mode full)": "t4_split",
-  "một mẫu của P1.1": "p11_sample",
-  "processor Qwen3-VL-8B (`data/hf`)": "vlm_processor",
-  "clip chuẩn T1": "t1_clips",
-  "meta-action T2": "t2_meta_actions",
-  "tag cut-in T3": "t3_cut_in_tags",
-  "keyframe P2.1": "p21_keyframes",
-  "16 ảnh `CAM_P_F` (2 Hz)": "front_camera_images",
-  "meta-action dạng chữ": "meta_action_text",
-  "prompt CoC có cấu trúc": "structured_coc_prompt",
-  "câu CoC của P2.2": "p22_traces",
-  "cùng bộ ảnh": "p22_images",
-  "câu CoC P2.2": "p22_traces",
-  "kết quả duyệt P2.4": "p24_review",
-  "pack/ (smoke)": "smoke_pack",
-};
-
 export function PanelSource({ nodeId }: { nodeId: string }) {
   const t = useT();
   const key = `source.${nodeId}`;
@@ -58,11 +32,8 @@ function ArtifactList({ items }: { items: readonly string[] }) {
   return (
     <ul className="artifact-list">
       {items.map((item) => {
-        const description = artifactDescriptions[item];
-        if (!description && !item.includes("`")) {
-          return <li key={item}><code>{item}</code></li>;
-        }
-        const label = description ? t(`artifact.${description}`) : item;
+        if (!item.startsWith("artifact.")) return <li key={item}><code>{item}</code></li>;
+        const label = t(item);
         return (
           <li key={item}>
             {label.split("`").map((part, index) => index % 2 ? <code key={index}>{part}</code> : part)}

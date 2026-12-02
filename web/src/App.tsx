@@ -201,7 +201,6 @@ function AppContent() {
             onSelectClip={(clip) => navigate({ clip, t: null })}
             onSelectTab={(tab) => navigate({ tab })}
             onDataSaved={refreshReport}
-            onNewRun={() => setRunDialogOpen(true)}
             onJobStarted={(job) => {
               jobRef.current = job;
               setCurrentJob(job);

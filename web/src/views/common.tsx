@@ -68,7 +68,7 @@ export function ClipIssues({ missing }: { missing: string[] }) {
   return (
     <ul className="clip-issues">
       {missing.map((issue) => {
-        const cameras = /^(CAMERA\/CAM_P_\*) \(có (\d+)\/(\d+) camera\)$/.exec(issue);
+        const cameras = /^(CAMERA\/CAM_P_\*) \(c\u00f3 (\d+)\/(\d+) camera\)$/.exec(issue);
         return <li key={issue}>{cameras
           ? t("data.raw_camera_count", { path: cameras[1], count: cameras[2], expected: cameras[3] })
           : <code>{issue}</code>}</li>;

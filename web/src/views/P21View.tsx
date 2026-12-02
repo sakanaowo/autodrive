@@ -39,12 +39,18 @@ export default function P21View({ runId, clip }: StepViewProps) {
 
   return (
     <section className="view">
-      <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={laneList} />
+      <section className="data-block">
+        <h3>{t("data.keyframe_timeline")}</h3>
+        <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={laneList} />
+      </section>
       <div className="media-pair">
-        <figure className="plain">
-          <img src={frameUrl(runId, clip, FRONT, frameT, 960)} alt={caption} />
-          <MediaCaption items={[{ label: t("data.camera_color") }]}>{caption}</MediaCaption>
-        </figure>
+        <section className="data-block">
+          <h3>{t("data.camera.F")}</h3>
+          <figure className="plain">
+            <img src={frameUrl(runId, clip, FRONT, frameT, 960)} alt={caption} />
+            <MediaCaption items={[{ label: t("data.camera_color") }]}>{caption}</MediaCaption>
+          </figure>
+        </section>
         <div>
           <h3>{t("data.keyframe")}</h3>
           <table className="grid">

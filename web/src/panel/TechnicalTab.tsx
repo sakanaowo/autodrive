@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { clipLabel, getFiles, getJobLog, getRunJobs, type FileInfo, type Job, type NodeStatus } from "../api";
 import FileView from "../components/FileView";
 import { useT } from "../i18n";
+import RawConversation from "../views/RawConversation";
 
 const tokenizerConfig = "data/hf/Alpamayo2-Super/config.json";
 const configFiles: Record<string, string[]> = {
@@ -171,6 +172,7 @@ export default function TechnicalTab({ runId, nodeId, hasStepFiles, perClip, cli
         needsClip={perClip}
         dataRevision={dataRevision}
       />
+      {nodeId === "P1.2" && <RawConversation runId={runId} revision={dataRevision} />}
       <details className="technical-params">
         <summary>{t("technical.parameters")}</summary>
         <div className="technical-section-body">

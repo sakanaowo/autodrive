@@ -27,15 +27,21 @@ export default function T3eView({ runId, clip, files, revision = 0, noResult, on
 
   return (
     <section className="view">
-      {video ? (
-        <figure className="data-media data-video">
-          <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
-          <MediaCaption items={[{ label: t("data.label_video_legend"), color: "#e3c700" }]} />
-        </figure>
-      ) : <p className="muted">{t("data.t3e_no_video")}</p>}
-      {tl ? <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
-        lanes={[lanes.cutIn(tl), lanes.human(tl)]} /> : !noResult && <ViewStatus error={error} />}
-      {tl?.human_error && <p className="muted">{t("data.human_error", { error: tl.human_error })}</p>}
+      <section className="data-block">
+        <h3>{t("data.label_video")}</h3>
+        {video ? (
+          <figure className="data-media data-video">
+            <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
+            <MediaCaption items={[{ label: t("data.label_video_legend"), color: "#e3c700" }]} />
+          </figure>
+        ) : <p className="muted">{t("data.t3e_no_video")}</p>}
+      </section>
+      <section className="data-block">
+        <h3>{t("data.cut_in_timeline")}</h3>
+        {tl ? <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
+          lanes={[lanes.cutIn(tl), lanes.human(tl)]} /> : !noResult && <ViewStatus error={error} />}
+        {tl?.human_error && <p className="muted">{t("data.human_labels_unavailable")}</p>}
+      </section>
       <CutInLabelForm runId={runId} clip={clip} cursor={cursor}
         onSaved={() => { setLabelRevision((value) => value + 1); onSaved?.(); }}
         onRun={onRun} runDisabledReason={runDisabledReason} />

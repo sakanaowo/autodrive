@@ -1,8 +1,8 @@
 {
   "T1": {
     "inputs": [
-      "`raw/<clip>`: JPG 8 camera, NAV, calibration",
-      "`configs/prep.yaml`"
+      "artifact.all_raw_cameras",
+      "configs/prep.yaml"
     ],
     "outputs": [
       "meta.json",
@@ -14,7 +14,7 @@
   },
   "T2": {
     "inputs": [
-      "egomotion của T1"
+      "artifact.t1_egomotion"
     ],
     "outputs": [
       "tags.jsonl",
@@ -23,9 +23,9 @@
   },
   "T3": {
     "inputs": [
-      "`raw/<clip>`: `CAM_P_F`, LiDAR, calibration",
-      "`configs/cut_in.yaml`",
-      "weights YOLO11s"
+      "artifact.cut_in_raw_inputs",
+      "configs/cut_in.yaml",
+      "artifact.yolo_weights"
     ],
     "outputs": [
       "tags.jsonl",
@@ -36,8 +36,8 @@
   },
   "T3e": {
     "inputs": [
-      "`tags.jsonl` của T3",
-      "nhãn cut-in do người gán (`human_labels/`)"
+      "artifact.t3_tags",
+      "artifact.human_cut_in_labels"
     ],
     "outputs": [
       "results.json",
@@ -47,7 +47,7 @@
   },
   "T4": {
     "inputs": [
-      "`meta.json` của T1, mọi clip"
+      "artifact.t1_clip_metadata"
     ],
     "outputs": [
       "split.json"
@@ -55,21 +55,21 @@
   },
   "P1.1": {
     "inputs": [
-      "clip chuẩn T1, mọi clip",
-      "`split.json` của T4 (mode full)"
+      "artifact.t1_clips",
+      "artifact.t4_split"
     ],
     "outputs": [
       "samples.jsonl",
       "arrays/<clip>/<t0>.npz",
       "dataset.json",
       "checks.json",
-      "pack/ (smoke)"
+      "artifact.smoke_pack"
     ]
   },
   "P1.2": {
     "inputs": [
-      "một mẫu của P1.1",
-      "processor Qwen3-VL-8B (`data/hf`)"
+      "artifact.p11_sample",
+      "artifact.vlm_processor"
     ],
     "outputs": [
       "*_conversation.txt",
@@ -80,10 +80,10 @@
   },
   "P2.1": {
     "inputs": [
-      "clip chuẩn T1",
-      "meta-action T2",
-      "tag cut-in T3",
-      "`configs/coc.yaml`"
+      "artifact.t1_clips",
+      "artifact.t2_meta_actions",
+      "artifact.t3_cut_in_tags",
+      "configs/coc.yaml"
     ],
     "outputs": [
       "keyframes.json"
@@ -91,10 +91,10 @@
   },
   "P2.2": {
     "inputs": [
-      "keyframe P2.1",
-      "16 ảnh `CAM_P_F` (2 Hz)",
-      "meta-action dạng chữ",
-      "prompt CoC có cấu trúc"
+      "artifact.p21_keyframes",
+      "artifact.front_camera_images",
+      "artifact.meta_action_text",
+      "artifact.structured_coc_prompt"
     ],
     "outputs": [
       "<clip>/cot_<t>.yaml",
@@ -104,8 +104,8 @@
   },
   "P2.3": {
     "inputs": [
-      "câu CoC của P2.2",
-      "cùng bộ ảnh"
+      "artifact.p22_traces",
+      "artifact.p22_images"
     ],
     "outputs": [
       "coc_eval_stage1_evidence.json(l)",
@@ -116,7 +116,7 @@
   },
   "P2.4": {
     "inputs": [
-      "câu CoC của P2.2"
+      "artifact.p22_traces"
     ],
     "outputs": [
       "review.yaml"
@@ -124,16 +124,16 @@
   },
   "P2.5": {
     "inputs": [
-      "câu CoC P2.2",
-      "kết quả duyệt P2.4",
-      "clip chuẩn T1"
+      "artifact.p22_traces",
+      "artifact.p24_review",
+      "artifact.t1_clips"
     ],
     "outputs": [
       "samples.jsonl",
       "arrays/",
       "dataset.json",
       "checks.json",
-      "pack/ (smoke)"
+      "artifact.smoke_pack"
     ]
   }
 }

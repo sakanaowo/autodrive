@@ -21,6 +21,7 @@ from ..frames import FrameSource
 from ..nav import load_nav_ego
 
 _DATE = re.compile(r"^(\d{4})(\d{2})(\d{2})_")
+_VEHICLE = re.compile(r"^\d{8}_\d{4}_([A-Za-z0-9]+(?:_\d{2})?)(?:_|$)")
 
 
 def clip_date(clip_dir: Path) -> Date:
@@ -28,6 +29,11 @@ def clip_date(clip_dir: Path) -> Date:
     if not m:
         raise ValueError(f"clip folder name must start with YYYYMMDD_: {Path(clip_dir).name}")
     return Date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def clip_vehicle(clip_id: str) -> str | None:
+    match = _VEHICLE.match(clip_id)
+    return match[1] if match else None
 
 
 def estimate_clip_ground_z(clip_dir, day: Date, n_frames: int = 10, sensor: str = "LIDAR_TOP") -> float:

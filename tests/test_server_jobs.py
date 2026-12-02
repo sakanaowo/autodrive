@@ -212,10 +212,12 @@ def test_list_raw_clips(root):
         {"clip_id": CLIP_ID}, {"clip_id": incomplete.name},
     ]
     assert client.get("/api/clips", params=[("check", "true"), ("clip", CLIP_ID)]).json() == [
-        {"clip_id": CLIP_ID, "missing": []},
+        {"clip_id": CLIP_ID, "missing": [], "date": "2026-03-03", "vehicle": "TEST",
+         "duration_s": 0.167, "camera_count": 8},
     ]
     assert client.get("/api/clips", params={"check": "true", "clip": incomplete.name}).json() == [
-        {"clip_id": incomplete.name, "missing": check_raw_clip(incomplete)},
+        {"clip_id": incomplete.name, "missing": check_raw_clip(incomplete), "date": "2026-03-03",
+         "vehicle": None, "duration_s": None, "camera_count": 0},
     ]
     assert client.get("/api/clips", params={"check": "true", "clip": "../outside_raw"}).json() == []
 
@@ -234,6 +236,14 @@ def test_check_raw_clip_few_cameras_and_no_calibration(tmp_path):
     import shutil
     shutil.rmtree(clip / "Calibration_params")
     assert "Calibration_params/" in check_raw_clip(clip)
+
+
+def test_list_raw_clip_without_front_frames(tmp_path):
+    clip = make_raw_clip(tmp_path / "raw", cams=("CAM_P_L", "CAM_P_R"), seconds=0.1)
+    (clip / "CAMERA" / "CAM_P_F.jpg").touch()
+    row, = TestClient(create_app(tmp_path)).get("/api/clips?check=true").json()
+    assert row["camera_count"] == 2 and row["duration_s"] is None
+    assert row["missing"] == check_raw_clip(clip)
 
 
 def test_check_raw_clip_calibration_without_period_for_date(tmp_path):
@@ -256,7 +266,8 @@ def test_add_clip_symlinks_and_never_copies(client, root, tmp_path):
     assert client.post("/api/clips", json={"path": str(renamed)}).status_code == 409
     assert renamed.name in [c["clip_id"] for c in client.get("/api/clips").json()]
     assert client.get("/api/clips", params={"check": "true", "clip": renamed.name}).json() == [
-        {"clip_id": renamed.name, "missing": []},
+        {"clip_id": renamed.name, "missing": [], "date": "2026-03-03", "vehicle": "VF6_01",
+         "duration_s": 0.067, "camera_count": 8},
     ]
 
 

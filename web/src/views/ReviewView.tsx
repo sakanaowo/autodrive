@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { putReview, type CocItem, type CocReview } from "../api";
-import { useCoc } from "../hooks";
 import { useT } from "../i18n";
-import { CocStatus, Decision, FrameStrip, KeyframeHeading, ScoreTable, Sentence } from "./CocView";
+import { Decision, FrameStrip, KeyframeBrowser, ScoreExplanations, ScoreTable, Sentence } from "./CocView";
+import { keyframeKey } from "./coc_data";
 import type { StepViewProps } from "./common";
 
 const REVIEWER_KEY = "tagdrive.reviewer";
@@ -18,13 +18,17 @@ function rememberReviewer(name: string) {
 
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; msg: string };
 
-function ReviewCard({ runId, item, onSaved }: { runId: string; item: CocItem; onSaved?: () => void }) {
+function ReviewCard({ runId, item, draft, onDraft, onSaving, onSaved }: {
+  runId: string; item: CocItem; draft?: CocReview; onDraft: (draft: CocReview) => void;
+  onSaving: (saving: boolean) => void; onSaved?: () => void;
+}) {
   const t = useT();
-  const [form, setForm] = useState<CocReview>(() => ({ ...item.review, reviewer: item.review.reviewer || savedReviewer() }));
+  const form = draft ?? { ...item.review, reviewer: item.review.reviewer || savedReviewer() };
   const [save, setSave] = useState<Save>({ kind: "idle" });
-  const set = (patch: Partial<CocReview>) => { setForm((form) => ({ ...form, ...patch })); setSave({ kind: "idle" }); };
+  const set = (patch: Partial<CocReview>) => { onDraft({ ...form, ...patch }); setSave({ kind: "idle" }); };
 
   const onSave = async () => {
+    onSaving(true);
     setSave({ kind: "saving" });
     try {
       await putReview(runId, item, form);
@@ -33,51 +37,59 @@ function ReviewCard({ runId, item, onSaved }: { runId: string; item: CocItem; on
       onSaved?.();
     } catch (error) {
       setSave({ kind: "error", msg: (error as Error).message });
+    } finally {
+      onSaving(false);
     }
   };
 
   return (
-    <div className="coccard review-card">
-      <KeyframeHeading item={item} />
-      <Sentence item={item} showCorrection={false} />
-      <FrameStrip runId={runId} item={item} w={240} />
+    <div className="view review-card">
+      <FrameStrip runId={runId} item={item} />
+      <section className="data-block">
+        <h3>{t("data.review.title")}</h3>
+        <Sentence item={item} />
+        <fieldset className="reviewform" disabled={save.kind === "saving"}>
+          <label>{t("panel.result")}
+            <select value={form.verdict ?? "pending"} onChange={(event) => {
+              const verdict = event.target.value;
+              set({ verdict: verdict === "pending" ? null : verdict as CocReview["verdict"] });
+            }}>
+              {VERDICTS.map((verdict) => <option key={verdict} value={verdict}>{t(`data.review.${verdict}`)}</option>)}
+            </select>
+          </label>
+          <label>{t("data.review.reviewer")}
+            <input value={form.reviewer ?? ""} onChange={(event) => set({ reviewer: event.target.value })} />
+          </label>
+          <label className="wide">{t("data.note")}
+            <textarea rows={2} value={form.note} onChange={(event) => set({ note: event.target.value })} />
+          </label>
+          <label className="wide">{t("data.review.correction")}
+            <textarea rows={2} value={form.corrected_coc} onChange={(event) => set({ corrected_coc: event.target.value })} />
+          </label>
+          <div className="wide saverow" aria-live="polite">
+            <button type="button" onClick={onSave}>{t("data.save")}</button>
+            {save.kind === "saving" && <span className="muted">{t("data.saving")}</span>}
+            {save.kind === "saved" && <span className="saved">{t("data.saved")}</span>}
+            {save.kind === "error" && <span className="error">{t("data.review.error", { error: save.msg })}</span>}
+          </div>
+        </fieldset>
+      </section>
       <Decision item={item} />
-      <details><summary>{t("data.coc_scores")}</summary><ScoreTable item={item} /></details>
-      <fieldset className="reviewform" disabled={save.kind === "saving"}>
-        <label>{t("panel.result")}
-          <select value={form.verdict ?? "pending"} onChange={(event) => {
-            const verdict = event.target.value;
-            set({ verdict: verdict === "pending" ? null : verdict as CocReview["verdict"] });
-          }}>
-            {VERDICTS.map((verdict) => <option key={verdict} value={verdict}>{t(`data.review.${verdict}`)}</option>)}
-          </select>
-        </label>
-        <label>{t("data.review.reviewer")}
-          <input value={form.reviewer ?? ""} onChange={(event) => set({ reviewer: event.target.value })} />
-        </label>
-        <label className="wide">{t("data.note")}
-          <textarea rows={2} value={form.note} onChange={(event) => set({ note: event.target.value })} />
-        </label>
-        <label className="wide">{t("data.review.correction")}
-          <textarea rows={2} value={form.corrected_coc} onChange={(event) => set({ corrected_coc: event.target.value })} />
-        </label>
-        <div className="wide saverow" aria-live="polite">
-          <button type="button" onClick={onSave}>{t("data.save")}</button>
-          {save.kind === "saving" && <span className="muted">{t("data.saving")}</span>}
-          {save.kind === "saved" && <span className="saved">{t("data.saved")}</span>}
-          {save.kind === "error" && <span className="error">{t("data.review.error", { error: save.msg })}</span>}
-        </div>
-      </fieldset>
+      <details className="data-disclosure"><summary>{t("data.coc_scores")}</summary>
+        <ScoreTable item={item} /><ScoreExplanations item={item} />
+      </details>
     </div>
   );
 }
 
 export default function ReviewView({ runId, revision, onSaved }: StepViewProps) {
-  const { data: items, error } = useCoc(runId, revision);
-  if (!items?.length) return <CocStatus error={error} loading={!items} />;
+  const [drafts, setDrafts] = useState<Record<string, CocReview>>({});
+  const [saving, setSaving] = useState(false);
   return (
-    <section className="view">
-      {items.map((item) => <ReviewCard key={`${item.clip_id}/${item.t_us}`} runId={runId} item={item} onSaved={onSaved} />)}
-    </section>
+    <KeyframeBrowser runId={runId} revision={revision} disabled={saving}>{(item) => {
+      const key = keyframeKey(item);
+      return <ReviewCard key={key} runId={runId} item={item} draft={drafts[key]} onSaving={setSaving} onSaved={onSaved}
+        onDraft={(draft) => setDrafts((current) => ({ ...current, [key]: draft }))} />;
+    }}</KeyframeBrowser>
   );
 }

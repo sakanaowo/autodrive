@@ -30,13 +30,12 @@ interface Props {
   onSelectClip?: (clip: string) => void;
   onDataSaved?: () => void;
   onClose?: () => void;
-  onNewRun: () => void;
   onJobStarted: (job: Job) => void;
 }
 
 export default function NodePanel({
   nodeId, runId, node, report, reportLoading, apiHasOutput, busy, activeJobId, dataRevision,
-  clips = [], clip, tab, onSelectTab, onSelectClip, onDataSaved, onClose, onNewRun, onJobStarted,
+  clips = [], clip, tab, onSelectTab, onSelectClip, onDataSaved, onClose, onJobStarted,
 }: Props) {
   const t = useT();
   const withTerms = useTermText();
@@ -94,11 +93,11 @@ export default function NodePanel({
     onDataSaved?.();
   }
 
-  const action = nodeId === "raw" ? "new_run" : phase ? "export_dataset"
+  const action = phase ? "export_dataset"
     : hasOutput || nodeId === "T3e" ? "rerun" : nodeId === "P2.4" ? "create_review" : "run";
-  const actionReason = nodeId === "raw" ? undefined : disabledReason
+  const actionReason = disabledReason
     ?? (phase && !report?.available ? t("data.export.no_samples") : undefined);
-  const handleAction = nodeId === "raw" ? onNewRun : phase ? () => setExportOpen(true) : requestRun;
+  const handleAction = phase ? () => setExportOpen(true) : requestRun;
 
   const panel = (apiAction?: ReactNode, apiDetails?: ReactNode) => (
     <TermContextProvider lane={node?.lane}>
@@ -115,8 +114,9 @@ export default function NodePanel({
             </div>
             <h2 id={titleId}>{withTerms(t(`node.${nodeId}.name`))}</h2>
           </div>
-          {runId && (apiAction ?? (
-            <button className="node-action" type="button" disabled={!!actionReason} title={actionReason} onClick={handleAction}>
+          {runId && nodeId !== "raw" && (apiAction ?? (
+            <button className={`node-action${nodeId === "P2.4" && selectedTab === "data" ? " node-action-secondary" : ""}`}
+              type="button" disabled={!!actionReason} title={actionReason} onClick={handleAction}>
               {t(`action.${action}`)}
             </button>
           ))}

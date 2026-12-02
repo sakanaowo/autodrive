@@ -70,8 +70,39 @@ def test_p1_2_graph_uses_phase1_loss_token_count():
 
 def test_panel_step_artifacts_match_pipeline_steps():
     path = Path(__file__).resolve().parents[1] / "web" / "src" / "panel" / "steps.json"
+    # Pipeline descriptions are used by the CLI. The panel refers to bilingual keys.
+    artifact_keys = {
+        "`raw/<clip>`: JPG 8 camera, NAV, calibration": "all_raw_cameras",
+        "egomotion của T1": "t1_egomotion",
+        "`raw/<clip>`: `CAM_P_F`, LiDAR, calibration": "cut_in_raw_inputs",
+        "weights YOLO11s": "yolo_weights",
+        "`tags.jsonl` của T3": "t3_tags",
+        "nhãn cut-in do người gán (`human_labels/`)": "human_cut_in_labels",
+        "`meta.json` của T1, mọi clip": "t1_clip_metadata",
+        "clip chuẩn T1, mọi clip": "t1_clips",
+        "`split.json` của T4 (mode full)": "t4_split",
+        "một mẫu của P1.1": "p11_sample",
+        "processor Qwen3-VL-8B (`data/hf`)": "vlm_processor",
+        "clip chuẩn T1": "t1_clips",
+        "meta-action T2": "t2_meta_actions",
+        "tag cut-in T3": "t3_cut_in_tags",
+        "keyframe P2.1": "p21_keyframes",
+        "16 ảnh `CAM_P_F` (2 Hz)": "front_camera_images",
+        "meta-action dạng chữ": "meta_action_text",
+        "prompt CoC có cấu trúc": "structured_coc_prompt",
+        "câu CoC của P2.2": "p22_traces",
+        "cùng bộ ảnh": "p22_images",
+        "câu CoC P2.2": "p22_traces",
+        "kết quả duyệt P2.4": "p24_review",
+        "pack/ (smoke)": "smoke_pack",
+    }
+
+    def panel_artifact(item):
+        return f"artifact.{artifact_keys[item]}" if item in artifact_keys else item.strip("`")
+
     assert json.loads(path.read_text(encoding="utf-8")) == {
-        step.id: {"inputs": list(step.inputs), "outputs": list(step.outputs)}
+        step.id: {"inputs": [panel_artifact(item) for item in step.inputs],
+                  "outputs": [panel_artifact(item) for item in step.outputs]}
         for step in STEPS if step.id not in TRAINING
     }
 

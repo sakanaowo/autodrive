@@ -41,7 +41,7 @@ function SampleDetailView({ runId, sample }: { runId: string; sample: SampleDeta
         <div className="framegrid">
           {cameras.map(({ cam, captionKey }) => (
             <div key={cam} className="framerow">
-              <div className="framecap">{t(captionKey)} <span className="mono muted">{cam}</span></div>
+              <div className="framecap">{t(captionKey)}</div>
               {sample.frames[cam].map((frame, index) => (
                 <figure key={index} className="plain">
                   <img loading="lazy" src={frameByIdxUrl(runId, sample.clip_id, cam, frame.idx, 240)}
@@ -102,48 +102,64 @@ function SamplesView({ runId, clip, phase }: StepViewProps & { phase: Phase }) {
     <section className="view">
       {phase === 2 && (
         <>
-          <div className="data-table-scroll">
-            <table className="grid">
-              <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("metric.P2.5.source")}</th><th>{t("data.sample_cot")}</th></tr></thead>
-              <tbody>
-                {list.items.map((item) => {
-                  const href = sampleHash(item.clip_id, item.t0_s);
-                  const sourceKey = `metric.P2.5.source.${item.cot_source}`;
-                  const source = t(sourceKey);
-                  return (
-                    <tr key={item.id} className={`clickable${item.id === selected?.id ? " active" : ""}`}
-                      onClick={(event) => { if (!(event.target instanceof HTMLAnchorElement)) window.location.hash = href; }}>
-                      <td className="mono" title={item.clip_id}>{clipLabel(item.clip_id)}</td>
-                      <td className="mono"><a href={href} aria-current={item.id === selected?.id || undefined}>{format(item.t0_s, "s")}</a></td>
-                      <td>{source === sourceKey ? item.cot_source ?? "—" : source}</td>
-                      <td>{item.cot}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {!!list.skipped?.length && (
+          {selected && <label className="data-clip">
+            {t("data.sample")}
+            <select value={selected.id} title={selected.clip_id} onChange={(event) => {
+              const sample = list.items.find((item) => item.id === event.target.value);
+              if (sample) window.location.hash = sampleHash(sample.clip_id, sample.t0_s);
+            }}>
+              {list.items.map((sample) => <option value={sample.id} key={sample.id} title={sample.clip_id}>
+                {t("data.time_clip", { time: format(sample.t0_s, "s"), clip: clipLabel(sample.clip_id) })}
+              </option>)}
+            </select>
+          </label>}
+          <details className="data-disclosure">
+            <summary>{t("data.sample_list")}</summary>
             <div className="data-table-scroll">
               <table className="grid">
-                <caption>{t("data.sample_skipped")}</caption>
-                <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("data.reason")}</th><th>{t("data.coc_sentence")}</th></tr></thead>
+                <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("metric.P2.5.source")}</th><th>{t("data.sample_cot")}</th></tr></thead>
                 <tbody>
-                  {list.skipped.map((sample, index) => {
-                    const key = `metric.P2.5.skipped.${sample.reason}`;
-                    const reason = t(key);
+                  {list.items.map((item) => {
+                    const href = sampleHash(item.clip_id, item.t0_s);
+                    const sourceKey = `metric.P2.5.source.${item.cot_source}`;
+                    const source = t(sourceKey);
                     return (
-                      <tr key={index}>
-                        <td className="mono" title={sample.clip_id}>{clipLabel(sample.clip_id)}</td>
-                        <td className="mono">{format(sample.t0_s, "s")}</td>
-                        <td>{reason === key ? sample.reason : reason}</td>
-                        <td>{sample.vlm_cot}</td>
+                      <tr key={item.id} className={`clickable${item.id === selected?.id ? " active" : ""}`}
+                        onClick={(event) => { if (!(event.target instanceof HTMLAnchorElement)) window.location.hash = href; }}>
+                        <td className="mono" title={item.clip_id}>{clipLabel(item.clip_id)}</td>
+                        <td className="mono"><a href={href} aria-current={item.id === selected?.id || undefined}>{format(item.t0_s, "s")}</a></td>
+                        <td>{source === sourceKey ? item.cot_source ?? "—" : source}</td>
+                        <td>{item.cot}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
+          </details>
+          {!!list.skipped?.length && (
+            <details className="data-disclosure">
+              <summary>{t("data.sample_skipped")}</summary>
+              <div className="data-table-scroll">
+                <table className="grid">
+                  <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("data.reason")}</th><th>{t("data.coc_sentence")}</th></tr></thead>
+                  <tbody>
+                    {list.skipped.map((sample, index) => {
+                      const key = `metric.P2.5.skipped.${sample.reason}`;
+                      const reason = t(key);
+                      return (
+                        <tr key={index}>
+                          <td className="mono" title={sample.clip_id}>{clipLabel(sample.clip_id)}</td>
+                          <td className="mono">{format(sample.t0_s, "s")}</td>
+                          <td>{reason === key ? sample.reason : reason}</td>
+                          <td>{sample.vlm_cot}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           )}
         </>
       )}

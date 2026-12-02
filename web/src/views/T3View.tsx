@@ -27,54 +27,66 @@ export default function T3View({ runId, clip, files }: StepViewProps) {
   return (
     <section className="view">
       <div className={lateral ? "media-pair" : "data-video"}>
-        {video ? (
-          <figure className="data-media">
-            <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
-            <MediaCaption items={[
-              { label: t("data.t3_video_legend"), color: "#f00" },
-              { label: t("data.t3_track_legend"), color: "#fff" },
-              { label: t("data.t3_lane_legend"), color: "#00b600" },
-            ]} />
-          </figure>
-        ) : <p className="muted">{t("data.t3_no_video", { file: "annotated.mp4" })}</p>}
+        <section className="data-block">
+          <h3>{t("data.front_video")}</h3>
+          {video ? (
+            <figure className="data-media">
+              <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
+              <MediaCaption items={[
+                { label: t("data.t3_video_legend"), color: "#f00" },
+                { label: t("data.t3_track_legend"), color: "#fff" },
+                { label: t("data.t3_lane_legend"), color: "#00b600" },
+              ]} />
+            </figure>
+          ) : <p className="muted">{t("data.no_video")}</p>}
+        </section>
         {lateral && (
-          <figure className="plain">
-            <img src={fileUrl(runId, lateral.path)} alt={t("data.lateral_chart")} />
-            <MediaCaption items={[
-              { label: t("data.lateral_cut_in"), color: "#f00" },
-              { label: t("data.lateral_lane"), color: "#dff0df" },
-              { label: t("data.lateral_others") },
-            ]} />
-          </figure>
+          <section className="data-block">
+            <h3>{t("data.lateral_distance")}</h3>
+            <figure className="plain">
+              <img src={fileUrl(runId, lateral.path)} alt={t("data.lateral_chart")} />
+              <MediaCaption items={[
+                { label: t("data.lateral_cut_in"), color: "#f00" },
+                { label: t("data.lateral_lane"), color: "#dff0df" },
+                { label: t("data.lateral_others") },
+              ]} />
+            </figure>
+          </section>
         )}
       </div>
-      <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
-        lanes={[lanes.metaLong(tl), lanes.metaLat(tl), lanes.cutIn(tl)]} />
+      <section className="data-block">
+        <h3>{t("data.cut_in_timeline")}</h3>
+        <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
+          lanes={[lanes.metaLong(tl), lanes.metaLat(tl), lanes.cutIn(tl)]} />
+      </section>
 
       {tags.length > 0 && (
-        <div className="data-table-scroll">
-          <table className="grid">
-            <thead>
-              <tr>{["track", "side", "start", "enter", "end", "ttc", "confidence"].map((key) => <th key={key}>{t(`data.${key}`)}</th>)}</tr>
-            </thead>
-            <tbody>
-              {tags.map((tag, index) => (
-                <tr key={index} className="clickable" onClick={() => setCursor(tag.start_s)}>
-                  <td>#{tag.attributes?.track_id ?? "?"} {tag.attributes?.cls ?? ""}</td>
-                  <td>{tag.attributes?.side ? t(`data.side.${tag.attributes.side}`) : "—"}</td>
-                  <td>
-                    {format(tag.start_s, "s")}
-                    {tag.attributes?.start_observed === false && <span className="muted"> ({t("data.start_unobserved")})</span>}
-                  </td>
-                  <td>{format(tag.attributes?.enter_s, "s")}</td>
-                  <td>{format(tag.end_s, "s")}</td>
-                  <td>{format(tag.attributes?.min_ttc_s, "s")}</td>
-                  <td>{format(tag.confidence)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <section className="data-block">
+          <h3>{t("data.cut_in_events")}</h3>
+          <div className="data-table-scroll">
+            <table className="grid">
+              <thead>
+                <tr>{["track", "side", "start", "enter", "end", "ttc", "confidence"].map((key) => <th key={key}>{t(`data.${key}`)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {tags.map((tag, index) => (
+                  <tr key={index} className="clickable" onClick={() => setCursor(tag.start_s)}>
+                    <td>#{tag.attributes?.track_id ?? "?"} {tag.attributes?.cls ?? ""}</td>
+                    <td>{tag.attributes?.side ? t(`data.side.${tag.attributes.side}`) : "—"}</td>
+                    <td>
+                      {format(tag.start_s, "s")}
+                      {tag.attributes?.start_observed === false && <span className="muted"> ({t("data.start_unobserved")})</span>}
+                    </td>
+                    <td>{format(tag.attributes?.enter_s, "s")}</td>
+                    <td>{format(tag.end_s, "s")}</td>
+                    <td>{format(tag.attributes?.min_ttc_s, "s")}</td>
+                    <td>{format(tag.confidence)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </section>
   );

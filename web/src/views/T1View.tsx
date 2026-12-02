@@ -8,66 +8,92 @@ import { findFile, useClipView, useDataFormatting, ViewStatus, type StepViewProp
 
 interface Checks {
   samples?: { t0_s: number; ok: boolean }[];
-  calib?: { camera: string; times: { t_s: number; lidar_dt_ms: number; points_in_image: number }[] };
+  calib?: { camera: string; times: { t_s: number; lidar_dt_ms: number; points_in_image: number }[] } | string;
 }
 interface Quality { intervals?: { kind: string; camera?: string; start_us: number; end_us: number }[] }
+
+const QUALITY_LANES = [
+  { key: "nav_poor", tone: 6 },
+  { key: "speed_mismatch", tone: 3 },
+  { key: "camera_gap", tone: 2 },
+];
 
 export default function T1View({ runId, clip, files }: StepViewProps) {
   const t = useT();
   const format = useDataFormatting();
   const { tl, error, cursor, setCursor } = useClipView(runId, clip);
   const checks = useRunJson<Checks>(runId, findFile(files, /\/checks\/checks\.json$/)?.path ?? null).data;
-  const quality = useRunJson<Quality>(runId, findFile(files, /\/quality\.json$/)?.path ?? null).data;
+  const quality = useRunJson<Quality>(runId, findFile(files, /\/quality\.json$/)?.path ?? null);
   const calibs = files.flatMap((file) => {
     const match = /\/checks\/calib_([\d.]+)s\.jpg$/.exec(file.path);
     return match ? [{ path: file.path, time: Number(match[1]) }] : [];
   }).sort((a, b) => a.time - b.time);
   const projection = calibs.reduce<(typeof calibs)[number] | undefined>((best, item) =>
     !best || Math.abs(item.time - cursor) < Math.abs(best.time - cursor) ? item : best, undefined);
-  const facts = projection && checks?.calib?.times.find((item) => Math.abs(item.t_s - projection.time) < 0.05);
-  const caption = t("data.lidar", { camera: checks?.calib?.camera ?? "CAM_P_F" });
+  const calib = typeof checks?.calib === "object" ? checks.calib : undefined;
+  const facts = projection && calib?.times.find((item) => Math.abs(item.t_s - projection.time) < 0.05);
+  const caption = t("data.lidar", { camera: t(`data.camera.${calib?.camera.replace(/^CAM_P_/, "") ?? "F"}`) });
 
   if (!tl) return <ViewStatus error={error} />;
-  const gaps = (quality?.intervals ?? []).map((interval) => ({
-    start_s: interval.start_us / 1e6,
-    end_s: interval.end_us / 1e6,
-    label: [t(`data.quality.${interval.kind}`), interval.camera].filter(Boolean).join(" "),
+  const intervals = quality.data?.intervals ?? [];
+  const lanes = QUALITY_LANES.map(({ key, tone }) => ({
+    key, tone, title: t(`data.quality.${key}`),
+    segments: intervals.filter((interval) => interval.kind === key).map((interval) => {
+      const title = t(`data.quality.${key}`);
+      return {
+        start_s: interval.start_us / 1e6,
+        end_s: interval.end_us / 1e6,
+        label: interval.camera ? `${title} · ${t(`data.camera.${interval.camera.replace(/^CAM_P_/, "")}`)}` : title,
+      };
+    }),
   }));
 
   return (
     <section className="view">
-      <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
-        lanes={[{ key: "quality", title: t("data.quality"), tone: 5, segments: gaps }]} />
-      <CameraGrid runId={runId} clip={clip} cameras={tl.cameras} tS={cursor} />
+      <section className="data-block">
+        <h3>{t("data.quality_over_time")}</h3>
+        <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={lanes} />
+        {!quality.data && <p className="muted">{t("data.quality_unavailable")}</p>}
+        {!!checks?.samples?.length && (
+          <div className="sample-check-times" role="group" aria-label={t("data.sample_check_times")}>
+            <span className="muted">{t("data.sample_check_times")}</span>
+            {checks.samples.map((sample) => (
+              <button key={sample.t0_s} type="button" className={`chip ${sample.ok ? "chip-ok" : "chip-err"}`}
+                aria-pressed={Math.abs(cursor - sample.t0_s) < 0.01}
+                onClick={() => setCursor(sample.t0_s)}>
+                {format(sample.t0_s, "s")} · {t(sample.ok ? "panel.passed" : "panel.failed")}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
-      {!!checks?.samples?.length && (
-        <div className="calibration-times">
-          {checks.samples.map((sample) => (
-            <button key={sample.t0_s} type="button" className={`chip ${sample.ok ? "chip-ok" : "chip-err"}`}
-              onClick={() => setCursor(sample.t0_s)}>
-              t0 {format(sample.t0_s, "s")} · {t(sample.ok ? "panel.passed" : "panel.failed")}
-            </button>
-          ))}
-        </div>
-      )}
+      <section className="data-block">
+        <h3>{t("data.camera_images", { count: tl.cameras.length })}</h3>
+        <CameraGrid runId={runId} clip={clip} cameras={tl.cameras} tS={cursor} />
+      </section>
 
-      {projection && (
-        <>
+      <section className="data-block">
+        <h3>{t("data.calibration_check")}</h3>
+        {projection ? <>
           <label className="data-clip">
-            {t("data.calibration_frame")}
+            {t("data.calibration_time")}
             <select value={projection.time} onChange={(event) => setCursor(Number(event.target.value))}>
               {calibs.map((item) => <option key={item.path} value={item.time}>{format(item.time, "s")}</option>)}
             </select>
           </label>
           <figure className="plain calibration-image">
             <img src={fileUrl(runId, projection.path)} loading="lazy" alt={caption} />
-            <MediaCaption items={[{ label: t("data.lidar_legend") }]} />
+            <MediaCaption items={[
+              { label: t("data.lidar_depth"), mark: "gradient" },
+              { label: t("data.lidar_lane"), color: "#00b600" },
+            ]} />
           </figure>
           {facts && <p className="muted">
             {t("data.lidar_offset", { offset: format(facts.lidar_dt_ms, "ms") })} · {t("data.lidar_points", { count: format(facts.points_in_image, "count") })}
           </p>}
-        </>
-      )}
+        </> : <ViewStatus noResult />}
+      </section>
     </section>
   );
 }

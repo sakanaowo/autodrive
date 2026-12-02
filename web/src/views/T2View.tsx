@@ -62,11 +62,17 @@ export default function T2View({ runId, clip }: StepViewProps) {
   if (!tl) return <ViewStatus error={error} />;
   return (
     <section className="view">
-      <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={[lanes.metaLong(tl), lanes.metaLat(tl)]} />
-      <EgoPlot t={tl.ego.t_s} durationS={tl.duration_s} cursorS={cursor} series={[
-        { title: t("data.speed"), unit: "mps", values: tl.ego.speed_mps, tone: 1 },
-        { title: t("data.yaw"), unit: "deg", values: tl.ego.yaw_deg, tone: 2 },
-      ]} />
+      <section className="data-block">
+        <h3>{t("data.meta_action_timeline")}</h3>
+        <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={[lanes.metaLong(tl), lanes.metaLat(tl)]} />
+      </section>
+      <section className="data-block">
+        <h3>{t("data.ego_motion")}</h3>
+        <EgoPlot t={tl.ego.t_s} durationS={tl.duration_s} cursorS={cursor} series={[
+          { title: t("data.speed"), unit: "mps", values: tl.ego.speed_mps, tone: 1 },
+          { title: t("data.yaw"), unit: "deg", values: tl.ego.yaw_deg, tone: 2 },
+        ]} />
+      </section>
     </section>
   );
 }

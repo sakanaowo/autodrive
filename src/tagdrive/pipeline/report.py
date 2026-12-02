@@ -16,7 +16,7 @@ from statistics import fmean
 from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
 from tagdrive.coc.review import MATCH_US, labels_of, load_review
-from tagdrive.data.loaders.image_folder import clip_date
+from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
 from tagdrive.prep.split import SPLITS
 from tagdrive.train.constants import PHASE1_LOSS_TOKENS
 from tagdrive.train.export import preview_pack, read_samples
@@ -60,7 +60,6 @@ _LONG = "ego.long."
 _LAT = "ego.lat."
 _US_PER_S = 1_000_000
 _NS_PER_S = 1_000_000_000
-_CLIP_VEHICLE = re.compile(r"^\d{8}_\d{4}_([A-Za-z0-9]+(?:_\d{2})?)(?:_|$)")
 _TOKEN_FIELDS = ("total_tokens", "image_tokens", "loss_tokens")
 _TOKEN_HEADER = re.compile(r"(\d+) token, (\d+) vị trí tính loss")
 _IMAGE_TOKEN_ROW = re.compile(r"^\s*\d+\s*-\s*\d+\s+(\d+)\s+image(?:\s|$)")
@@ -118,9 +117,7 @@ def _raw_clip_details(run: Run, clip: str) -> tuple[dt.date | None, str | None]:
         if isinstance(name, str) and name.strip():
             vehicle = name.strip()
 
-    if vehicle is None and (match := _CLIP_VEHICLE.match(clip)):
-        vehicle = match[1]
-    return day, vehicle
+    return day, vehicle or clip_vehicle(clip)
 
 
 def _report_raw(run: Run, clips: list[str]) -> StepReport:

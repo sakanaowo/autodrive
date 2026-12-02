@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from tagdrive.data.calib import load_calibration_period
-from tagdrive.data.loaders.image_folder import clip_date
+from tagdrive.data.frames import stamped_images
+from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
 
 NUM_CAMERAS = 8
 
@@ -21,10 +22,17 @@ def check_raw_clip(path: str | Path) -> list[str]:
     Needs the 8 `CAMERA/CAM_P_*` folders, a NAV csv under `OTHERS`, and calibration files whose extrinsics period
     covers the date in the folder name (the calibration is shared per vehicle and split by date)."""
     path = Path(path)
+    return _raw_clip_issues(path, _camera_count(path))
+
+
+def _camera_count(path: Path) -> int:
+    return sum(p.is_dir() for p in (path / "CAMERA").glob("CAM_P_*"))
+
+
+def _raw_clip_issues(path: Path, camera_count: int) -> list[str]:
     missing: list[str] = []
-    cams = [p for p in (path / "CAMERA").glob("CAM_P_*") if p.is_dir()] if (path / "CAMERA").is_dir() else []
-    if len(cams) < NUM_CAMERAS:
-        missing.append(f"CAMERA/CAM_P_* (có {len(cams)}/{NUM_CAMERAS} camera)")
+    if camera_count < NUM_CAMERAS:
+        missing.append(f"CAMERA/CAM_P_* (có {camera_count}/{NUM_CAMERAS} camera)")
     others = path / "OTHERS"
     if not others.is_dir() or not any("NAV" in p.relative_to(others).as_posix() for p in others.rglob("*.csv")):
         missing.append("OTHERS/*NAV*.csv")
@@ -37,6 +45,26 @@ def check_raw_clip(path: str | Path) -> list[str]:
     except (FileNotFoundError, ValueError, KeyError) as e:
         missing.append(f"Calibration_params: {e}")
     return missing
+
+
+def _checked_clip(path: Path) -> dict:
+    try:
+        date = clip_date(path).isoformat()
+    except ValueError:
+        date = None
+    try:
+        frames = stamped_images(path / "CAMERA" / "CAM_P_F")
+        duration = round((frames[-1][0] - frames[0][0]) / 1e9, 3)
+    except OSError:
+        duration = None
+    camera_count = _camera_count(path)
+    return {
+        "date": date,
+        "vehicle": clip_vehicle(path.name),
+        "duration_s": duration,
+        "camera_count": camera_count,
+        "missing": _raw_clip_issues(path, camera_count),
+    }
 
 
 def raw_clips(data_root: Path) -> list[str]:
@@ -58,7 +86,7 @@ def list_clips(request: Request, check: bool = False, clip: list[str] | None = Q
             continue
         row = {"clip_id": clip_id}
         if check:
-            row["missing"] = check_raw_clip(root / "raw" / clip_id)
+            row.update(_checked_clip(root / "raw" / clip_id))
         rows.append(row)
     return rows
 

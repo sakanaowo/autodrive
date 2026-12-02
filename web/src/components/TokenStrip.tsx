@@ -1,8 +1,8 @@
 import { useT } from "../i18n";
 import { useReportFormatting } from "../panel/reportFormatting";
-import { MediaCaption } from "./ColorLegend";
+import { MediaCaption, type LegendItem } from "./ColorLegend";
 
-interface Props {
+interface CellProps {
   title: string;
   tokens: number[];
   /** Number of bins: the cell color runs over 0..bins-1. */
@@ -14,10 +14,38 @@ interface Props {
   stepName: string;
 }
 
+type Segment = LegendItem & { count: number };
+interface ProportionProps { title: string; segments: Segment[]; total: number }
+
 const color = (v: number, bins: number) => `hsl(${Math.round(240 - 240 * (v / (bins - 1)))} 65% 52%)`;
 
+function ProportionStrip({ title, segments, total }: ProportionProps) {
+  const t = useT();
+  const { formatValue } = useReportFormatting();
+  const countLabel = ({ label, count }: Segment) =>
+    t("data.token_category_count", { label, count: formatValue(count, "count") });
+  return (
+    <figure className="tokenstrip data-media">
+      <h3>{title}</h3>
+      <div className="segbar" aria-hidden="true">
+        {segments.filter(({ count }) => count > 0).map((segment) => (
+          <span key={segment.label} style={{ flexGrow: segment.count, background: segment.color }}
+            title={countLabel(segment)} />
+        ))}
+      </div>
+      <MediaCaption items={segments.map((segment) => ({ ...segment, label: countLabel(segment) }))}>
+        <strong>{t("data.token_category_count", { label: t("data.tokens_total"), count: formatValue(total, "count") })}</strong>
+      </MediaCaption>
+    </figure>
+  );
+}
+
+export default function TokenStrip(props: CellProps | ProportionProps) {
+  return "segments" in props ? <ProportionStrip {...props} /> : <TokenCells {...props} />;
+}
+
 /** One cell per token, colored by its bin; hovering shows the index and the value. */
-export default function TokenStrip({ title, tokens, bins, group, names, stepName }: Props) {
+function TokenCells({ title, tokens, bins, group, names, stepName }: CellProps) {
   const t = useT();
   const { formatValue } = useReportFormatting();
   const count = (value: number) => formatValue(value, "count");

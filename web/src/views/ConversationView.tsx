@@ -1,142 +1,128 @@
+import { useState } from "react";
 import { fileUrl } from "../api";
+import CameraGrid from "../components/CameraGrid";
 import { LegendItems, MediaCaption } from "../components/ColorLegend";
-import { useRunText } from "../hooks";
+import TokenStrip from "../components/TokenStrip";
+import { useRunText, useSample } from "../hooks";
 import { useT } from "../i18n";
-import { findFile, useDataFormatting, type StepViewProps } from "./common";
-
-type Kind = "text" | "image" | "past" | "future";
-interface Row { from: number; to: number; count: number; kind: Kind; loss: boolean; content: string }
-
-const KINDS: Record<string, Kind> = { text: "text", image: "image", "past trajectory": "past", "future trajectory": "future" };
-const TONES: Record<Kind, string> = { text: "var(--tone-0)", image: "var(--tone-1)", past: "var(--tone-2)", future: "var(--tone-3)" };
-// The legacy artifact uses a localized loss marker, so keep accepting it on disk.
-const ROW = /^\s*(\d+)-(\d+)\s+(\d+)\s+(text|image|past trajectory|future trajectory)\s+(c\u00f3(?=\s|$))?\s*(.*)$/;
-
-function parseTokens(text: string) {
-  const lines = text.split("\n");
-  const rows: Row[] = [];
-  let last = -1;
-  lines.forEach((line, index) => {
-    const match = ROW.exec(line);
-    if (!match) return;
-    rows.push({
-      from: Number(match[1]), to: Number(match[2]), count: Number(match[3]),
-      kind: KINDS[match[4]], loss: Boolean(match[5]), content: match[6],
-    });
-    last = index;
-  });
-  return { rows, rest: last < 0 ? "" : lines.slice(last + 1).filter((line) => !line.startsWith("#")).join("\n").trim() };
-}
+import { useDataFormatting, ViewStatus, type StepViewProps } from "./common";
+import { inspectionSamples, parseConversation, parseTokens, tokenCounts } from "./conversation_data";
 
 const ROLE_COLORS = { system: "var(--tone-0)", user: "var(--tone-1)", assistant: "var(--tone-4)" };
+type InspectionSample = ReturnType<typeof inspectionSamples>[number];
 
-function lineClass(line: string) {
-  if (/^\s+image:/.test(line)) return "conv-image";
-  if (/traj_(history|future)/.test(line)) return "conv-traj";
-  if (line.startsWith("#")) return "muted";
-  return "";
+function ModelInput({ runId, output, clipId, conversation, loaded }: {
+  runId: string; output: InspectionSample; clipId: string | null;
+  conversation?: ReturnType<typeof parseConversation>; loaded: boolean;
+}) {
+  const t = useT();
+  const { data: sample, error } = useSample(runId, 1, conversation?.sampleId ?? null);
+  const inputCameras = Object.keys(conversation?.images ?? {});
+  const cameras = sample && inputCameras.length
+    ? inputCameras.filter((camera) => sample.cameras.includes(camera))
+    : sample?.cameras ?? [];
+  const waiting = !loaded || !!(clipId && !sample && !error);
+
+  return (
+    <section className="data-block">
+      <h3>{t("data.input_images")}</h3>
+      {sample && cameras.length > 0
+        ? <CameraGrid runId={runId} clip={sample.clip_id} cameras={cameras} frames={sample.frames} />
+        : waiting ? <ViewStatus />
+          : output.input ? <figure className="plain inspection-image">
+            <img src={fileUrl(runId, output.input)} alt={t("data.input_images")} />
+            <MediaCaption items={[{ label: t("data.camera_color") }]} />
+          </figure> : <ViewStatus noResult />}
+    </section>
+  );
 }
 
 export default function ConversationView({ runId, files }: StepViewProps) {
   const t = useT();
   const format = useDataFormatting();
-  const count = (value: number) => format(value, "count");
-  const conv = findFile(files, /_conversation\.txt$/);
-  const tok = findFile(files, /_tokens\.txt$/);
-  const input = findFile(files, /_input\.png$/);
-  const answer = findFile(files, /_answer\.png$/);
-  const convText = useRunText(runId, conv?.path ?? null);
-  const tokText = useRunText(runId, tok?.path ?? null);
-  const parsed = tokText.data && parseTokens(tokText.data);
-  const rows = parsed ? parsed.rows : [];
-  const total = rows.reduce((sum, row) => sum + row.count, 0);
-  const lossCount = rows.reduce((sum, row) => sum + (row.loss ? row.count : 0), 0);
+  const [selectedStem, setSelectedStem] = useState("");
+  const samples = inspectionSamples(files.map(({ path }) => path));
+  const selected = samples.find(({ stem }) => stem === selectedStem) ?? samples[0];
+  const convText = useRunText(runId, selected?.conversation ?? null);
+  const tokText = useRunText(runId, selected?.tokens ?? null);
+  const conversation = convText.data === null ? undefined : parseConversation(convText.data);
+  const parsed = tokText.data === null ? undefined : parseTokens(tokText.data);
+  const counts = tokenCounts(parsed?.rows ?? []);
+  const clipId = conversation?.sampleId?.split("/")[0] ?? null;
+  const cameraFrames = Object.values(conversation?.images ?? {});
+  const cameraCount = cameraFrames.length;
+  const framesPerCamera = cameraFrames[0] ?? 0;
+  const imageLabel = cameraCount > 0 && cameraFrames.every((count) => count === framesPerCamera)
+    ? t("data.input_image_count", { cameras: cameraCount, frames: framesPerCamera }) : t("data.input_images");
 
-  if (!conv && !tok && !input && !answer) return <p className="muted">{t("panel.no_result")}</p>;
+  if (!selected) return <ViewStatus noResult />;
 
   return (
     <section className="view">
-      {conv && (
-        <div>
-          <h3>{t("data.conversation")}</h3>
-          {convText.error && <p className="error">{t("data.conversation_read_error", { error: convText.error })}</p>}
-          {convText.data && (
-            <>
-              <pre className="textfile conv">
-                {convText.data.split("\n").map((line, index) => {
-                  const role = /^\[(system|user|assistant)\]/.exec(line)?.[1];
-                  return role
-                    ? <span key={index} className={`conv-role conv-role-${role}`}>{t(`data.role.${role}`)}{line.slice(role.length + 2)}</span>
-                    : <span key={index} className={lineClass(line)}>{line || " "}</span>;
-                })}
-              </pre>
-              <div className="color-legend"><LegendItems items={[
-                ...Object.entries(ROLE_COLORS).map(([role, color]) => ({ label: t(`data.role.${role}`), color })),
-                { label: t("data.conversation_image"), color: "var(--tone-2)" },
-                { label: t("data.conversation_trajectory"), color: "var(--tone-3)" },
-              ]} /></div>
-            </>
+      <label className="data-clip">
+        {t("data.sample")}
+        <select title={clipId ?? undefined} value={selected.stem} onChange={(event) => setSelectedStem(event.target.value)}>
+          {samples.map(({ stem, clipLabel, time }, index) => (
+            <option key={stem} value={stem} title={stem === selected.stem ? clipId ?? undefined : undefined}>
+              {clipLabel && time !== undefined ? t("data.time_clip", { time: format(time, "s"), clip: clipLabel })
+                : t("data.sample_number", { number: index + 1 })}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="inspection-content">
+        <ModelInput key={selected.stem} runId={runId} output={selected} clipId={clipId} conversation={conversation}
+          loaded={!selected.conversation || !!conversation || !!convText.error} />
+
+        <div className="inspection-details">
+          {selected.conversation && (
+            <section className="data-block">
+              <h3>{t("data.conversation")}</h3>
+              {convText.error ? <p className="error">{t("data.conversation_read_error", { error: convText.error })}</p>
+                : !conversation ? <ViewStatus />
+                  : !conversation.messages.length ? <ViewStatus noResult /> : (
+                    <>
+                      <div className="model-dialogue">
+                        {conversation.messages.map(({ role, parts }, index) => (
+                          <article className={`model-turn model-turn-${role}`} key={index}>
+                            <strong>{t(`data.role.${role}`)}</strong>
+                            <div className="model-turn-content">
+                              {parts.map((part, partIndex) => part.kind === "text"
+                                ? <p key={partIndex}>{part.text}</p>
+                                : <span key={partIndex} className={`model-chip model-chip-${part.kind}`}>
+                                  {part.kind === "image" ? imageLabel
+                                    : parsed?.rows.length ? t(`data.dialogue_${part.kind}`, { count: format(counts[part.kind], "count") })
+                                      : t(`data.token_kind.${part.kind}`)}
+                                </span>)}
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                      <div className="color-legend"><LegendItems items={Object.entries(ROLE_COLORS).map(
+                        ([role, color]) => ({ label: t(`data.role.${role}`), color }),
+                      )} /></div>
+                    </>
+                  )}
+            </section>
+          )}
+
+          {selected.tokens && (
+            <section className="data-block">
+              {parsed?.rows.length ? <TokenStrip title={t("data.tokens")} total={counts.total} segments={[
+                { label: t("data.token_kind.image"), count: counts.image, color: "var(--tone-1)" },
+                { label: t("data.token_kind.text"), count: counts.text, color: "var(--tone-0)" },
+                { label: t("data.token_kind.past"), count: counts.past, color: "var(--tone-2)" },
+                { label: t("data.token_loss_span"), count: counts.loss, color: "var(--tone-3)" },
+              ]} /> : <>
+                <h3>{t("data.tokens")}</h3>
+                {tokText.error ? <p className="error">{t("data.token_read_error", { error: tokText.error })}</p>
+                  : <ViewStatus noResult={!!parsed} />}
+              </>}
+            </section>
           )}
         </div>
-      )}
-
-      {tokText.error && <p className="error">{t("data.token_read_error", { error: tokText.error })}</p>}
-      {parsed && (
-        <>
-          <figure className="data-media">
-            <div className="segbar" role="img" aria-label={t("data.token_sequence")}>
-              {rows.map((row) => (
-                <span key={row.from} className={`seg seg-${row.kind}${row.loss ? " seg-loss" : ""}`} style={{ flexGrow: row.count }}
-                  title={t("data.token_segment", {
-                    from: count(row.from), to: count(row.to), kind: t(`data.token_kind.${row.kind}`), count: count(row.count),
-                  }) + (row.loss ? ` · ${t("data.token_loss")}` : "")} />
-              ))}
-            </div>
-            <MediaCaption items={[
-              ...Object.entries(TONES).map(([kind, color]) => ({ label: t(`data.token_kind.${kind}`), color })),
-              { label: t("data.token_loss_count", { count: count(lossCount), total: count(total) }), color: "var(--text)", mark: "outline" },
-            ]} />
-          </figure>
-          <div className="data-table-scroll">
-            <table className="grid segtable">
-              <thead><tr>
-                {["position", "count", "type", "loss", "content"].map((key) => <th key={key}>{t(`data.token_${key}`)}</th>)}
-              </tr></thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.from} className={`row-${row.kind}${row.loss ? " row-loss" : ""}`}>
-                    <td className="mono">{count(row.from)}–{count(row.to)}</td>
-                    <td className="mono">{count(row.count)}</td>
-                    <td>{t(`data.token_kind.${row.kind}`)}</td>
-                    <td>{row.loss ? t("data.yes") : ""}</td>
-                    <td className="mono clip" title={row.content}>{row.content}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {parsed.rest && <pre className="textfile">{parsed.rest}</pre>}
-        </>
-      )}
-
-      {(input || answer) && (
-        <div className="media-pair">
-          {input && <figure className="plain">
-            <h3>{t("data.model_input")}</h3>
-            <img src={fileUrl(runId, input.path)} alt={t("data.model_input")} />
-            <MediaCaption items={[{ label: t("data.camera_color") }]} />
-          </figure>}
-          {answer && <figure className="plain">
-            <h3>{t("data.model_answer")}</h3>
-            <img src={fileUrl(runId, answer.path)} alt={t("data.model_answer")} />
-            <MediaCaption items={[
-              { label: t("data.sample_past"), color: "#1f77b4" },
-              { label: t("data.trajectory_future"), color: "#ff7f0e" },
-              { label: t("data.trajectory_decoded"), color: "#2ca02c", mark: "dashed" },
-            ]} />
-          </figure>}
-        </div>
-      )}
+      </div>
     </section>
   );
 }

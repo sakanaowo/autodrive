@@ -1,46 +1,71 @@
+import { useState, type ReactNode } from "react";
 import { clipLabel, frameByIdxUrl, type CocItem } from "../api";
 import { MediaCaption } from "../components/ColorLegend";
 import { useCoc } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, type StepViewProps } from "./common";
+import { cocValueKey, keyframeKey } from "./coc_data";
 
 const FRONT = "CAM_P_F";
 const STAGES = ["stage1", "stage2", "stage3"] as const;
 
-export function FrameStrip({ runId, item, w = 320 }: { runId: string; item: CocItem; w?: number }) {
+export function KeyframeBrowser({ runId, revision, disabled, children }: {
+  runId: string; revision?: number; disabled?: boolean; children: (item: CocItem) => ReactNode;
+}) {
   const t = useT();
   const format = useDataFormatting();
-  const camera = t("data.camera.F");
-  if (!item.frames.length) return <p className="muted">{t("data.frames_unavailable")}</p>;
+  const { data: items, error } = useCoc(runId, revision);
+  const [key, setKey] = useState("");
+  if (!items?.length) {
+    return error ? <p className="error">{t("data.coc_error", { error })}</p>
+      : <p className="muted">{t(items ? "data.coc_none" : "panel.loading")}</p>;
+  }
 
+  const item = items.find((item) => keyframeKey(item) === key) ?? items[0];
   return (
-    <figure className="data-media">
-      <div className="gallery cocframes">
-        {item.frames.map((frame, index) => {
-          const time = format(frame.t_s, "s");
-          const offset = frame.t_s - item.t_s;
-          return (
-            <figure key={`${frame.idx}/${index}`} className="plain">
-              <img loading="lazy" src={frameByIdxUrl(runId, item.clip_id, FRONT, frame.idx, w)}
-                alt={t("data.camera_at", { camera, time })} />
-              <figcaption className="mono muted" title={t("data.keyframe_frame", { time, offset: format(offset, "s") })}>{time}</figcaption>
-            </figure>
-          );
-        })}
-      </div>
-      <MediaCaption items={[{ label: t("data.camera_color") }]} />
-    </figure>
+    <section className="view">
+      <label className="data-clip">
+        {t("data.keyframe")}
+        <select value={keyframeKey(item)} title={item.clip_id} disabled={disabled}
+          onChange={(event) => setKey(event.target.value)}>
+          {items.map((item) => <option key={keyframeKey(item)} value={keyframeKey(item)} title={item.clip_id}>
+            {t("data.time_clip", { time: format(item.t_s, "s"), clip: clipLabel(item.clip_id) })}
+          </option>)}
+        </select>
+      </label>
+      {children(item)}
+    </section>
   );
 }
 
-export function KeyframeHeading({ item }: { item: CocItem }) {
+export function FrameStrip({ runId, item }: { runId: string; item: CocItem }) {
   const t = useT();
   const format = useDataFormatting();
+  const camera = t("data.camera.F");
   return (
-    <h3 className="keyframe-heading">
-      {t("data.keyframe_at", { time: format(item.t_s, "s") })}
-      <span className="muted mono" title={item.clip_id}>{clipLabel(item.clip_id)}</span>
-    </h3>
+    <section className="data-block">
+      <h3>{t("data.keyframe_images")}</h3>
+      {item.frames.length ? (
+        <figure className="data-media">
+          <div className="gallery cocframes">
+            {item.frames.map((frame, index) => {
+              const time = format(frame.t_s, "s");
+              const offset = frame.t_s - item.t_s;
+              return (
+                <figure key={`${frame.idx}/${index}`} className="plain">
+                  <img loading="lazy" src={frameByIdxUrl(runId, item.clip_id, FRONT, frame.idx, 240)}
+                    alt={t("data.camera_at", { camera, time })} />
+                  <figcaption className="numeric muted" title={t("data.keyframe_frame", { time, offset: format(offset, "s") })}>
+                    {time}
+                  </figcaption>
+                </figure>
+              );
+            })}
+          </div>
+          <MediaCaption items={[{ label: t("data.keyframe_camera_color") }]} />
+        </figure>
+      ) : <p className="muted">{t("data.frames_unavailable")}</p>}
+    </section>
   );
 }
 
@@ -48,19 +73,28 @@ export function Decision({ item }: { item: CocItem }) {
   const t = useT();
   const structured = item.structured;
   if (!structured) return null;
-  const decisionText = (value: string) => value.trim().toLowerCase() === "none" ? t("panel.none") : value;
+  const localizedValue = (value: string) => {
+    if (value.trim().toLowerCase() === "none") return t("panel.none");
+    const key = cocValueKey(value);
+    const label = t(key);
+    return label === key ? value : label;
+  };
   const decision = structured.driving_decision;
   return (
-    <table className="kv">
+    <table className="kv coc-decision">
       <tbody>
-        <tr><th>{t("data.coc_decision_long")}</th><td>{decisionText(decision.longitudinal)}</td></tr>
-        <tr><th>{t("data.coc_decision_lat")}</th>
-          <td>{decisionText(decision.lateral)}{decision.lateral_direction.toLowerCase() !== "none" ? ` (${decision.lateral_direction})` : ""}</td></tr>
-        <tr><th>{t("data.coc_components")}</th>
+        <tr><th scope="row">{t("data.coc_decision_long")}</th><td>{localizedValue(decision.longitudinal)}</td></tr>
+        <tr><th scope="row">{t("data.coc_decision_lat")}</th>
+          <td>{localizedValue(decision.lateral)}{decision.lateral_direction.toLowerCase() !== "none"
+            ? ` (${localizedValue(decision.lateral_direction)})` : ""}</td>
+        </tr>
+        <tr><th scope="row">{t("data.coc_components")}</th>
           <td>{structured.critical_components.map((component, index) => (
             <div key={index}>
-              [{component.category}] {component.description}
-              {component.uncertainty !== "none" && <span className="muted"> ({t("data.coc_uncertainty", { value: component.uncertainty })})</span>}
+              {localizedValue(component.category)} · {component.description}
+              {component.uncertainty !== "none" && <span className="muted">
+                {" "}({t("data.coc_uncertainty", { value: localizedValue(component.uncertainty) })})
+              </span>}
             </div>
           ))}</td>
         </tr>
@@ -69,45 +103,28 @@ export function Decision({ item }: { item: CocItem }) {
   );
 }
 
-export function Sentence({ item, showCorrection = true }: { item: CocItem; showCorrection?: boolean }) {
+export function Sentence({ item }: { item: CocItem }) {
   const t = useT();
-  const fixed = item.review.corrected_coc;
-  return (
-    <div className="cocsentence">
-      <p><strong>{t("data.coc_sentence")}</strong> · {item.sentence}</p>
-      {showCorrection && fixed && <p>
-        <strong>{t("data.coc_corrected")}{item.review.reviewer ? ` (${item.review.reviewer})` : ""}</strong> · {fixed}
-      </p>}
-    </div>
-  );
+  return <blockquote className="coc-sentence" aria-label={t("data.coc_sentence")}>{item.sentence}</blockquote>;
 }
 
-export function CocStatus({ error, loading }: { error: string | null; loading: boolean }) {
+export function P22View({ runId, revision }: StepViewProps) {
   const t = useT();
-  if (error) return <p className="error">{t("data.coc_error", { error })}</p>;
-  return <p className="muted">{t(loading ? "panel.loading" : "data.coc_none")}</p>;
-}
-
-/** P2.2: the input frames, meta-action text sent to the VLM, and output for each keyframe. */
-export function P22View({ runId }: StepViewProps) {
-  const t = useT();
-  const { data: items, error } = useCoc(runId);
-  if (!items?.length) return <CocStatus error={error} loading={!items} />;
   return (
-    <section className="view">
-      {items.map((item) => (
-        <div key={`${item.clip_id}/${item.t_us}`} className="coccard">
-          <KeyframeHeading item={item} />
-          <FrameStrip runId={runId} item={item} />
-          <details>
-            <summary>{t("data.coc_meta")}</summary>
-            <pre className="mono">{item.meta_action_text}</pre>
-          </details>
+    <KeyframeBrowser runId={runId} revision={revision}>{(item) => (
+      <div className="view" key={keyframeKey(item)}>
+        <FrameStrip runId={runId} item={item} />
+        <section className="data-block">
+          <h3>{t("data.vlm_output")}</h3>
           <Sentence item={item} />
           <Decision item={item} />
-        </div>
-      ))}
-    </section>
+        </section>
+        {item.meta_action_text && <details className="data-disclosure">
+          <summary>{t("data.coc_meta")}</summary>
+          <p className="vlm-explanation">{item.meta_action_text}</p>
+        </details>}
+      </div>
+    )}</KeyframeBrowser>
   );
 }
 
@@ -115,42 +132,64 @@ export function ScoreTable({ item }: { item: CocItem }) {
   const t = useT();
   const format = useDataFormatting();
   return (
-    <>
-      {STAGES.map((stage) => {
-        const scores = Object.entries(item.scores[stage]);
-        return (
-          <div key={stage} className="cocstage">
-            <h4>{t(`data.coc_stage.${stage}`)}</h4>
-            {scores.length ? (
-              <table className="kv"><tbody>
-                {scores.map(([name, value]) => {
-                  const key = `data.coc_score.${name}`;
-                  const label = t(key);
-                  const score = typeof value === "boolean" ? t(value ? "data.yes" : "data.no") : format(value, "score");
-                  return <tr key={name}><th>{label === key ? name : label}</th><td className="mono">{score}</td></tr>;
-                })}
-              </tbody></table>
-            ) : <p className="muted">{t("panel.no_result")}</p>}
-            {item.explanations[stage] && <p className="muted">{t("data.coc_explanation")} · {item.explanations[stage]}</p>}
-          </div>
-        );
-      })}
-    </>
+    <div className="data-table-scroll">
+      <table className="grid coc-score-table">
+        <thead><tr>
+          <th scope="col">{t("data.coc_pass")}</th>
+          <th scope="col">{t("data.coc_criterion")}</th>
+          <th scope="col">{t("panel.result")}</th>
+        </tr></thead>
+        {STAGES.map((stage) => {
+          const scores = Object.entries(item.scores[stage]);
+          const heading = t(`data.coc_stage.${stage}`);
+          return (
+            <tbody key={stage}>{scores.length ? scores.map(([name, value], index) => {
+              const key = `data.coc_score.${name}`;
+              const label = t(key);
+              const score = typeof value === "boolean" ? t(value ? "data.yes" : "data.no") : format(value, "score");
+              return (
+                <tr key={name}>
+                  {index === 0 && <th scope="rowgroup" rowSpan={scores.length}>{heading}</th>}
+                  <th scope="row">{label === key ? name : label}</th>
+                  <td className="numeric">{score}</td>
+                </tr>
+              );
+            }) : <tr><th scope="row">{heading}</th><td colSpan={2} className="muted">{t("panel.no_result")}</td></tr>}</tbody>
+          );
+        })}
+      </table>
+    </div>
   );
 }
 
-export function P23View({ runId }: StepViewProps) {
-  const { data: items, error } = useCoc(runId);
-  if (!items?.length) return <CocStatus error={error} loading={!items} />;
+export function ScoreExplanations({ item }: { item: CocItem }) {
+  const t = useT();
+  const stages = STAGES.filter((stage) => item.explanations[stage]);
+  if (!stages.length) return null;
   return (
-    <section className="view">
-      {items.map((item) => (
-        <div key={`${item.clip_id}/${item.t_us}`} className="coccard">
-          <KeyframeHeading item={item} />
+    <details className="data-disclosure">
+      <summary>{t("data.coc_explanation")}</summary>
+      {stages.map((stage) => <section key={stage}>
+        <h4>{t(`data.coc_stage.${stage}`)}</h4>
+        <p className="vlm-explanation">{item.explanations[stage]}</p>
+      </section>)}
+    </details>
+  );
+}
+
+export function P23View({ runId, revision }: StepViewProps) {
+  const t = useT();
+  return (
+    <KeyframeBrowser runId={runId} revision={revision}>{(item) => (
+      <div className="view" key={keyframeKey(item)}>
+        <FrameStrip runId={runId} item={item} />
+        <section className="data-block">
+          <h3>{t("data.coc_scores")}</h3>
           <Sentence item={item} />
           <ScoreTable item={item} />
-        </div>
-      ))}
-    </section>
+          <ScoreExplanations item={item} />
+        </section>
+      </div>
+    )}</KeyframeBrowser>
   );
 }
