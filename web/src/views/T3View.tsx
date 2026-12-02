@@ -1,57 +1,80 @@
 import { fileUrl, videoUrl } from "../api";
+import { MediaCaption } from "../components/ColorLegend";
 import SyncedVideo from "../components/SyncedVideo";
 import Timeline from "../components/Timeline";
 import { useRunJsonl } from "../hooks";
-import { findFile, lanes, num, useClipView, ViewStatus, type StepViewProps } from "./common";
+import { useT } from "../i18n";
+import { findFile, useLanes, useDataFormatting, useClipView, ViewStatus, type StepViewProps } from "./common";
 
 interface CutInTag {
-  tag: string; start_s: number; end_s: number; confidence?: number; source?: string;
+  tag: string; start_s: number; end_s: number; confidence?: number;
   attributes?: { track_id?: number; cls?: string; side?: string; enter_s?: number; min_ttc_s?: number; start_observed?: boolean };
 }
 
-/** T3: the tracker's annotated front video synced with the cut-in lane, and the lateral-distance plot. */
+/** T3: annotated front video, synchronized cut-in lane, and lateral-distance plot. */
 export default function T3View({ runId, clip, files }: StepViewProps) {
+  const t = useT();
+  const format = useDataFormatting();
+  const lanes = useLanes();
   const { tl, error, cursor, setCursor } = useClipView(runId, clip);
   const video = findFile(files, /\/cut_in\/annotated\.mp4$/);
   const lateral = findFile(files, /\/cut_in\/lateral\.png$/);
-  const tags = useRunJsonl<CutInTag>(runId, findFile(files, /\/cut_in\/tags\.jsonl$/)?.path ?? null).data;
+  const tags = useRunJsonl<CutInTag>(runId, findFile(files, /\/cut_in\/tags\.jsonl$/)?.path ?? null)
+    .data?.filter((tag) => tag.tag === "cut_in") ?? [];
 
   if (!tl) return <ViewStatus error={error} />;
+
   return (
     <section className="view">
-      <div className="media-pair">
-        {video ? <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
-          : <p className="muted">Chưa có video annotated.mp4.</p>}
+      <div className={lateral ? "media-pair" : "data-video"}>
+        {video ? (
+          <figure className="data-media">
+            <SyncedVideo src={videoUrl(runId, video.path)} cursorS={cursor} onTime={setCursor} />
+            <MediaCaption items={[
+              { label: t("data.t3_video_legend"), color: "#f00" },
+              { label: t("data.t3_track_legend"), color: "#fff" },
+              { label: t("data.t3_lane_legend"), color: "#00b600" },
+            ]} />
+          </figure>
+        ) : <p className="muted">{t("data.t3_no_video", { file: "annotated.mp4" })}</p>}
         {lateral && (
           <figure className="plain">
-            <img src={fileUrl(runId, lateral.path)} alt="Khoảng cách ngang của các xe tới làn ego theo thời gian" />
-            <figcaption className="muted">Khoảng cách ngang tới làn ego theo thời gian (lateral.png)</figcaption>
+            <img src={fileUrl(runId, lateral.path)} alt={t("data.lateral_chart")} />
+            <MediaCaption items={[
+              { label: t("data.lateral_cut_in"), color: "#f00" },
+              { label: t("data.lateral_lane"), color: "#dff0df" },
+              { label: t("data.lateral_others") },
+            ]} />
           </figure>
         )}
       </div>
       <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
         lanes={[lanes.metaLong(tl), lanes.metaLat(tl), lanes.cutIn(tl)]} />
 
-      <h2>Tag cut-in: {tags ? tags.filter((g) => g.tag === "cut_in").length : "…"}</h2>
-      {tags && tags.length > 0 && (
-        <table className="grid">
-          <thead>
-            <tr><th>Xe</th><th>Từ bên</th><th>Bắt đầu</th><th>Vào làn</th><th>Kết thúc</th><th>TTC nhỏ nhất</th><th>Độ tin cậy</th></tr>
-          </thead>
-          <tbody>
-            {tags.filter((g) => g.tag === "cut_in").map((g, k) => (
-              <tr key={k} className="clickable" onClick={() => setCursor(g.start_s)}>
-                <td>#{g.attributes?.track_id ?? "?"} {g.attributes?.cls ?? ""}</td>
-                <td>{g.attributes?.side === "right" ? "phải" : g.attributes?.side === "left" ? "trái" : "–"}</td>
-                <td>{num(g.start_s)} s{g.attributes?.start_observed === false && <span className="muted"> (đã lệch từ khi xuất hiện)</span>}</td>
-                <td>{num(g.attributes?.enter_s)} s</td>
-                <td>{num(g.end_s)} s</td>
-                <td>{num(g.attributes?.min_ttc_s)} s</td>
-                <td>{num(g.confidence)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {tags.length > 0 && (
+        <div className="data-table-scroll">
+          <table className="grid">
+            <thead>
+              <tr>{["track", "side", "start", "enter", "end", "ttc", "confidence"].map((key) => <th key={key}>{t(`data.${key}`)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {tags.map((tag, index) => (
+                <tr key={index} className="clickable" onClick={() => setCursor(tag.start_s)}>
+                  <td>#{tag.attributes?.track_id ?? "?"} {tag.attributes?.cls ?? ""}</td>
+                  <td>{tag.attributes?.side ? t(`data.side.${tag.attributes.side}`) : "—"}</td>
+                  <td>
+                    {format(tag.start_s, "s")}
+                    {tag.attributes?.start_observed === false && <span className="muted"> ({t("data.start_unobserved")})</span>}
+                  </td>
+                  <td>{format(tag.attributes?.enter_s, "s")}</td>
+                  <td>{format(tag.end_s, "s")}</td>
+                  <td>{format(tag.attributes?.min_ttc_s, "s")}</td>
+                  <td>{format(tag.confidence)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );

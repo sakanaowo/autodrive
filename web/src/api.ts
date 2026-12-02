@@ -142,7 +142,7 @@ export const getSample = (runId: string, phase: 1 | 2, id: string) =>
 export const frameByIdxUrl = (runId: string, clip: string, camera: string, idx: number, w: number) =>
   `/api/runs/${enc(runId)}/clips/${enc(clip)}/frame_by_idx?camera=${enc(camera)}&idx=${idx}&w=${w}`;
 
-export interface CocScores { [score: string]: number }
+export interface CocScores { [score: string]: number | boolean }
 export interface CocReview { verdict: "ok" | "wrong" | "unsure" | null; note: string; corrected_coc: string; reviewer: string | null }
 export interface CocItem {
   clip_id: string; t_us: number; t_s: number; sentence: string;

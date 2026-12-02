@@ -63,6 +63,7 @@ function AppContent() {
   const [runsError, setRunsError] = useState<string | null>(null);
   const [graphError, setGraphError] = useState<string | null>(null);
   const [reportResult, setReportResult] = useState<{ runId: string; report?: RunReport; failed?: true } | null>(null);
+  const [reportRevision, setReportRevision] = useState(0);
   const { runId } = route;
 
   useEffect(() => {
@@ -83,7 +84,6 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    setReportResult(null);
     if (!runId) return;
 
     let live = true;
@@ -91,7 +91,7 @@ function AppContent() {
       .then((report) => { if (live) setReportResult({ runId, report }); })
       .catch(() => { if (live) setReportResult({ runId, failed: true }); });
     return () => { live = false; };
-  }, [runId]);
+  }, [runId, reportRevision]);
 
   const currentReport = reportResult?.runId === runId ? reportResult : undefined;
   const selectedNode = route.node && Object.hasOwn(POSITIONS, route.node)
@@ -133,9 +133,10 @@ function AppContent() {
             reportLoading={!!runId && !currentReport}
             clips={clips}
             clip={route.clip}
-            tab={route.tab === "technical" ? "technical" : "overview"}
+            tab={route.tab ?? "overview"}
             onSelectClip={(clip) => navigate({ clip, t: null })}
             onSelectTab={(tab) => navigate({ tab })}
+            onDataSaved={() => setReportRevision((revision) => revision + 1)}
             onClose={() => selectNode(null)}
           />
         )}

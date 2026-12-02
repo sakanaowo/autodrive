@@ -16,12 +16,12 @@ function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[]): Loaded<T>
   return state;
 }
 
-export const useTimeline = (runId: string, clip: string) =>
-  useLoad<Timeline>(() => getTimeline(runId, clip), [runId, clip]);
+export const useTimeline = (runId: string, clip: string, revision = 0) =>
+  useLoad<Timeline>(() => getTimeline(runId, clip), [runId, clip, revision]);
 
 /** JSON file of the run; `path` null means "not available" (nothing is fetched). */
-export const useRunJson = <T,>(runId: string, path: string | null) =>
-  useLoad<T>(path ? () => getFileJson<T>(runId, path) : null, [runId, path]);
+export const useRunJson = <T,>(runId: string, path: string | null, revision = 0) =>
+  useLoad<T>(path ? () => getFileJson<T>(runId, path) : null, [runId, path, revision]);
 
 function hashT(): number {
   const q = window.location.hash.split("?")[1] ?? "";
@@ -36,7 +36,10 @@ export function useCursor(): [number, (t: number) => void] {
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
-    const onHash = () => setT(hashT());
+    const onHash = () => {
+      window.clearTimeout(timer.current);
+      setT(hashT());
+    };
     window.addEventListener("hashchange", onHash);
     return () => { window.removeEventListener("hashchange", onHash); window.clearTimeout(timer.current); };
   }, []);

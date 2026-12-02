@@ -2,11 +2,12 @@ import { useId, useState } from "react";
 import type { NodeReport, PipelineNode } from "../api";
 import { TermContextProvider, useTermText } from "../components/Term";
 import { useT } from "../i18n";
+import DataTab from "./DataTab";
 import DefinitionPanel from "./DefinitionPanel";
 import OverviewTab from "./OverviewTab";
 import TechnicalTab from "./TechnicalTab";
 
-const panelTabs = ["overview", "technical"] as const;
+const panelTabs = ["overview", "data", "technical"] as const;
 type PanelTab = typeof panelTabs[number];
 export type PanelAction = "run" | "rerun" | "estimate" | "export" | "new_run";
 
@@ -21,6 +22,7 @@ interface Props {
   tab?: PanelTab;
   onSelectTab?: (tab: PanelTab) => void;
   onSelectClip?: (clip: string) => void;
+  onDataSaved?: () => void;
   onClose?: () => void;
   onAction?: (action: PanelAction) => void;
 }
@@ -34,7 +36,7 @@ function primaryAction(nodeId: string, status?: NodeReport["status"]): PanelActi
 }
 
 export default function NodePanel({
-  nodeId, runId, node, report, reportLoading, clips = [], clip, tab, onSelectTab, onSelectClip, onClose, onAction,
+  nodeId, runId, node, report, reportLoading, clips = [], clip, tab, onSelectTab, onSelectClip, onDataSaved, onClose, onAction,
 }: Props) {
   const t = useT();
   const withTerms = useTermText();
@@ -96,6 +98,8 @@ export default function NodePanel({
                   clip={clip}
                   onSelectClip={onSelectClip}
                 />
+              ) : selectedTab === "data" ? (
+                <DataTab runId={runId} nodeId={nodeId} clips={clips} clip={clip} onSelectClip={onSelectClip} onSaved={onDataSaved} />
               ) : reportLoading ? <p className="muted">{t("panel.loading")}</p> : (
                 <OverviewTab nodeId={nodeId} report={report} />
               )}

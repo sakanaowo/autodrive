@@ -1,5 +1,8 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { useElementWidth } from "../hooks";
+import { useT } from "../i18n";
+import { useReportFormatting } from "../panel/reportFormatting";
+import { LegendItems } from "./ColorLegend";
 
 /** Horizontal layout shared with plots drawn on the same time axis (see T2View). */
 export const LABEL_W = 136;
@@ -14,6 +17,7 @@ export interface TimelineLane {
   tone?: number;
   segments?: LaneSegment[];
   ticks?: LaneTick[];
+  mutedLabel?: string;
 }
 
 interface Props { lanes: TimelineLane[]; durationS: number; cursorS: number; onSeek: (t: number) => void }
@@ -22,8 +26,6 @@ const ROW_H = 26;
 const TOP = 18;
 const AXIS_H = 22;
 const CHAR_W = 6.4;
-
-export const fmtS = (t: number) => `${t.toFixed(2)} s`;
 
 function fitLabel(label: string, px: number): string {
   const max = Math.floor((px - 8) / CHAR_W);
@@ -60,11 +62,13 @@ function spaceLabels(ticks: LaneTick[], x: (t: number) => number): LaneTick[] {
 }
 
 export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
+  const t = useT();
+  const { formatValue } = useReportFormatting();
   const wrap = useRef<HTMLDivElement>(null);
   const width = useElementWidth(wrap);
   const plotW = Math.max(width - LABEL_W - PAD_R, 1);
   const height = TOP + lanes.length * ROW_H + AXIS_H;
-  const x = (t: number) => LABEL_W + (Math.min(Math.max(t, 0), durationS) / durationS) * plotW;
+  const x = (t: number) => LABEL_W + (Math.min(Math.max(t, 0), durationS) / (durationS || 1)) * plotW;
   const clampT = (t: number) => Math.min(Math.max(t, 0), durationS);
 
   const seekFrom = (e: PointerEvent<SVGSVGElement>) => {
@@ -95,7 +99,7 @@ export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
   return (
     <div className="timeline" ref={wrap}>
       {width > 0 && (
-        <svg width={width} height={height} tabIndex={0} role="slider" aria-label="Thời điểm trong clip (giây)"
+        <svg width={width} height={height} tabIndex={0} role="slider" aria-label={t("data.timeline_time")}
           aria-valuemin={0} aria-valuemax={durationS} aria-valuenow={Number(cursorS.toFixed(2))}
           onPointerDown={onDown} onPointerMove={onMove} onKeyDown={onKey}>
           {lanes.map((lane, i) => {
@@ -111,7 +115,7 @@ export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
                   const w = Math.max(x(s.end_s) - x0, 2);
                   return (
                     <g key={j} className={j % 2 ? "tl-seg alt" : "tl-seg"}>
-                      <title>{s.title ?? `${s.label}: ${fmtS(s.start_s)} – ${fmtS(s.end_s)}`}</title>
+                      <title>{s.title ?? `${s.label} · ${formatValue(s.start_s, "s")} – ${formatValue(s.end_s, "s")}`}</title>
                       <rect x={x0} y={y + 3} width={w} height={ROW_H - 6} rx={3} />
                       <text x={x0 + 5} y={y + ROW_H / 2} dominantBaseline="central">{fitLabel(s.label, w)}</text>
                     </g>
@@ -119,7 +123,7 @@ export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
                 })}
                 {spaceLabels(groupTicks(lane.ticks ?? []), x).map((k, j) => (
                   <g key={`k${j}`} className={k.muted ? "tl-tick muted" : "tl-tick"}>
-                    <title>{k.title ?? fmtS(k.t_s)}</title>
+                    <title>{k.title ?? formatValue(k.t_s, "s")}</title>
                     <line x1={x(k.t_s)} x2={x(k.t_s)} y1={y + 3} y2={y + ROW_H - 3} />
                     <path d={`M${x(k.t_s) - 5},${y + 3} L${x(k.t_s) + 5},${y + 3} L${x(k.t_s)},${y + 10} Z`} />
                     {k.label && <text x={x(k.t_s) + 5} y={y + ROW_H - 7}>{k.label}</text>}
@@ -130,22 +134,27 @@ export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
           })}
           <g className="tl-axis">
             <line x1={LABEL_W} x2={LABEL_W + plotW} y1={axisY + 2} y2={axisY + 2} />
-            {axisTicks.map((t) => (
-              <g key={t}>
-                <line x1={x(t)} x2={x(t)} y1={axisY + 2} y2={axisY + 6} />
-                <text x={x(t)} y={axisY + 17} textAnchor="middle">{Number(t.toFixed(1))}</text>
+            {axisTicks.map((time) => (
+              <g key={time}>
+                <line x1={x(time)} x2={x(time)} y1={axisY + 2} y2={axisY + 6} />
+                <text x={x(time)} y={axisY + 17} textAnchor="middle">{formatValue(time, "")}</text>
               </g>
             ))}
-            <text x={LABEL_W - 8} y={axisY + 17} textAnchor="end">giây</text>
+            <text x={LABEL_W - 8} y={axisY + 17} textAnchor="end">{t("data.second")}</text>
           </g>
           <g className="tl-cursor">
             <line x1={cx} x2={cx} y1={TOP - 4} y2={axisY + 2} />
             <path d={`M${cx - 6},${TOP - 14} L${cx + 6},${TOP - 14} L${cx + 6},${TOP - 7} L${cx},${TOP - 2} L${cx - 6},${TOP - 7} Z`} />
             <text x={cx + (cx > LABEL_W + plotW - 70 ? -10 : 10)} y={TOP - 6}
-              textAnchor={cx > LABEL_W + plotW - 70 ? "end" : "start"}>{fmtS(cursorS)}</text>
+              textAnchor={cx > LABEL_W + plotW - 70 ? "end" : "start"}>{formatValue(cursorS, "s")}</text>
           </g>
         </svg>
       )}
+      <div className="color-legend"><LegendItems items={[
+        { label: t("data.timeline_cursor"), color: "var(--err)" },
+        ...lanes.map((lane) => ({ label: lane.title, color: `var(--tone-${lane.tone ?? 0})` })),
+        ...lanes.flatMap((lane) => lane.mutedLabel ? [{ label: lane.mutedLabel, color: "var(--muted)", mark: "dashed" as const }] : []),
+      ]} /></div>
     </div>
   );
 }

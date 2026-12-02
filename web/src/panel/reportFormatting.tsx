@@ -14,7 +14,7 @@ export function useReportFormatting() {
     usd: new Intl.NumberFormat(lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
   }), [lang]);
 
-  function formatValue(value: number | string, unit: ReportUnit) {
+  function formatValue(value: number | string, unit: ReportUnit | "ms" | "mps" | "deg") {
     if (typeof value === "string") return value || "—";
     if (unit === "count" || unit === "ratio") return formatters[unit].format(value);
     const formatted = (unit === "usd" ? formatters.usd : formatters.number).format(value);

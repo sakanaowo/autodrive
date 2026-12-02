@@ -1,101 +1,110 @@
-import { frameByIdxUrl, type CocItem } from "../api";
-import { fmtS } from "../components/Timeline";
+import { clipLabel, frameByIdxUrl, type CocItem } from "../api";
+import { MediaCaption } from "../components/ColorLegend";
 import { useCoc } from "../hooks";
-import { num, type StepViewProps } from "./common";
+import { useT } from "../i18n";
+import { useDataFormatting, type StepViewProps } from "./common";
 
 const FRONT = "CAM_P_F";
-const STAGE_TEXT: [keyof CocItem["scores"], string][] = [
-  ["stage1", "Lượt 1: bằng chứng hình ảnh (2 s lịch sử)"],
-  ["stage2", "Lượt 2: hành vi (6 s tương lai)"],
-  ["stage3", "Lượt 3: quan hệ nhân quả (8 s)"],
-];
-const SCORE_TEXT: Record<string, string> = {
-  visual_evidence_score: "bằng chứng hình ảnh",
-  scene_factor_hallucination_score: "bịa yếu tố cảnh",
-  behavior_match_score: "khớp hành vi",
-  longitudinal_match_score: "khớp dọc",
-  lateral_match_score: "khớp ngang",
-  behavior_hallucination_score: "bịa hành vi",
-  decision_supported_by_video: "quyết định có trong video",
-  causal_evidence_score: "bằng chứng nhân quả",
-  causal_consistency_score: "nhất quán nhân quả",
-  causal_hallucination_score: "bịa nhân quả",
-};
+const STAGES = ["stage1", "stage2", "stage3"] as const;
 
 export function FrameStrip({ runId, item, w = 320 }: { runId: string; item: CocItem; w?: number }) {
-  if (!item.frames.length) return <p className="muted">Không chọn được frame cho keyframe này.</p>;
+  const t = useT();
+  const format = useDataFormatting();
+  const camera = t("data.camera.F");
+  if (!item.frames.length) return <p className="muted">{t("data.frames_unavailable")}</p>;
+
   return (
-    <div className="gallery cocframes">
-      {item.frames.map((f, i) => (
-        <figure key={i} className="plain">
-          <img loading="lazy" src={frameByIdxUrl(runId, item.clip_id, FRONT, f.idx, w)} alt={`Camera trước tại ${f.t_s.toFixed(2)} s`} />
-          <figcaption className="mono muted">{fmtS(f.t_s)} ({f.t_s - item.t_s >= 0 ? "+" : ""}{(f.t_s - item.t_s).toFixed(1)})</figcaption>
-        </figure>
-      ))}
-    </div>
+    <figure className="data-media">
+      <div className="gallery cocframes">
+        {item.frames.map((frame, index) => {
+          const time = format(frame.t_s, "s");
+          const offset = frame.t_s - item.t_s;
+          return (
+            <figure key={`${frame.idx}/${index}`} className="plain">
+              <img loading="lazy" src={frameByIdxUrl(runId, item.clip_id, FRONT, frame.idx, w)}
+                alt={t("data.camera_at", { camera, time })} />
+              <figcaption className="mono muted" title={t("data.keyframe_frame", { time, offset: format(offset, "s") })}>{time}</figcaption>
+            </figure>
+          );
+        })}
+      </div>
+      <MediaCaption items={[{ label: t("data.camera_color") }]} />
+    </figure>
   );
 }
 
-/** A decision value the VLM wrote as "None" (no action) reads "không có". */
-const decisionText = (v: string) => (v.trim().toLowerCase() === "none" ? "không có" : v);
+export function KeyframeHeading({ item }: { item: CocItem }) {
+  const t = useT();
+  const format = useDataFormatting();
+  return (
+    <h3 className="keyframe-heading">
+      {t("data.keyframe_at", { time: format(item.t_s, "s") })}
+      <span className="muted mono" title={item.clip_id}>{clipLabel(item.clip_id)}</span>
+    </h3>
+  );
+}
 
 export function Decision({ item }: { item: CocItem }) {
-  const s = item.structured;
-  if (!s) return <p className="muted">Nhãn kiểu repo: chỉ có câu, không có quyết định và thành phần.</p>;
-  const d = s.driving_decision;
+  const t = useT();
+  const structured = item.structured;
+  if (!structured) return null;
+  const decisionText = (value: string) => value.trim().toLowerCase() === "none" ? t("panel.none") : value;
+  const decision = structured.driving_decision;
   return (
     <table className="kv">
       <tbody>
-        <tr><th>Quyết định dọc</th><td>{decisionText(d.longitudinal)}</td></tr>
-        <tr><th>Quyết định ngang</th><td>{decisionText(d.lateral)}{d.lateral_direction.toLowerCase() !== "none" ? ` (${d.lateral_direction})` : ""}</td></tr>
-        <tr><th>Thành phần quan trọng</th>
-          <td>{s.critical_components.map((c, i) => (
-            <div key={i}>[{c.category}] {c.description}{c.uncertainty !== "none" ? <span className="muted"> (không chắc: {c.uncertainty})</span> : null}</div>
-          ))}</td></tr>
+        <tr><th>{t("data.coc_decision_long")}</th><td>{decisionText(decision.longitudinal)}</td></tr>
+        <tr><th>{t("data.coc_decision_lat")}</th>
+          <td>{decisionText(decision.lateral)}{decision.lateral_direction.toLowerCase() !== "none" ? ` (${decision.lateral_direction})` : ""}</td></tr>
+        <tr><th>{t("data.coc_components")}</th>
+          <td>{structured.critical_components.map((component, index) => (
+            <div key={index}>
+              [{component.category}] {component.description}
+              {component.uncertainty !== "none" && <span className="muted"> ({t("data.coc_uncertainty", { value: component.uncertainty })})</span>}
+            </div>
+          ))}</td>
+        </tr>
       </tbody>
     </table>
   );
 }
 
-export function Sentence({ item }: { item: CocItem }) {
+export function Sentence({ item, showCorrection = true }: { item: CocItem; showCorrection?: boolean }) {
+  const t = useT();
   const fixed = item.review.corrected_coc;
   return (
     <div className="cocsentence">
-      <p><strong>Câu của VLM:</strong> {item.sentence}</p>
-      {fixed && <p><strong>Người sửa{item.review.reviewer ? ` (${item.review.reviewer})` : ""}:</strong> {fixed}</p>}
+      <p><strong>{t("data.coc_sentence")}</strong> · {item.sentence}</p>
+      {showCorrection && fixed && <p>
+        <strong>{t("data.coc_corrected")}{item.review.reviewer ? ` (${item.review.reviewer})` : ""}</strong> · {fixed}
+      </p>}
     </div>
   );
 }
 
-function useItems(runId: string, clip: string) {
-  const { data, error } = useCoc(runId);
-  return { items: data?.filter((i) => i.clip_id === clip) ?? null, error };
+export function CocStatus({ error, loading }: { error: string | null; loading: boolean }) {
+  const t = useT();
+  if (error) return <p className="error">{t("data.coc_error", { error })}</p>;
+  return <p className="muted">{t(loading ? "panel.loading" : "data.coc_none")}</p>;
 }
 
-function Status({ items, error }: { items: CocItem[] | null; error: string | null }) {
-  if (error) return <p className="error">Không tải được nhãn CoC: {error}</p>;
-  if (!items) return <p className="muted">Đang tải...</p>;
-  if (!items.length) return <p className="muted">Clip này chưa có nhãn CoC.</p>;
-  return null;
-}
-
-/** P2.2: per keyframe, the 16 input frames, the meta-action text the VLM got, and the label it wrote. */
-export function P22View({ runId, clip }: StepViewProps) {
-  const { items, error } = useItems(runId, clip);
-  if (!items?.length) return <Status items={items} error={error} />;
+/** P2.2: the input frames, meta-action text sent to the VLM, and output for each keyframe. */
+export function P22View({ runId }: StepViewProps) {
+  const t = useT();
+  const { data: items, error } = useCoc(runId);
+  if (!items?.length) return <CocStatus error={error} loading={!items} />;
   return (
     <section className="view">
-      <h2 className="first">{items.length} keyframe có nhãn</h2>
-      {items.map((it) => (
-        <div key={it.t_us} className="coccard">
-          <h3>Keyframe {fmtS(it.t_s)}</h3>
-          <FrameStrip runId={runId} item={it} />
+      {items.map((item) => (
+        <div key={`${item.clip_id}/${item.t_us}`} className="coccard">
+          <KeyframeHeading item={item} />
+          <FrameStrip runId={runId} item={item} />
           <details>
-            <summary>Meta-action theo ảnh (đưa vào prompt)</summary>
-            <pre className="mono">{it.meta_action_text}</pre>
+            <summary>{t("data.coc_meta")}</summary>
+            <pre className="mono">{item.meta_action_text}</pre>
           </details>
-          <Sentence item={it} />
-          <Decision item={it} />
+          <Sentence item={item} />
+          <Decision item={item} />
         </div>
       ))}
     </section>
@@ -103,19 +112,26 @@ export function P22View({ runId, clip }: StepViewProps) {
 }
 
 export function ScoreTable({ item }: { item: CocItem }) {
+  const t = useT();
+  const format = useDataFormatting();
   return (
     <>
-      {STAGE_TEXT.map(([k, title]) => {
-        const sc = Object.entries(item.scores[k]);
+      {STAGES.map((stage) => {
+        const scores = Object.entries(item.scores[stage]);
         return (
-          <div key={k} className="cocstage">
-            <h4>{title}</h4>
-            {sc.length ? (
+          <div key={stage} className="cocstage">
+            <h4>{t(`data.coc_stage.${stage}`)}</h4>
+            {scores.length ? (
               <table className="kv"><tbody>
-                {sc.map(([name, v]) => <tr key={name}><th>{SCORE_TEXT[name] ?? name}</th><td className="mono">{num(v)}</td></tr>)}
+                {scores.map(([name, value]) => {
+                  const key = `data.coc_score.${name}`;
+                  const label = t(key);
+                  const score = typeof value === "boolean" ? t(value ? "data.yes" : "data.no") : format(value);
+                  return <tr key={name}><th>{label === key ? name : label}</th><td className="mono">{score}</td></tr>;
+                })}
               </tbody></table>
-            ) : <p className="muted">Chưa có điểm.</p>}
-            {item.explanations[k] && <p className="muted">VLM giải thích: {item.explanations[k]}</p>}
+            ) : <p className="muted">{t("panel.no_result")}</p>}
+            {item.explanations[stage] && <p className="muted">{t("data.coc_explanation")} · {item.explanations[stage]}</p>}
           </div>
         );
       })}
@@ -123,19 +139,16 @@ export function ScoreTable({ item }: { item: CocItem }) {
   );
 }
 
-/** P2.3: the 3 self-check passes of each label, with the VLM's explanation. */
-export function P23View({ runId, clip }: StepViewProps) {
-  const { items, error } = useItems(runId, clip);
-  if (!items?.length) return <Status items={items} error={error} />;
+export function P23View({ runId }: StepViewProps) {
+  const { data: items, error } = useCoc(runId);
+  if (!items?.length) return <CocStatus error={error} loading={!items} />;
   return (
     <section className="view">
-      <h2 className="first">Điểm tự kiểm của {items.length} câu</h2>
-      <p className="muted">Điểm chỉ để máy cảnh báo "cần người xem"; "sai" luôn là kết quả của người duyệt (P2.4).</p>
-      {items.map((it) => (
-        <div key={it.t_us} className="coccard">
-          <h3>Keyframe {fmtS(it.t_s)}</h3>
-          <Sentence item={it} />
-          <ScoreTable item={it} />
+      {items.map((item) => (
+        <div key={`${item.clip_id}/${item.t_us}`} className="coccard">
+          <KeyframeHeading item={item} />
+          <Sentence item={item} />
+          <ScoreTable item={item} />
         </div>
       ))}
     </section>

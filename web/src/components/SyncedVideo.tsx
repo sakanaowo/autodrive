@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 
 interface Props {
   src: string;
@@ -9,6 +10,7 @@ interface Props {
 
 /** Video that follows the shared cursor and moves it while playing or when its own scrubber is used. */
 export default function SyncedVideo({ src, cursorS, onTime }: Props) {
+  const t = useT();
   const ref = useRef<HTMLVideoElement>(null);
   const reported = useRef<number | null>(null); // last time this video sent to the cursor
   const target = useRef<number | null>(null); // last seek made to follow the cursor
@@ -57,8 +59,8 @@ export default function SyncedVideo({ src, cursorS, onTime }: Props) {
     <div className="syncedvideo">
       <video ref={ref} src={src} controls muted playsInline preload="auto"
         onLoadedData={() => setState("ready")} onError={() => setState("error")} />
-      {state === "loading" && <div className="video-overlay">Đang chuẩn bị video (lần đầu mất vài giây)...</div>}
-      {state === "error" && <div className="video-overlay error">Không mở được video.</div>}
+      {state === "loading" && <div className="video-overlay">{t("data.video_loading")}</div>}
+      {state === "error" && <div className="video-overlay error">{t("data.video_error")}</div>}
     </div>
   );
 }

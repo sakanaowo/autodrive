@@ -1,46 +1,90 @@
-import type { ReactNode } from "react";
 import type { FileInfo, KeyframeSource, Segment, Timeline } from "../api";
 import type { LaneSegment, TimelineLane } from "../components/Timeline";
 import { useCursor, useTimeline } from "../hooks";
+import { useT } from "../i18n";
+import { useReportFormatting } from "../panel/reportFormatting";
 
-export interface StepViewProps { runId: string; clip: string; files: FileInfo[]; /** a view that starts a job tells the page to reload when it ends */ onFinished?: () => void }
+export interface StepViewProps {
+  runId: string;
+  clip: string;
+  files: FileInfo[];
+  revision?: number;
+  onSaved?: () => void;
+  onFinished?: () => void;
+}
 
-export const findFile = (files: FileInfo[], re: RegExp) => files.find((f) => re.test(f.path)) ?? null;
+export const findFile = (files: FileInfo[], re: RegExp) => files.find((f) => re.test(f.path));
 
-const segs = (xs: Segment[]): LaneSegment[] => xs.map((s) => ({ ...s }));
+export function useDataFormatting() {
+  const { formatValue } = useReportFormatting();
+  return (value: number | null | undefined, unit: Parameters<typeof formatValue>[1] = "") =>
+    value == null ? "—" : formatValue(value, unit);
+}
 
-export const lanes = {
-  metaLong: (tl: Timeline): TimelineLane => ({ key: "meta_long", title: "Meta-action dọc", tone: 1, segments: segs(tl.lanes.meta_long) }),
-  metaLat: (tl: Timeline): TimelineLane => ({ key: "meta_lat", title: "Meta-action ngang", tone: 2, segments: segs(tl.lanes.meta_lat) }),
-  cutIn: (tl: Timeline, title = "Cut-in (máy)"): TimelineLane => ({ key: "cut_in", title, tone: 3, segments: segs(tl.lanes.cut_in) }),
-  human: (tl: Timeline): TimelineLane => ({ key: "human_cut_in", title: "Cut-in (người)", tone: 4, segments: segs(tl.lanes.human_cut_in) }),
-};
+export function useLanes() {
+  const t = useT();
+  const segmentLabels = (segments: Segment[], prefix: string): LaneSegment[] => segments.map((segment) => {
+    const key = `data.meta_action.${prefix}.${segment.label}`;
+    const label = t(key);
+    return { ...segment, label: label === key ? segment.label : label };
+  });
+
+  return {
+    metaLong: (tl: Timeline): TimelineLane => ({
+      key: "meta_long", title: t("data.timeline.meta_long"), tone: 1, segments: segmentLabels(tl.lanes.meta_long, "long"),
+    }),
+    metaLat: (tl: Timeline): TimelineLane => ({
+      key: "meta_lat", title: t("data.timeline.meta_lat"), tone: 2, segments: segmentLabels(tl.lanes.meta_lat, "lat"),
+    }),
+    cutIn: (tl: Timeline, title = t("data.timeline.cut_in")): TimelineLane => ({
+      key: "cut_in", title, tone: 3, segments: tl.lanes.cut_in,
+    }),
+    human: (tl: Timeline): TimelineLane => ({
+      key: "human_cut_in", title: t("data.timeline.human_cut_in"), tone: 4, segments: tl.lanes.human_cut_in,
+    }),
+  };
+}
 
 /** Timeline of the clip and the shared cursor, clamped to the clip. */
-export function useClipView(runId: string, clip: string) {
-  const { data: tl, error } = useTimeline(runId, clip);
-  const [t, setT] = useCursor();
-  const cursor = tl ? Math.min(t, tl.duration_s) : t;
-  return { tl, error, cursor, setCursor: setT };
+export function useClipView(runId: string, clip: string, revision?: number) {
+  const { data: tl, error } = useTimeline(runId, clip, revision);
+  const [time, setCursor] = useCursor();
+  const cursor = tl ? Math.min(time, tl.duration_s) : time;
+  return { tl, error, cursor, setCursor };
 }
 
-export function ViewStatus({ error, children }: { error: string | null; children?: ReactNode }) {
-  if (error) return <p className="error">Không tải được timeline của clip: {error}</p>;
-  return <p className="muted">{children ?? "Đang tải timeline..."}</p>;
+export function ViewStatus({ error }: { error: string | null }) {
+  const t = useT();
+  return error
+    ? <p className="error">{t("data.timeline_error", { error })}</p>
+    : <p className="muted">{t("panel.loading")}</p>;
 }
 
-export const num = (v: number | null | undefined, digits = 2) => (v == null ? "–" : v.toFixed(digits));
+export function useKeyframeText() {
+  const t = useT();
+  const format = useDataFormatting();
 
-export function sourceText(s: KeyframeSource): string {
-  if (s.kind === "cut_in") return `cut-in #${s.track_id ?? "?"}${s.side ? ` từ bên ${s.side === "right" ? "phải" : "trái"}` : ""}`;
-  const span = s.start_s != null && s.end_s != null ? ` (${num(s.start_s)}–${num(s.end_s)} s)` : "";
-  return `${(s.tag ?? s.kind).replace(/^ego\./, "")}${span}`;
-}
+  function sourceText(source: KeyframeSource): string {
+    if (source.kind === "cut_in") {
+      const track = source.track_id ?? "?";
+      return source.side
+        ? t("data.keyframe_cut_in_side", { track, side: t(`data.side.${source.side}`) })
+        : t("data.keyframe_cut_in", { track });
+    }
+    const tag = (source.tag ?? source.kind).replace(/^ego\./, "");
+    const key = `data.meta_action.${tag}`;
+    const label = t(key);
+    const span = source.start_s != null && source.end_s != null
+      ? ` (${format(source.start_s)}–${format(source.end_s, "s")})` : "";
+    return `${label === key ? tag : label}${span}`;
+  }
 
-export function statusText(status: string): string {
-  if (status === "ok") return "dùng";
-  if (status === "outside_window") return "ngoài cửa sổ: không đủ lịch sử hoặc tương lai quanh t0";
-  if (status.startsWith("invalid_sample")) return `mẫu không hợp lệ (${status.replace(/^invalid_sample:\s*/, "")})`;
-  if (status.startsWith("frames:")) return `thiếu frame (${status.replace(/^frames:\s*/, "")})`;
-  return status;
+  function statusText(status: string): string {
+    const [reason, ...detail] = status.split(":");
+    const key = `data.keyframe_status.${reason}`;
+    const label = t(key, { detail: detail.join(":").trim() });
+    return label === key ? status : label;
+  }
+
+  return { sourceText, statusText };
 }

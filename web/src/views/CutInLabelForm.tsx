@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
 import { getCutInLabels, getJobLog, putCutInLabels, startJob, type CutInLabel } from "../api";
 
 /** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
 interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string; extra: Record<string, unknown> }
+const TIME_FIELDS = ["start", "enter", "end"] as const;
+type TimeField = typeof TIME_FIELDS[number];
+type Message =
+  | { kind: "saved"; count: number }
+  | { kind: "error"; operation: "load" | "save"; error: string }
+  | { kind: "invalid"; number: number; field: TimeField; missing: boolean };
 
 const emptyRow = (): Row => ({ start: "", enter: "", end: "", cls: "car", side: "right", moving: false, note: "", extra: {} });
 const fmt = (v: number | null | undefined) => (v == null ? "" : (Math.round(v * 100) / 100).toFixed(2));
@@ -13,55 +20,52 @@ const fromLabel = (l: CutInLabel): Row => ({
   moving: l.start_observed === false, note: l.note ?? "",
 });
 
-function toLabel(r: Row, i: number): CutInLabel {
-  const num = (s: string, name: string, required: boolean) => {
-    if (s.trim() === "") {
-      if (required) throw new Error(`Đoạn ${i + 1}: chưa nhập ${name}`);
-      return null;
-    }
-    const v = Number(s);
-    if (!Number.isFinite(v)) throw new Error(`Đoạn ${i + 1}: ${name} không phải số`);
-    return v;
-  };
-  const enter = num(r.enter, "enter", false);
+function toLabel(r: Row): CutInLabel {
   return {
-    ...r.extra, start_s: num(r.start, "start", true) as number, ...(enter == null ? {} : { enter_s: enter }),
-    end_s: num(r.end, "end", true) as number, cls: r.cls, side: r.side,
+    ...r.extra, start_s: Number(r.start), ...(r.enter.trim() ? { enter_s: Number(r.enter) } : {}),
+    end_s: Number(r.end), cls: r.cls, side: r.side,
     ...(r.moving ? { start_observed: false } : {}), note: r.note,
   };
 }
 
 interface Props {
   runId: string; clip: string;
-  /** Current video time (s), the value "lấy t" copies. */
+  /** Current video time (s), the time copied by the form. */
   cursor: number;
   /** Called when the T3e job ends, so the page reloads scores and the human lane. */
   onJobDone?: () => void;
+  onSaved?: () => void;
 }
 
 /** Form to label the clip's cut-ins by hand: start / enter / end per segment, saved to human_labels/<clip>.yaml. */
-export default function CutInLabelForm({ runId, clip, cursor, onJobDone }: Props) {
+export default function CutInLabelForm({ runId, clip, cursor, onJobDone, onSaved }: Props) {
+  const t = useT();
   const [rows, setRows] = useState<Row[]>([]);
   const [labeled, setLabeled] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [msg, setMsg] = useState<{ kind: "saved" | "error" | "info"; text: string } | null>(null);
+  const [msg, setMsg] = useState<Message | null>(null);
   const [dirty, setDirty] = useState(false);
   const [comments, setComments] = useState(false);
   const [tail, setTail] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const mounted = useRef(false);
   const [job, setJob] = useState<"idle" | "running" | "done" | "failed">("idle");
   const timer = useRef<number | null>(null);
   const done = useRef(onJobDone);
   done.current = onJobDone;
   const stopPolling = () => { if (timer.current !== null) { window.clearInterval(timer.current); timer.current = null; } };
-  useEffect(() => stopPolling, []); // no polling after unmount
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; stopPolling(); };
+  }, []);
 
   useEffect(() => {
     let live = true;
     setLoaded(false); setMsg(null); setDirty(false); setSaved(false); setJob("idle");
     getCutInLabels(runId, clip)
       .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setLoaded(true); } })
-      .catch((e: Error) => { if (live) setMsg({ kind: "error", text: `Không tải được nhãn: ${e.message}` }); });
+      .catch((e: Error) => { if (live) setMsg({ kind: "error", operation: "load", error: e.message }); });
     return () => { live = false; };
   }, [runId, clip]);
 
@@ -69,89 +73,109 @@ export default function CutInLabelForm({ runId, clip, cursor, onJobDone }: Props
     setRows((rs) => rs.map((r, k) => (k === i ? { ...r, ...patch } : r)));
     setDirty(true); setMsg(null);
   };
-  const grab = (i: number, key: "start" | "enter" | "end") => edit(i, { [key]: cursor.toFixed(2) });
+  const grab = (i: number, key: TimeField) => edit(i, { [key]: cursor.toFixed(2) });
 
   const save = () => {
-    let labels: CutInLabel[];
-    try { labels = rows.map(toLabel); } catch (e) { setMsg({ kind: "error", text: (e as Error).message }); return; }
-    putCutInLabels(runId, clip, labels)
+    for (const [index, row] of rows.entries()) {
+      const field = TIME_FIELDS.find((key) =>
+        row[key].trim() ? !Number.isFinite(Number(row[key])) : key !== "enter");
+      if (field) {
+        setMsg({ kind: "invalid", number: index + 1, field, missing: !row[field].trim() });
+        return;
+      }
+    }
+
+    setSaving(true);
+    setMsg(null);
+    putCutInLabels(runId, clip, rows.map(toLabel))
       .then((r) => {
         setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setDirty(false); setSaved(true);
-        setMsg({ kind: "saved", text: `Đã lưu ${r.labels.length} đoạn.` });
+        setMsg({ kind: "saved", count: r.labels.length });
+        onSaved?.();
       })
-      .catch((e: Error) => setMsg({ kind: "error", text: e.message }));
+      .catch((e: Error) => setMsg({ kind: "error", operation: "save", error: e.message }))
+      .finally(() => setSaving(false));
   };
 
   const runT3e = () => {
+    setJob("running"); setMsg(null); setTail([]);
     startJob(runId, ["t3e"], true).then((j) => {
-      setJob("running"); setMsg(null); setTail([]);
+      if (!mounted.current) return;
       stopPolling();
       timer.current = window.setInterval(() => {
         getJobLog(j.job_id, 0).then((l) => {
-          if (l.status === "running") return;
+          if (!mounted.current || l.status === "running") return;
           stopPolling();
           setJob(l.status === "failed" ? "failed" : "done");
           setTail(l.lines.slice(-8));
           if (l.status !== "failed") done.current?.();
         }).catch(() => undefined);
       }, 1200);
-    }).catch((e: Error) => setMsg({ kind: "error", text: e.message }));
+    }).catch((e: Error) => {
+      setJob("failed");
+      setTail([e.message]);
+    });
   };
 
-  if (!loaded) return <p className={msg?.kind === "error" ? "error" : "muted"}>{msg?.text ?? "Đang tải nhãn..."}</p>;
+  let message: string | undefined;
+  if (msg?.kind === "saved") message = t("data.label.saved", { count: msg.count });
+  else if (msg?.kind === "error") message = t(`data.label.${msg.operation}_error`, { error: msg.error });
+  else if (msg?.kind === "invalid") {
+    message = t(msg.missing ? "data.label.missing" : "data.label.number", {
+      number: msg.number, field: t(`data.${msg.field}`),
+    });
+  }
+
+  if (!loaded) return <p className={message ? "error" : "muted"}>{message ?? t("panel.loading")}</p>;
   return (
     <section className="labelform">
-      <h2>Gán nhãn cut-in (người)</h2>
-      <p className="muted">
-        Tua video tới đúng frame rồi bấm "lấy t". Định nghĩa các mốc: docs/labeling/cut_in.md.
-        {labeled ? " Clip đã gán nhãn." : " Clip chưa gán nhãn: lưu với 0 đoạn nghĩa là clip không có cut-in."}
-      </p>
+      <h3>{t("data.label.heading")}</h3>
+      {!labeled && <p className="muted">{t("data.label.empty")}</p>}
       {rows.map((r, i) => (
-        <fieldset key={i} className="labelrow">
-          <legend>Đoạn cut-in {i + 1}</legend>
-          {(["start", "enter", "end"] as const).map((k) => (
-            <label key={k}>{k}
+        <fieldset key={i} className="labelrow" disabled={saving}>
+          <legend>{t("data.label.segment", { number: i + 1 })}</legend>
+          {TIME_FIELDS.map((k) => (
+            <label key={k}>{t(`data.${k}`)}
               <span className="timefield">
                 <input type="number" step="0.01" min="0" value={r[k]} onChange={(e) => edit(i, { [k]: e.target.value })} />
-                <button type="button" className="plain" onClick={() => grab(i, k)}>lấy t</button>
+                <button type="button" className="plain" title={t("data.label.grab_time")} onClick={() => grab(i, k)}>{t("data.label.grab")}</button>
               </span>
             </label>
           ))}
-          <label>loại xe
+          <label>{t("data.label.vehicle")}
             <select value={r.cls} onChange={(e) => edit(i, { cls: e.target.value })}>
-              <option value="car">car</option><option value="bus">bus</option><option value="truck">truck</option>
+              {["car", "bus", "truck"].map((vehicle) => <option value={vehicle} key={vehicle}>{t(`data.label.vehicle.${vehicle}`)}</option>)}
             </select>
           </label>
-          <label>vào từ
+          <label>{t("data.side")}
             <select value={r.side} onChange={(e) => edit(i, { side: e.target.value })}>
-              <option value="left">trái</option><option value="right">phải</option>
+              <option value="left">{t("data.side.left")}</option><option value="right">{t("data.side.right")}</option>
             </select>
           </label>
           <label className="inline"><input type="checkbox" checked={r.moving} onChange={(e) => edit(i, { moving: e.target.checked })} />
-            đã chuyển động khi mới xuất hiện</label>
-          <label className="wide">ghi chú
+            {t("data.label.moving")}</label>
+          <label className="wide">{t("data.note")}
             <input type="text" value={r.note} onChange={(e) => edit(i, { note: e.target.value })} />
           </label>
-          <button type="button" className="plain" onClick={() => { setRows((rs) => rs.filter((_, k) => k !== i)); setDirty(true); setMsg(null); }}>Xoá đoạn</button>
+          <button type="button" className="plain" onClick={() => { setRows((rs) => rs.filter((_, k) => k !== i)); setDirty(true); setMsg(null); }}>{t("data.label.remove")}</button>
         </fieldset>
       ))}
-      {comments && <p className="muted">Lưu sẽ ghi lại file: chú thích trong thân file không giữ, bản cũ lưu ở human_labels/.history/</p>}
+      {comments && <p className="muted">{t("data.label.backup", { path: "human_labels/.history/" })}</p>}
       <div className="saverow">
-        <button type="button" className="plain" onClick={() => { setRows((rs) => [...rs, emptyRow()]); setDirty(true); setMsg(null); }}>+ thêm đoạn</button>
-        <button type="button" onClick={save} disabled={!dirty && labeled}>Lưu</button>
-        {msg && <span className={msg.kind === "saved" ? "saved" : msg.kind === "error" ? "error" : "muted"}>{msg.text}</span>}
-        {dirty && !msg && <span className="muted">Chưa lưu</span>}
+        <button type="button" className="plain" disabled={saving} onClick={() => { setRows((rs) => [...rs, emptyRow()]); setDirty(true); setMsg(null); }}>{t("data.label.add")}</button>
+        <button type="button" onClick={save} disabled={saving || (!dirty && labeled)}>{t(saving ? "data.saving" : "data.save")}</button>
+        {message && <span className={msg?.kind === "saved" ? "saved" : "error"} role="status">{message}</span>}
+        {dirty && !saving && !msg && <span className="muted">{t("data.label.unsaved")}</span>}
       </div>
       {saved && !dirty && (
         <div className="saverow">
-          <button type="button" onClick={runT3e} disabled={job === "running"}>Chạy lại T3e</button>
+          <button type="button" onClick={runT3e} disabled={job === "running"}>{t("data.label.rerun")}</button>
           <span className="muted">
-            {job === "idle" && "Tính lại điểm với nhãn vừa lưu (mọi clip của run)."}
-            {job === "running" && "T3e đang chạy..."}
-            {job === "done" && "T3e xong, điểm và nhãn trên timeline đã được tải lại."}
-            {job === "failed" && "T3e lỗi."}
+            {job === "running" && t("data.label.rerun_running")}
+            {job === "done" && t("data.label.rerun_done")}
+            {job === "failed" && t("data.label.rerun_error")}
           </span>
-          {job === "failed" && <pre className="mono">{tail.join("\n") || "(không có log)"}</pre>}
+          {job === "failed" && <pre className="mono">{tail.join("\n") || t("technical.no_log")}</pre>}
         </div>
       )}
     </section>

@@ -1,3 +1,7 @@
+import { useT } from "../i18n";
+import { useReportFormatting } from "../panel/reportFormatting";
+import { MediaCaption } from "./ColorLegend";
+
 type Pt = number[];
 
 interface Props {
@@ -18,6 +22,8 @@ function gridStep(span: number): number {
 
 /** Top-down view in the t0 vehicle frame: x (forward) goes up, y (left) goes left, equal scale, ego at the origin. */
 export default function TrajectoryPlot({ history, future, decoded, size = 380 }: Props) {
+  const t = useT();
+  const { formatValue } = useReportFormatting();
   const all = [[0, 0], ...history, ...future, ...(decoded ?? [])];
   const sx = (p: Pt) => -p[1]; // screen right = vehicle right = -y
   const sy = (p: Pt) => -p[0]; // screen down = -x
@@ -39,23 +45,24 @@ export default function TrajectoryPlot({ history, future, decoded, size = 380 }:
   return (
     <figure className="trajplot">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img"
-        aria-label="Quỹ đạo nhìn từ trên: x tới trước hướng lên, y trái sang trái">
+        aria-label={t("data.trajectory")}>
         {v.map((k) => <line key={`v${k}`} className="plot-grid" x1={X(k)} x2={X(k)} y1={pad} y2={size - pad} />)}
         {h.map((k) => <line key={`h${k}`} className="plot-grid" y1={Y(k)} y2={Y(k)} x1={pad} x2={size - pad} />)}
-        {v.map((k) => <text key={`vt${k}`} className="plot-axis" x={X(k)} y={size - 3} textAnchor="middle">y {-k} m</text>)}
-        {h.map((k) => <text key={`ht${k}`} className="plot-axis" x={2} y={Y(k) - 2}>x {-k} m</text>)}
+        {v.map((k) => <text key={`vt${k}`} className="plot-axis" x={X(k)} y={size - 3} textAnchor="middle">y {formatValue(-k || 0, "m")}</text>)}
+        {h.map((k) => <text key={`ht${k}`} className="plot-axis" x={2} y={Y(k) - 2}>x {formatValue(-k || 0, "m")}</text>)}
         <path d={path(history)} className="traj-history" />
         <path d={path(future)} className="traj-future" />
         {decoded && <path d={path(decoded)} className="traj-decoded" />}
         {end && <circle cx={X(sx(end))} cy={Y(sy(end))} r={4} className="traj-end" />}
-        {end && <text x={X(sx(end)) + 7} y={Y(sy(end)) + 4} className="plot-value">{(future.length * STEP_S).toFixed(1)} s</text>}
+        {end && <text x={X(sx(end)) + 7} y={Y(sy(end)) + 4} className="plot-value">{formatValue(future.length * STEP_S, "s")}</text>}
         <path d={`M${X(0)} ${Y(0) - 9} L${X(0) + 6} ${Y(0) + 6} L${X(0) - 6} ${Y(0) + 6} Z`} className="traj-ego" />
       </svg>
-      <figcaption className="muted">
-        <span className="sw sw-history" /> quá khứ (1.6 s) <span className="sw sw-future" /> tương lai thật
-        {decoded && <> <span className="sw sw-decoded" /> giải mã từ 128 token</>}
-        <br />nhìn từ trên: xe ở gốc, hướng lên là phía trước, bên trái xe nằm bên trái hình
-      </figcaption>
+      <MediaCaption items={[
+        { label: t("data.sample_past"), color: "var(--muted)" },
+        { label: t("data.trajectory_future"), color: "var(--ok)" },
+        ...(decoded ? [{ label: t("data.trajectory_decoded"), color: "var(--tone-3)", mark: "dashed" as const }] : []),
+        { label: t("data.trajectory_ego"), color: "var(--accent)" },
+      ]} />
     </figure>
   );
 }

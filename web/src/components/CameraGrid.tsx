@@ -1,26 +1,36 @@
 import { frameUrl } from "../api";
 import { useDebounced } from "../hooks";
+import { useT } from "../i18n";
+import { useReportFormatting } from "../panel/reportFormatting";
+import { MediaCaption } from "./ColorLegend";
 
 /** Vehicle layout: front row, sides, rear row. */
-export const CAMERA_ORDER: [string, string][] = [
-  ["CAM_P_FL", "Trước trái"], ["CAM_P_F", "Trước"], ["CAM_P_FR", "Trước phải"], ["CAM_P_L", "Trái"],
-  ["CAM_P_R", "Phải"], ["CAM_P_LB", "Sau trái"], ["CAM_P_B", "Sau"], ["CAM_P_RB", "Sau phải"],
-];
+export const CAMERA_ORDER = ["FL", "F", "FR", "L", "R", "LB", "B", "RB"].map((position) => ({
+  cam: `CAM_P_${position}`,
+  captionKey: `data.camera.${position}`,
+}));
 
 interface Props { runId: string; clip: string; cameras: string[]; tS: number }
 
 /** The clip's cameras at the cursor time (latest frame not after it); requests wait until dragging pauses. */
 export default function CameraGrid({ runId, clip, cameras, tS }: Props) {
-  const t = useDebounced(Math.round(tS * 100) / 100, 150);
-  const shown = CAMERA_ORDER.filter(([cam]) => cameras.includes(cam));
+  const t = useT();
+  const { formatValue } = useReportFormatting();
+  const time = useDebounced(Math.round(tS * 100) / 100, 150);
+  const shown = CAMERA_ORDER.filter(({ cam }) => cameras.includes(cam));
+
   return (
-    <div className="cameragrid">
-      {shown.map(([cam, caption]) => (
-        <figure key={cam}>
-          <img src={frameUrl(runId, clip, cam, t, 480)} alt={`${caption} tại ${t.toFixed(2)} s`} />
-          <figcaption>{caption} <span className="mono muted">{cam}</span></figcaption>
-        </figure>
-      ))}
-    </div>
+    <figure className="data-media">
+      <div className="cameragrid">
+        {shown.map(({ cam, captionKey }) => (
+          <figure key={cam}>
+            <img src={frameUrl(runId, clip, cam, time, 480)}
+              alt={t("data.camera_at", { camera: t(captionKey), time: formatValue(time, "s") })} />
+            <figcaption>{t(captionKey)} <span className="mono muted">{cam}</span></figcaption>
+          </figure>
+        ))}
+      </div>
+      <MediaCaption items={[{ label: t("data.camera_color") }]} />
+    </figure>
   );
 }

@@ -1,172 +1,170 @@
 import { useMemo } from "react";
-import { frameByIdxUrl, type SampleDetail, type SampleItem } from "../api";
-import { fmtS } from "../components/Timeline";
+import { clipLabel, frameByIdxUrl, type SampleDetail, type SampleItem } from "../api";
+import { CAMERA_ORDER } from "../components/CameraGrid";
+import { MediaCaption } from "../components/ColorLegend";
 import TokenStrip from "../components/TokenStrip";
 import TrajectoryPlot from "../components/TrajectoryPlot";
-import { CAMERA_ORDER } from "../components/CameraGrid";
 import { useCursor, useDebounced, useSample, useSamples } from "../hooks";
-import { num, type StepViewProps } from "./common";
+import { useT } from "../i18n";
+import { useDataFormatting, type StepViewProps } from "./common";
 
 type Phase = 1 | 2;
 
-const SOURCE_TEXT: Record<string, string> = { vlm: "VLM, người duyệt ok", human_corrected: "người sửa" };
-const HISTORY_BINS = 1000, FUTURE_BINS = 3000;
+const HISTORY_BINS = 1000;
+const FUTURE_BINS = 3000;
 
-/** Move the page to another clip and time (the hash is the page state). */
-function goTo(clip: string, t: number) {
-  const [path, q = ""] = window.location.hash.split("?");
-  const params = new URLSearchParams(q);
+function sampleHash(clip: string, time: number) {
+  const [path, query = ""] = window.location.hash.split("?");
+  const params = new URLSearchParams(query);
   params.set("clip", clip);
-  params.set("t", t.toFixed(2));
-  window.location.hash = `${path}?${params.toString()}`;
+  params.set("t", time.toFixed(2));
+  return `${path}?${params}`;
 }
 
-function nearest(items: SampleItem[], t: number): SampleItem | null {
+function nearest(items: SampleItem[], time: number): SampleItem | null {
   let best: SampleItem | null = null;
-  for (const it of items) if (!best || Math.abs(it.t0_s - t) < Math.abs(best.t0_s - t)) best = it;
+  for (const item of items) {
+    if (!best || Math.abs(item.t0_s - time) < Math.abs(best.t0_s - time)) best = item;
+  }
   return best;
 }
 
-function Summary({ summary }: { summary: Record<string, unknown> }) {
-  const err = summary.future_xy_err_max_m as { median: number; max: number } | null | undefined;
-  return (
-    <table className="kv">
-      <tbody>
-        <tr><th>Số mẫu</th><td>{String(summary.num_samples ?? "–")}</td></tr>
-        <tr><th>Lệch xy giữa tương lai giải mã từ token và tương lai thật</th>
-          <td>{err ? `trung vị ${num(err.median, 3)} m, lớn nhất ${num(err.max, 3)} m` : "–"}</td></tr>
-        <tr><th>Lệch z (z không mã hoá)</th><td>{num(summary.future_z_drop_max_m as number | undefined, 3)} m lớn nhất</td></tr>
-        <tr><th>Token chạm biên bin</th><td>{String(summary.saturated_tokens ?? "–")}</td></tr>
-      </tbody>
-    </table>
-  );
-}
-
-const CHECK_TEXT: Record<string, string> = {
-  future_xy_err_max_m: "Lệch xy lớn nhất sau khi giải mã (m)",
-  future_z_drop_m: "Độ cao tương lai thay đổi (m)",
-  saturated_tokens: "Token chạm biên bin",
-};
-
-/** One sample: 8 cameras x 4 frames, the trajectory, the tokens, its checks (and the CoC sentence in phase 2). */
-function SampleDetailView({ runId, phase, d }: { runId: string; phase: Phase; d: SampleDetail }) {
-  const cams = CAMERA_ORDER.filter(([c]) => d.cameras.includes(c));
+function SampleDetailView({ runId, sample }: { runId: string; sample: SampleDetail }) {
+  const t = useT();
+  const format = useDataFormatting();
+  const cameras = CAMERA_ORDER.filter(({ cam }) => sample.cameras.includes(cam));
   return (
     <>
-      {phase === 2 && d.cot && (
-        <blockquote className="cot"><span className="muted">Câu CoC trước quỹ đạo:</span> {d.cot}</blockquote>
-      )}
-      <h2>8 camera × 4 frame quanh t0 = {fmtS(d.t0_s)}</h2>
-      <div className="framegrid">
-        {cams.map(([cam, caption]) => (
-          <div key={cam} className="framerow">
-            <div className="framecap">{caption} <span className="mono muted">{cam}</span></div>
-            {d.frames[cam].map((f, i) => (
-              <figure key={i} className="plain">
-                <img loading="lazy" src={frameByIdxUrl(runId, d.clip_id, cam, f.idx, 240)} alt={`${caption}, frame ${i}`} />
-                <figcaption className="mono muted">frame {i} · {fmtS(f.t_s)}</figcaption>
-              </figure>
-            ))}
-          </div>
-        ))}
-      </div>
+      {sample.cot && <blockquote className="cot"><span className="muted">{t("data.sample_cot")} · </span>{sample.cot}</blockquote>}
+      <h3>{t("data.sample_frames", { time: format(sample.t0_s, "s") })}</h3>
+      <figure className="data-media">
+        <div className="framegrid">
+          {cameras.map(({ cam, captionKey }) => (
+            <div key={cam} className="framerow">
+              <div className="framecap">{t(captionKey)} <span className="mono muted">{cam}</span></div>
+              {sample.frames[cam].map((frame, index) => (
+                <figure key={index} className="plain">
+                  <img loading="lazy" src={frameByIdxUrl(runId, sample.clip_id, cam, frame.idx, 240)}
+                    alt={t("data.camera_at", { camera: t(captionKey), time: format(frame.t_s, "s") })} />
+                  <figcaption className="mono muted">{t("data.sample_frame", {
+                    index: format(index, "count"), time: format(frame.t_s, "s"),
+                  })}</figcaption>
+                </figure>
+              ))}
+            </div>
+          ))}
+        </div>
+        <MediaCaption items={[{ label: t("data.camera_color") }]} />
+      </figure>
       <div className="media-pair">
         <div>
-          <h2>Quỹ đạo</h2>
-          <TrajectoryPlot history={d.history_xyz} future={d.future_xyz} decoded={d.decoded_future_xyz} />
-          {d.decoded_error && (
-            <p className="muted">Không giải mã được token tương lai: {d.decoded_error}. Hình chỉ có quỹ đạo thật.</p>
-          )}
+          <h3>{t("data.trajectory")}</h3>
+          <TrajectoryPlot history={sample.history_xyz} future={sample.future_xyz} decoded={sample.decoded_future_xyz} />
+          {sample.decoded_error && <p className="muted">{t("data.sample_decode_error", { error: sample.decoded_error })}</p>}
         </div>
         <div>
-          <h2>Kiểm tra của mẫu</h2>
+          <h3>{t("data.sample_checks")}</h3>
           <table className="kv">
             <tbody>
-              {Object.entries(d.checks).map(([k, v]) => <tr key={k}><th>{CHECK_TEXT[k] ?? k}</th><td>{String(v)}</td></tr>)}
+              {Object.entries(sample.checks).map(([key, value]) => {
+                const labelKey = `data.sample_check.${key}`;
+                const label = t(labelKey);
+                const unit = key === "saturated_tokens" ? "count" : key.endsWith("_m") ? "m" : "";
+                return <tr key={key}><th>{label === labelKey ? key : label}</th><td>{format(value, unit)}</td></tr>;
+              })}
             </tbody>
           </table>
         </div>
       </div>
-      <h2>Token</h2>
-      <TokenStrip title="Quá khứ" tokens={d.history_tokens} bins={HISTORY_BINS} group={3}
-        names={["x", "y", "z"]} stepName="bước dịch" />
-      <TokenStrip title="Tương lai" tokens={d.future_tokens} bins={FUTURE_BINS} group={2}
-        names={["gia tốc", "độ cong"]} stepName="bước" />
+      <TokenStrip title={t("data.sample_past")} tokens={sample.history_tokens} bins={HISTORY_BINS} group={3}
+        names={["x", "y", "z"]} stepName={t("data.sample_step_displacement")} />
+      <TokenStrip title={t("data.sample_future")} tokens={sample.future_tokens} bins={FUTURE_BINS} group={2}
+        names={[t("data.sample_accel"), t("data.sample_curvature")]} stepName={t("data.sample_step")} />
     </>
   );
 }
 
 function SamplesView({ runId, clip, phase }: StepViewProps & { phase: Phase }) {
+  const t = useT();
+  const format = useDataFormatting();
   const { data: list, error } = useSamples(runId, phase);
   const [cursor, setCursor] = useCursor();
-  const mine = useMemo(() => (list?.items ?? []).filter((i) => i.clip_id === clip), [list, clip]);
-  const selected = nearest(mine, cursor);
+  const items = useMemo(() => (list?.items ?? []).filter((item) => item.clip_id === clip), [list, clip]);
+  const selected = nearest(items, cursor) ?? (phase === 2 ? list?.items[0] : null);
   const id = useDebounced(selected?.id ?? null, 150);
   const { data: detail, error: detailError } = useSample(runId, phase, id);
 
-  if (error) return <p className="error">Không tải được danh sách mẫu: {error}</p>;
-  if (!list) return <p className="muted">Đang tải...</p>;
-  const index = selected ? mine.indexOf(selected) : 0;
+  if (error) return <p className="error">{t("data.sample_list_error", { error })}</p>;
+  if (!list) return <p className="muted">{t("panel.loading")}</p>;
+  const index = selected ? items.indexOf(selected) : 0;
 
   return (
     <section className="view">
-      <h2 className="first">{list.count} mẫu{phase === 2 ? `, ${list.skipped?.length ?? 0} câu bị bỏ` : ""}</h2>
-      <Summary summary={list.checks_summary} />
-
       {phase === 2 && (
         <>
-          <h2>Mẫu</h2>
-          <table className="grid">
-            <thead><tr><th>Clip</th><th>t0</th><th>Nguồn câu</th><th>Câu CoC</th></tr></thead>
-            <tbody>
-              {list.items.map((it) => (
-                <tr key={it.id} className={`clickable${it.id === selected?.id ? " active" : ""}`}
-                  onClick={() => goTo(it.clip_id, it.t0_s)}>
-                  <td className="mono">{it.clip_id.slice(4, 6)}/{it.clip_id.slice(6, 8)}</td>
-                  <td className="mono">{fmtS(it.t0_s)}</td>
-                  <td>{SOURCE_TEXT[it.cot_source ?? ""] ?? it.cot_source ?? "–"}</td>
-                  <td>{it.cot}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <h2>Câu bị bỏ</h2>
-          {list.skipped?.length ? (
+          <div className="data-table-scroll">
             <table className="grid">
-              <thead><tr><th>Clip</th><th>t0</th><th>Lý do</th><th>Câu của VLM</th></tr></thead>
+              <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("metric.P2.5.source")}</th><th>{t("data.sample_cot")}</th></tr></thead>
               <tbody>
-                {list.skipped.map((s, i) => (
-                  <tr key={i}>
-                    <td className="mono">{s.clip_id.slice(4, 6)}/{s.clip_id.slice(6, 8)}</td>
-                    <td className="mono">{fmtS(s.t0_s)}</td>
-                    <td>{s.reason}</td>
-                    <td>{s.vlm_cot}</td>
-                  </tr>
-                ))}
+                {list.items.map((item) => {
+                  const href = sampleHash(item.clip_id, item.t0_s);
+                  const sourceKey = `metric.P2.5.source.${item.cot_source}`;
+                  const source = t(sourceKey);
+                  return (
+                    <tr key={item.id} className={`clickable${item.id === selected?.id ? " active" : ""}`}
+                      onClick={(event) => { if (!(event.target instanceof HTMLAnchorElement)) window.location.hash = href; }}>
+                      <td className="mono" title={item.clip_id}>{clipLabel(item.clip_id)}</td>
+                      <td className="mono"><a href={href} aria-current={item.id === selected?.id || undefined}>{format(item.t0_s, "s")}</a></td>
+                      <td>{source === sourceKey ? item.cot_source ?? "—" : source}</td>
+                      <td>{item.cot}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          ) : <p className="muted">Không có: mọi câu đã duyệt đều thành mẫu.</p>}
-        </>
-      )}
-
-      {phase === 1 && mine.length > 0 && (
-        <>
-          <h2>Chọn mẫu của clip này</h2>
-          <div className="sampleslider">
-            <input type="range" min={0} max={mine.length - 1} value={index} aria-label="Chọn mẫu theo t0"
-              onChange={(e) => setCursor(mine[Number(e.target.value)].t0_s)} />
-            <span className="mono">{selected ? fmtS(selected.t0_s) : "–"} · mẫu {index + 1}/{mine.length}</span>
           </div>
+          {!!list.skipped?.length && (
+            <div className="data-table-scroll">
+              <table className="grid">
+                <caption>{t("data.sample_skipped")}</caption>
+                <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("data.reason")}</th><th>{t("data.coc_sentence")}</th></tr></thead>
+                <tbody>
+                  {list.skipped.map((sample, index) => {
+                    const key = `metric.P2.5.skipped.${sample.reason}`;
+                    const reason = t(key);
+                    return (
+                      <tr key={index}>
+                        <td className="mono" title={sample.clip_id}>{clipLabel(sample.clip_id)}</td>
+                        <td className="mono">{format(sample.t0_s, "s")}</td>
+                        <td>{reason === key ? sample.reason : reason}</td>
+                        <td>{sample.vlm_cot}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
 
-      {mine.length === 0 && <p className="muted">Clip này không có mẫu.</p>}
-      {detailError && <p className="error">Không tải được mẫu: {detailError}</p>}
-      {detail && detail.id === selected?.id && <SampleDetailView runId={runId} phase={phase} d={detail} />}
-      {selected && !detail && !detailError && <p className="muted">Đang tải mẫu...</p>}
+      {phase === 1 && selected && (
+        <div className="sampleslider">
+          <input type="range" min={0} max={items.length - 1} value={index} aria-label={t("data.sample_select")}
+            onChange={(event) => setCursor(items[Number(event.target.value)].t0_s)} />
+          <span className="mono">{format(selected.t0_s, "s")} · {t("data.sample_index", {
+            index: format(index + 1, "count"), total: format(items.length, "count"),
+          })}</span>
+        </div>
+      )}
+
+      {!selected && <p className="muted">{t(phase === 1 ? "data.sample_none" : "panel.no_result")}</p>}
+      {detailError && <p className="error">{t("data.sample_error", { error: detailError })}</p>}
+      {detail && detail.id === selected?.id && <SampleDetailView runId={runId} sample={detail} />}
+      {selected && !detail && !detailError && <p className="muted">{t("panel.loading")}</p>}
     </section>
   );
 }
 
-export const P11View = (p: StepViewProps) => <SamplesView {...p} phase={1} />;
-export const P25View = (p: StepViewProps) => <SamplesView {...p} phase={2} />;
+export const P11View = (props: StepViewProps) => <SamplesView {...props} phase={1} />;
+export const P25View = (props: StepViewProps) => <SamplesView {...props} phase={2} />;
