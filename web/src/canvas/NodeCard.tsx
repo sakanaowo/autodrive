@@ -1,10 +1,14 @@
-import { Handle, type Node, type NodeProps } from "@xyflow/react";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import type { NodeReport, PipelineNode } from "../api";
 import { TermContextProvider, useTermText } from "../components/Term";
 import { useT } from "../i18n";
-import { PORTS } from "./layout";
+import { CHECK_STEPS, PORTS } from "./layout";
 
-export type StepNode = Node<{ step: PipelineNode; report?: NodeReport }, "step">;
+export type StepNode = Node<{
+  step: PipelineNode;
+  report?: NodeReport;
+  relation?: "input" | "consumer";
+}, "step">;
 export type IconKind = "api" | "human" | "export";
 
 const iconPaths: Record<IconKind, string> = {
@@ -21,19 +25,37 @@ export function PipelineIcon({ kind }: { kind: IconKind }) {
   );
 }
 
-export default function NodeCard({ data: { step, report } }: NodeProps<StepNode>) {
+const sides = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
+
+export function CardHandle({ port }: { port: keyof typeof PORTS }) {
+  const { type, side, y } = PORTS[port];
+  return (
+    <Handle
+      id={port}
+      type={type}
+      position={sides[side]}
+      style={side === "left" || side === "right" ? { top: `${y * 100}%` } : undefined}
+      isConnectable={false}
+    />
+  );
+}
+
+export default function NodeCard({ data: { step, report, relation } }: NodeProps<StepNode>) {
   const t = useT();
   const withTerms = useTermText();
+  const name = t(`node.${step.id}.name`);
+  const goal = t(`node.${step.id}.goal`);
   const isExport = step.kind === "export";
   const className = [
     "pipeline-card",
     isExport && "pipeline-card-export",
+    CHECK_STEPS.has(step.id) && "pipeline-card-check",
     report && `pipeline-status-${report.status}`,
   ].filter(Boolean).join(" ");
 
   return (
     <TermContextProvider lane={step.lane}>
-      <div className={className}>
+      <div className={className} data-relation={relation}>
         <div className="pipeline-card-meta">
           <span className="pipeline-card-id">{step.id}</span>
           {step.cost && <span title={t(`legend.${step.cost}`)}><PipelineIcon kind={step.cost} /></span>}
@@ -47,15 +69,11 @@ export default function NodeCard({ data: { step, report } }: NodeProps<StepNode>
               title={t("legend.failed_checks", { count: report.failed_checks })}>{report.failed_checks}</span>
           )}
         </div>
-        <div className="pipeline-card-name">{withTerms(t(`node.${step.id}.name`))}</div>
-        <div className="pipeline-card-goal">
-          {withTerms(t(`node.${step.id}.goal`))}
-        </div>
+        <div className="pipeline-card-name" title={name}>{withTerms(name)}</div>
+        <div className="pipeline-card-goal" title={goal}>{goal}</div>
         {report && <div className="pipeline-card-status">{t(`status.${report.status}`)}</div>}
       </div>
-      {PORTS.map(({ type, position }) => (
-        <Handle key={`${type}-${position}`} id={position} type={type} position={position} isConnectable={false} />
-      ))}
+      {(Object.keys(PORTS) as (keyof typeof PORTS)[]).map((port) => <CardHandle key={port} port={port} />)}
     </TermContextProvider>
   );
 }

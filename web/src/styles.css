@@ -52,13 +52,15 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
 .pipeline-main > .error { margin: 0; }
 .pipeline-canvas { flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 10px; }
 .pipeline-viewport {
-  flex: 1;
-  min-height: 300px;
+  flex: none;
+  width: 100%;
+  aspect-ratio: var(--pipeline-aspect);
   border: 1px solid var(--line);
   border-radius: 12px;
   overflow: hidden;
   background: var(--panel);
 }
+.body-with-panel .pipeline-viewport { flex: 1 0 300px; aspect-ratio: auto; }
 .pipeline-viewport .react-flow {
   --xy-controls-button-background-color: var(--panel);
   --xy-controls-button-background-color-hover: var(--bg);
@@ -80,6 +82,7 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+.pipeline-viewport .react-flow__node-step.selected .pipeline-card { outline-width: 3px; }
 .pipeline-viewport .react-flow__node-step:has(.term:is(:hover, :focus)) { z-index: 20 !important; }
 
 .pipeline-lane {
@@ -92,36 +95,58 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
   background: var(--bg);
 }
 .pipeline-lane-label {
-  width: 190px;
-  padding: 16px;
+  width: var(--pipeline-lane-label-width);
+  padding: 6px;
   border-inline-end: 1px solid var(--line);
 }
-.pipeline-lane-label h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.pipeline-lane-label p { margin: 2px 0 0; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.pipeline-lane-label h2 { margin: 0; font-size: 15.5px; line-height: 1.15; font-weight: 600; white-space: nowrap; }
+.pipeline-lane-label p {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--muted);
+}
+.pipeline-lane-label p, .pipeline-card-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
 .pipeline-placeholder {
   display: grid;
   place-items: center;
   height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  pointer-events: auto;
   border: 1px dashed var(--muted);
   border-radius: 8px;
-  padding: 4px 8px;
+  padding-inline: 5px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   text-align: center;
+}
+.pipeline-placeholder > span, .pipeline-card-goal {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pipeline-card {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   height: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--status-tone, var(--line));
+  padding: 4px 7px;
+  border: 1px solid var(--status-tone, color-mix(in srgb, var(--muted) 38%, var(--line)));
   border-radius: 8px;
   background: color-mix(in srgb, var(--status-tone, var(--panel)) 9%, var(--panel));
 }
-.pipeline-card-export { border-color: var(--accent); }
-.pipeline-card-meta { display: flex; align-items: center; gap: 6px; min-height: 16px; color: var(--muted); }
-.pipeline-card-id { margin-inline-end: auto; font: 12px/1 var(--mono); }
+.pipeline-card-export { border-color: var(--status-tone, color-mix(in srgb, var(--accent) 38%, var(--line))); }
+.pipeline-card-check { border-color: color-mix(in srgb, var(--status-tone, var(--muted)) 22%, var(--line)); }
+.pipeline-card[data-relation="input"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pipeline-card[data-relation="consumer"] { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.pipeline-card-meta { display: flex; align-items: center; gap: 6px; min-height: 15px; color: var(--muted); }
+.pipeline-card-id { margin-inline-end: auto; font: 13px/1 var(--mono); }
 .pipeline-icon {
   display: block;
   flex: none;
@@ -134,12 +159,13 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
   stroke-linejoin: round;
 }
 .pipeline-icon-export { color: var(--accent); }
-.pipeline-card-name { font-size: 15px; font-weight: 600; line-height: 1.16; }
-.pipeline-card-goal { font-size: 12px; line-height: 1.2; color: var(--muted); }
+.pipeline-card-name { font-size: 16px; font-weight: 600; line-height: 1.15; }
+.pipeline-card-name:has(.term:is(:hover, :focus)) { overflow: visible; }
+.pipeline-card-goal { font-size: 13px; line-height: 1.15; color: var(--muted); }
 .pipeline-card-status {
   margin-block-start: auto;
   color: color-mix(in srgb, var(--status-tone) 72%, var(--text));
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.15;
 }
@@ -166,6 +192,7 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
 .pipeline-status-waiting_human { --status-tone: var(--warn); }
 .pipeline-status-n_a { --status-tone: var(--tone-6); }
 .pipeline-legend { display: flex; flex-direction: column; gap: 6px; }
+.pipeline-legend-row { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 .pipeline-legend-list {
   display: flex;
   flex-wrap: wrap;
@@ -178,7 +205,11 @@ main { flex: 1; overflow-y: auto; padding: 20px 28px; }
   font-size: 12px;
 }
 .pipeline-legend-list li { display: inline-flex; align-items: center; gap: 6px; }
-.pipeline-legend-dashed { width: 15px; height: 12px; border: 1px dashed currentColor; border-radius: 3px; }
+.pipeline-legend-dashed, .pipeline-legend-input, .pipeline-legend-consumer {
+  width: 15px; height: 12px; border: 1px dashed currentColor; border-radius: 3px;
+}
+.pipeline-legend-input { border: 2px solid var(--accent); }
+.pipeline-legend-consumer { border: 2px dashed var(--accent); }
 .pipeline-legend-status { width: 8px; height: 8px; border-radius: 50%; background: var(--status-tone); }
 
 .badge { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12.5px; background: var(--line); }
@@ -348,7 +379,7 @@ pre.conv > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere
 .timefield { display: flex; gap: 6px; align-items: center; }
 .labelform .saverow { margin: 8px 0; flex-wrap: wrap; }
 
-.body-with-panel .pipeline-main { flex: 0 0 35%; }
+.body-with-panel .pipeline-main { flex: 0 0 48%; padding-inline: 14px; }
 .run-report-notice { margin: 0; color: var(--muted); }
 
 .node-panel {
@@ -455,6 +486,7 @@ ul.artifact-list { list-style: none; padding: 0; }
 @media (max-width: 760px) {
   .body-with-panel { flex-direction: column; overflow-y: auto; }
   .body-with-panel .pipeline-main { flex: 0 0 auto; }
+  .body-with-panel .pipeline-viewport { flex: none; height: clamp(300px, 55vh, 480px); }
   .body-with-panel .node-panel { flex: 1 0 auto; border-inline-start: 0; border-block-start: 1px solid var(--line); }
   .node-panel-header { flex-wrap: wrap; }
 }

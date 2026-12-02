@@ -1,15 +1,16 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, type CSSProperties } from "react";
 import {
-  BaseEdge, Controls, MarkerType, ReactFlow, getSmoothStepPath, useReactFlow, useStore,
+  BaseEdge, ControlButton, Controls, MarkerType, ReactFlow, useReactFlow, useStore,
   type Edge, type EdgeProps, type Node, type NodeChange, type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import type { NodeStatus, PipelineGraph, PipelineLaneId, RunReport } from "../api";
 import { useT } from "../i18n";
-import NodeCard, { PipelineIcon, type StepNode } from "./NodeCard";
+import NodeCard, { CardHandle, PipelineIcon, type StepNode } from "./NodeCard";
 import {
-  CARD_HANDLES, CARD_HEIGHT, CARD_WIDTH, LANES, LANE_WIDTH,
-  PHASE0_PLACEHOLDER, POSITIONS, TRAINING_SINKS, edgeRoute,
+  CARD_HEIGHT, CARD_WIDTH, FIT_MAX_ZOOM, FIT_PADDING, GRAPH_HEIGHT, LANES, LANE_LABEL_WIDTH, LANE_WIDTH,
+  PLACEHOLDER_HEIGHT, PLACEHOLDER_POSITIONS, PLACEHOLDER_WIDTH, POSITIONS, TRAINING_SINKS,
+  directNeighbors, drawnEdges, edgeRoute, focusViewport, type Point,
 } from "./layout";
 
 interface PipelineCanvasProps {
@@ -22,7 +23,7 @@ interface PipelineCanvasProps {
 type LaneNode = Node<{ lane: PipelineLaneId }, "lane">;
 type PlaceholderNode = Node<{ label: string }, "placeholder">;
 type CanvasNode = StepNode | LaneNode | PlaceholderNode;
-type CanvasEdge = Edge<{ channel?: { x?: number; y: number } }, "dependency">;
+type CanvasEdge = Edge<{ points: Point[] }, "dependency">;
 
 function Lane({ data: { lane } }: NodeProps<LaneNode>) {
   const t = useT();
@@ -38,21 +39,29 @@ function Lane({ data: { lane } }: NodeProps<LaneNode>) {
 
 function Placeholder({ data: { label } }: NodeProps<PlaceholderNode>) {
   const t = useT();
-  return <div className="pipeline-placeholder">{t(label)}</div>;
+  const text = t(label);
+  const training = label === "sink.training";
+  return (
+    <div className="pipeline-placeholder" title={text} role="group" aria-label={text}>
+      <span>{training ? t("sink.training_short") : text}</span>
+      <CardHandle port="left" />
+    </div>
+  );
 }
 
-function Dependency({ id, data, markerEnd, style, ...points }: EdgeProps<CanvasEdge>) {
-  const { sourceX, sourceY, targetX, targetY } = points;
-  const route = data?.channel;
-  const path = route
-    ? `M ${sourceX} ${sourceY} H ${route.x ?? sourceX} V ${route.y} H ${targetX} V ${targetY}`
-    : getSmoothStepPath({ ...points, offset: 10, borderRadius: 8 })[0];
+function Dependency({ id, data, markerEnd, style }: EdgeProps<CanvasEdge>) {
+  if (!data) return null;
+  const path = `M ${data.points.map(({ x, y }) => `${x} ${y}`).join(" L ")}`;
   return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={0} />;
 }
 
 const NODE_TYPES = { step: NodeCard, lane: Lane, placeholder: Placeholder };
 const EDGE_TYPES = { dependency: Dependency };
-const FIT_VIEW_OPTIONS = { padding: 0.06, maxZoom: 1 };
+const FIT_VIEW_OPTIONS = { padding: FIT_PADDING, maxZoom: FIT_MAX_ZOOM };
+const CANVAS_STYLE = {
+  "--pipeline-aspect": `${LANE_WIDTH} / ${GRAPH_HEIGHT}`,
+  "--pipeline-lane-label-width": `${LANE_LABEL_WIDTH}px`,
+} as CSSProperties;
 const PASSIVE_NODE = {
   selectable: false,
   focusable: false,
@@ -66,16 +75,38 @@ function fixedSize(width: number, height: number) {
   return { width, height, measured: { width, height } };
 }
 
-function FitOnResize() {
-  const { fitView, viewportInitialized } = useReactFlow();
+function CanvasControls({ selected, neighbors }: { selected: string | null; neighbors: string[] }) {
+  const t = useT();
+  const { fitView, setViewport, viewportInitialized } = useReactFlow();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
 
-  useEffect(() => {
-    if (viewportInitialized && width > 0 && height > 0) void fitView(FIT_VIEW_OPTIONS);
-  }, [fitView, viewportInitialized, width, height]);
+  const fit = useCallback(() => {
+    if (!viewportInitialized || width <= 0 || height <= 0) return;
+    if (selected) void setViewport(focusViewport(selected, neighbors, width, height));
+    else void fitView(FIT_VIEW_OPTIONS);
+  }, [fitView, setViewport, viewportInitialized, width, height, selected, neighbors]);
 
-  return null;
+  useEffect(() => {
+    fit();
+  }, [fit]);
+
+  const fitLabel = t("canvas.fit_view");
+  return (
+    <Controls
+      aria-label={t("canvas.controls")}
+      position="top-right"
+      orientation="horizontal"
+      showInteractive={false}
+      showFitView={false}
+    >
+      <ControlButton onClick={fit} title={fitLabel} aria-label={fitLabel}>
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M1 6V1h5v1.5H2.5V6zm9-5h5v5h-1.5V2.5H10zm5 9v5h-5v-1.5h3.5V10zm-9 5H1v-5h1.5v3.5H6z" />
+        </svg>
+      </ControlButton>
+    </Controls>
+  );
 }
 
 function positionedSteps(graph: PipelineGraph) {
@@ -87,16 +118,24 @@ function positionedSteps(graph: PipelineGraph) {
   });
 }
 
-function CanvasLegend({ showStatuses }: { showStatuses: boolean }) {
+function CanvasLegend({ showStatuses, hasSelection }: { showStatuses: boolean; hasSelection: boolean }) {
   const t = useT();
   return (
     <div className="pipeline-legend">
-      <ul className="pipeline-legend-list">
-        {ICONS.map((kind) => (
-          <li key={kind}><PipelineIcon kind={kind} />{t(`legend.${kind}`)}</li>
-        ))}
-        <li><span className="pipeline-legend-dashed" aria-hidden="true" />{t("legend.out_of_scope")}</li>
-      </ul>
+      <div className="pipeline-legend-row">
+        <ul className="pipeline-legend-list">
+          {ICONS.map((kind) => (
+            <li key={kind}><PipelineIcon kind={kind} />{t(`legend.${kind}`)}</li>
+          ))}
+          <li><span className="pipeline-legend-dashed" aria-hidden="true" />{t("legend.out_of_scope")}</li>
+        </ul>
+        {hasSelection && (
+          <ul className="pipeline-legend-list">
+            <li><span className="pipeline-legend-input" aria-hidden="true" />{t("legend.input")}</li>
+            <li><span className="pipeline-legend-consumer" aria-hidden="true" />{t("legend.consumer")}</li>
+          </ul>
+        )}
+      </div>
       {showStatuses && (
         <ul className="pipeline-legend-list">
           {STATUSES.map((status) => (
@@ -114,6 +153,16 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
   const t = useT();
   const placed = useMemo(() => positionedSteps(graph), [graph]);
   const stepIds = useMemo(() => new Set(placed.map(({ step }) => step.id)), [placed]);
+  const dependencies = useMemo(
+    () => graph.edges.filter(({ source, target }) => stepIds.has(source) && stepIds.has(target)),
+    [graph.edges, stepIds],
+  );
+  const visibleDependencies = useMemo(() => drawnEdges(dependencies), [dependencies]);
+  const { inputs, consumers } = useMemo(() => directNeighbors(dependencies, selected), [dependencies, selected]);
+  const neighbors = useMemo(() => [...new Set([...inputs, ...consumers])], [inputs, consumers]);
+  const sinks = useMemo(() => graph.sinks.flatMap(({ lane }) => (
+    lane === "phase1" || lane === "phase2" ? [TRAINING_SINKS[lane]] : []
+  )), [graph.sinks]);
   const nodes = useMemo<CanvasNode[]>(() => {
     const lanes: LaneNode[] = graph.lanes.map(({ id }) => ({
       ...PASSIVE_NODE,
@@ -124,27 +173,14 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       ...fixedSize(LANE_WIDTH, LANES[id].height),
       zIndex: -1,
     }));
-    const placeholders: PlaceholderNode[] = [{
+    const placeholders: PlaceholderNode[] = ["phase0_placeholder", ...sinks.map(({ id }) => id)].map((id) => ({
       ...PASSIVE_NODE,
-      id: "phase0_placeholder",
+      id,
       type: "placeholder",
-      position: PHASE0_PLACEHOLDER,
-      ...fixedSize(CARD_WIDTH, 50),
-      data: { label: "pipeline.not_implemented" },
-    }];
-    for (const { lane } of graph.sinks) {
-      const position = TRAINING_SINKS[lane];
-      if (position) {
-        placeholders.push({
-          ...PASSIVE_NODE,
-          id: `${lane}_sink`,
-          type: "placeholder",
-          position,
-          ...fixedSize(CARD_WIDTH, 50),
-          data: { label: "sink.training" },
-        });
-      }
-    }
+      position: PLACEHOLDER_POSITIONS[id],
+      ...fixedSize(PLACEHOLDER_WIDTH, PLACEHOLDER_HEIGHT),
+      data: { label: id === "phase0_placeholder" ? "pipeline.not_implemented" : "sink.training" },
+    }));
     const steps: StepNode[] = placed.map(({ step, position }) => {
       const nodeReport = report?.nodes[step.id];
       const status = nodeReport ? ` ${t(`status.${nodeReport.status}`)}` : "";
@@ -153,9 +189,11 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
         type: "step",
         position,
         ...fixedSize(CARD_WIDTH, CARD_HEIGHT),
-        handles: CARD_HANDLES,
         selected: step.id === selected,
-        data: { step, report: nodeReport },
+        data: {
+          step, report: nodeReport,
+          relation: inputs.has(step.id) ? "input" : consumers.has(step.id) ? "consumer" : undefined,
+        },
         ariaLabel: `${step.id} ${t(`node.${step.id}.name`)}${status}`,
         ariaRole: "button",
         domAttributes: {
@@ -166,34 +204,38 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
       };
     });
     return [...lanes, ...placeholders, ...steps];
-  }, [graph, placed, report, selected, t]);
+  }, [graph.lanes, placed, sinks, report, selected, inputs, consumers, t]);
 
-  const edges = useMemo<CanvasEdge[]>(() => graph.edges
-    .filter(({ source, target }) => stepIds.has(source) && stepIds.has(target))
-    .map(({ source, target }) => {
-    const highlighted = source === selected || target === selected;
-    const { channel, ...handles } = edgeRoute(source, target);
-    const stroke = highlighted ? "var(--accent)" : "var(--text)";
-    return {
-      ...handles,
-      id: `${source}:${target}`,
-      source,
-      target,
-      type: "dependency",
-      data: { channel },
-      selectable: false,
-      ariaLabel: t("canvas.dependency", { source, target }),
-      zIndex: highlighted ? 1 : 0,
-      style: { stroke, opacity: highlighted ? 1 : 0.25, strokeWidth: highlighted ? 2.6 : 1.5 },
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        color: stroke,
-        markerUnits: "userSpaceOnUse",
-        width: highlighted ? 14 : 12,
-        height: highlighted ? 14 : 12,
-      },
-    };
-  }), [graph, selected, stepIds, t]);
+  const edges = useMemo<CanvasEdge[]>(() => [
+    ...visibleDependencies.map(({ source, target }) => ({ source, target, training: false })),
+    ...sinks.filter(({ source }) => stepIds.has(source)).map(({ source, id }) => ({ source, target: id, training: true })),
+  ].map(({ source, target, training }) => {
+      const highlighted = source === selected || target === selected;
+      const { points, ...handles } = edgeRoute(source, target);
+      const stroke = highlighted ? "var(--accent)" : "var(--muted)";
+      return {
+        ...handles,
+        id: `${source}:${target}`,
+        source,
+        target,
+        type: "dependency",
+        data: { points },
+        selectable: false,
+        ariaLabel: t("canvas.dependency", { source, target: training ? t("sink.training") : target }),
+        zIndex: highlighted ? 1 : 0,
+        style: {
+          stroke, opacity: highlighted ? 1 : 0.74, strokeWidth: highlighted ? 2.8 : 1.8,
+          strokeDasharray: training ? "5 5" : undefined, strokeLinejoin: "round",
+        },
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          color: stroke,
+          markerUnits: "userSpaceOnUse",
+          width: highlighted ? 23 : 20,
+          height: highlighted ? 23 : 20,
+        },
+      };
+    }), [visibleDependencies, selected, sinks, stepIds, t]);
 
   function onNodesChange(changes: NodeChange<CanvasNode>[]) {
     const selection = changes.filter((change) => change.type === "select");
@@ -203,7 +245,7 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
   }
 
   return (
-    <section className="pipeline-canvas" aria-label={t("canvas.label")}>
+    <section className="pipeline-canvas" style={CANVAS_STYLE} aria-label={t("canvas.label")}>
       <div className="pipeline-viewport">
         <ReactFlow<CanvasNode, CanvasEdge>
           nodes={nodes}
@@ -219,26 +261,19 @@ export default function PipelineCanvas({ graph, report, selected, onSelect }: Pi
           selectionKeyCode={null}
           multiSelectionKeyCode={null}
           minZoom={0.12}
-          fitView
+          fitView={selected === null}
           fitViewOptions={FIT_VIEW_OPTIONS}
           proOptions={{ hideAttribution: true }}
           ariaLabelConfig={{
             "node.a11yDescription.default": t("canvas.select_step"),
             "controls.zoomIn.ariaLabel": t("canvas.zoom_in"),
             "controls.zoomOut.ariaLabel": t("canvas.zoom_out"),
-            "controls.fitView.ariaLabel": t("canvas.fit_view"),
           }}
         >
-          <FitOnResize />
-          <Controls
-            aria-label={t("canvas.controls")}
-            orientation="horizontal"
-            showInteractive={false}
-            fitViewOptions={FIT_VIEW_OPTIONS}
-          />
+          <CanvasControls selected={selected} neighbors={neighbors} />
         </ReactFlow>
       </div>
-      <CanvasLegend showStatuses={report !== undefined} />
+      <CanvasLegend showStatuses={report !== undefined} hasSelection={selected !== null} />
     </section>
   );
 }
