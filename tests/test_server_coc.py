@@ -60,6 +60,30 @@ def test_put_invalid_is_422_and_file_unchanged(client):
     assert path.read_bytes() == before
 
 
+def test_conditional_review_rejects_stale_drafts_and_allows_the_latest_base(client):
+    c, run = client
+    item = c.get(f"{BASE}/coc").json()[0]
+    t_us = item["t_us"]
+    first = _put(c, t_us, note="Other reviewer", base_review=item["review"])
+    assert first.status_code == 200
+    latest = c.get(f"{BASE}/coc").json()[0]["review"]
+    assert first.json()["review"] == latest
+    assert latest["note"] == "Other reviewer"
+
+    path = run.step_dir("P2.4") / "review.yaml"
+    snapshot = path.read_bytes()
+    history = list((path.parent / ".history").glob("*.yaml"))
+    stale = _put(c, t_us, note="Stale draft", base_review=item["review"])
+    assert stale.status_code == 409
+    assert stale.json()["detail"] == {"code": "review_changed", "review": latest}
+    assert path.read_bytes() == snapshot
+    assert list((path.parent / ".history").glob("*.yaml")) == history
+
+    saved = _put(c, t_us, note="New draft", base_review=latest)
+    assert saved.status_code == 200
+    assert saved.json()["review"]["note"] == "New draft"
+
+
 def test_unknown_run_is_404(client):
     c, _ = client
     assert c.get("/api/runs/2020-01-01_smoke/coc").status_code == 404

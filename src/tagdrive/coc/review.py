@@ -32,15 +32,23 @@ HEADER = """# Human review of CoC labels (paper §4.3: human QA). Filled by a pe
 def load_review(path: str | Path) -> dict:
     """{"reviewer": str | None, "labels": [entry]}; an absent file is an empty review."""
     path = Path(path)
-    if not path.is_file():
-        return {"reviewer": None, "labels": []}
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    labels = data.get("labels") or []
-    for e in labels:
+    return _validate_review(_read_review_text(path), path)
+
+
+def _read_review_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _validate_review(text: str | None, path: Path) -> dict:
+    review = load_review_text(text or "")
+    for e in review["labels"]:
         if e.get("verdict") is not None and e["verdict"] not in VERDICTS:
             raise ValueError(f"{path}: verdict {e['verdict']!r} for {e.get('clip_id')} {e.get('t_s')} s, "
                              f"expected one of {sorted(VERDICTS)} or null")
-    return {"reviewer": data.get("reviewer"), "labels": labels}
+    return review
 
 
 def _find(review: dict, clip_id: str, t_us: int) -> dict | None:
@@ -48,6 +56,19 @@ def _find(review: dict, clip_id: str, t_us: int) -> dict | None:
         if e.get("clip_id") == clip_id and abs(round(float(e["t_s"]) * 1e6) - t_us) < MATCH_US:
             return e
     return None
+
+
+def review_values(review: dict, clip_id: str, t_us: int) -> dict:
+    """Editable fields of one review, with the file-wide reviewer as the default."""
+    entry = _find(review, clip_id, t_us) or {}
+    return {"verdict": entry.get("verdict"), "note": entry.get("note") or "",
+            "corrected_coc": entry.get("corrected_coc") or "", "reviewer": entry.get("reviewer") or review["reviewer"]}
+
+
+class ReviewChanged(Exception):
+    def __init__(self, current: dict):
+        super().__init__("review_changed")
+        self.current = current
 
 
 def review_for(review: dict, clip_id: str, t_us: int) -> dict | None:
@@ -205,12 +226,13 @@ def load_review_text(text: str) -> dict:
 
 
 def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: str, t_us: int, verdict: str | None,
-                      note: str, corrected_coc: str, reviewer: str | None) -> dict:
+                      note: str, corrected_coc: str, reviewer: str | None, *,
+                      expected_review: dict | None = None) -> dict:
     """Set verdict / note / corrected_coc of one label. The file is read right before the write, so entries a person
     changed meanwhile are kept, and only the target entry's text block is replaced (or a new one appended): every
     other byte of the file stays as it was. If the block cannot be located, the whole file is rewritten from the
     parsed data (comments inside entries are lost) and a warning is logged. The write is atomic.
-    Returns the saved entry. ValueError: verdict not in VERDICTS (and not None). KeyError: no such keyframe in `labels_dir`."""
+    If expected_review is supplied, reject a stale form before writing. Returns the saved entry."""
     if verdict is not None and verdict not in VERDICTS:
         raise ValueError(f"verdict {verdict!r}, expected one of {sorted(VERDICTS)} or None")
     labels = labels_of(labels_dir)
@@ -218,16 +240,29 @@ def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: 
     if match is None:
         raise KeyError(f"no label for {clip_id} at {t_us} us in {labels_dir}")
     review_path = Path(review_path)
-    existing = load_review(review_path)  # validates the file before any write
+    original = _read_review_text(review_path)
+    existing = _validate_review(original, review_path)
+    if expected_review is not None:
+        current = review_values(existing, clip_id, t_us)
+        if current != expected_review:
+            raise ReviewChanged(current)
+
+    def commit(text: str) -> dict:
+        if expected_review is not None:
+            latest = _read_review_text(review_path)
+            if latest != original:
+                raise ReviewChanged(review_values(_validate_review(latest, review_path), clip_id, t_us))
+        write_atomic(review_path, text)
+        return _find(load_review(review_path), clip_id, t_us)
+
     fields = {"verdict": verdict, "note": note or "", "corrected_coc": corrected_coc or ""}
     if reviewer:
         fields["reviewer"] = reviewer
     new_entry = {"clip_id": clip_id, "t_s": round(t_us / 1e6, 2), "coc": match[2], **fields}
-    if review_path.is_file():
-        spliced = _splice(review_path.read_text(encoding="utf-8"), clip_id, t_us, fields, new_entry)
+    if original is not None:
+        spliced = _splice(original, clip_id, t_us, fields, new_entry)
         if spliced is not None:
-            write_atomic(review_path, spliced)
-            return _find(load_review(review_path), clip_id, t_us)
+            return commit(spliced)
         log.warning("%s: could not locate the entry block, rewriting the file from parsed data", review_path)
     entry = _find(existing, clip_id, t_us)
     if entry is None:
@@ -235,5 +270,4 @@ def save_review_entry(review_path: str | Path, labels_dir: str | Path, clip_id: 
         existing["labels"].append(entry)
     entry.update(fields)
     header = leading_comments(review_path) or HEADER  # a person's own comments stay as they wrote them
-    write_atomic(review_path, review_template(labels, existing, header=header, keep_unmatched=True))
-    return _find(load_review(review_path), clip_id, t_us)
+    return commit(review_template(labels, existing, header=header, keep_unmatched=True))

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from tagdrive.fileio import archive_copy
 from tagdrive.coc.config import CocConfig
-from tagdrive.coc.review import MATCH_US, labels_of, load_review, save_review_entry
+from tagdrive.coc.review import ReviewChanged, labels_of, load_review, review_values, save_review_entry
 from tagdrive.coc.validate import STAGES
 from tagdrive.coc.vlm_input import FrameGap, meta_action_text, select_frames
 from tagdrive.pipeline.phase2 import refresh_review_note
@@ -27,13 +27,17 @@ router = APIRouter(prefix="/api/runs/{run_id}")
 _REVIEW_LOCK = threading.Lock()  # save + note refresh stay one unit even if job claims are ever re-entrant
 
 
-class ReviewBody(BaseModel):
-    clip_id: str
-    t_us: int
+class ReviewValues(BaseModel):
     verdict: str | None = None
     note: str = ""
     corrected_coc: str = ""
     reviewer: str | None = None
+
+
+class ReviewBody(ReviewValues):
+    clip_id: str
+    t_us: int
+    base_review: ReviewValues | None = None
 
 
 def _stage_rows(run, stage: int) -> dict[str, dict]:
@@ -41,14 +45,6 @@ def _stage_rows(run, stage: int) -> dict[str, dict]:
     if not path.is_file():
         return {}
     return {r["row_key"]: r for r in json.loads(path.read_text(encoding="utf-8"))}
-
-
-def _review_of(review: dict, clip_id: str, t_us: int) -> dict:
-    for e in review["labels"]:
-        if e.get("clip_id") == clip_id and abs(round(float(e["t_s"]) * 1e6) - t_us) < MATCH_US:
-            return {"verdict": e.get("verdict"), "note": e.get("note") or "",
-                    "corrected_coc": e.get("corrected_coc") or "", "reviewer": e.get("reviewer") or review["reviewer"]}
-    return {"verdict": None, "note": "", "corrected_coc": "", "reviewer": review["reviewer"]}
 
 
 @router.get("/coc")
@@ -91,7 +87,7 @@ def coc_list(request: Request, run_id: str) -> list[dict]:
             explanations[f"stage{s}"] = ev.get("explanation")
         item = {"clip_id": clip_id, "t_us": t_us, "t_s": t_us / 1e6, "sentence": sentence, "frames": frames,
                 "meta_action_text": meta_text, "scores": scores, "explanations": explanations,
-                "review": _review_of(review, clip_id, t_us)}
+                "review": review_values(review, clip_id, t_us)}
         if structured is not None:
             item["structured"] = structured
         out.append(item)
@@ -114,19 +110,25 @@ def review_save(request: Request, run_id: str, body: ReviewBody) -> dict:
     try:
         with _REVIEW_LOCK:
             path = review_dir / "review.yaml"
+            base = body.base_review.model_dump() if body.base_review is not None else None
             try:
                 load_review(path)  # an unreadable file is refused before any copy or write
                 backup = archive_copy(path, "review")
                 try:
                     entry = save_review_entry(path, run.step_dir("P2.2"), body.clip_id, body.t_us,
-                                              body.verdict, body.note, body.corrected_coc, body.reviewer)
+                                              body.verdict, body.note, body.corrected_coc, body.reviewer,
+                                              expected_review=base)
                 except BaseException:
                     if backup is not None:
                         backup.unlink(missing_ok=True)  # nothing was written: drop the copy made a moment ago
                     raise
+            except ReviewChanged as e:
+                raise HTTPException(409, {"code": "review_changed", "review": e.current}) from None
             except (ValueError, KeyError) as e:
                 raise HTTPException(422, str(e.args[0]) if e.args else str(e)) from None
             refresh_review_note(run)
+            if base is not None:
+                return {**entry, "review": review_values(load_review(path), body.clip_id, body.t_us)}
     finally:
         runner.release(token)
     return entry

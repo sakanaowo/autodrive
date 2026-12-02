@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { clipLabel, frameByIdxUrl, type CocItem } from "../api";
 import { MediaCaption } from "../components/ColorLegend";
-import { useCoc } from "../hooks";
+import { useCoc, useInitialItemKey } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, type StepViewProps } from "./common";
 import { cocValueKey, keyframeKey } from "./coc_data";
@@ -10,25 +10,24 @@ import ImageFrame from "../components/ImageFrame";
 const FRONT = "CAM_P_F";
 const STAGES = ["stage1", "stage2", "stage3"] as const;
 
-export function KeyframeBrowser({ runId, revision, disabled, children }: {
-  runId: string; revision?: number; disabled?: boolean; children: (item: CocItem) => ReactNode;
-}) {
+export function KeyframeBrowser({ items, error, itemKey, onSelectItem, disabled, children }: {
+  items: CocItem[] | null; error: string | null; disabled?: boolean; children: (item: CocItem) => ReactNode;
+} & Pick<StepViewProps, "itemKey" | "onSelectItem">) {
   const t = useT();
   const format = useDataFormatting();
-  const { data: items, error } = useCoc(runId, revision);
-  const [key, setKey] = useState("");
-  if (!items?.length) {
+  const item = items?.find((item) => keyframeKey(item) === itemKey) ?? items?.[0];
+  useInitialItemKey(itemKey, item && keyframeKey(item), onSelectItem);
+  if (!item || !items) {
     return error ? <p className="error">{t("data.coc_error", { error })}</p>
       : <p className="muted">{t(items ? "data.coc_none" : "panel.loading")}</p>;
   }
 
-  const item = items.find((item) => keyframeKey(item) === key) ?? items[0];
   return (
     <section className="view">
       <label className="data-clip">
         {t("data.keyframe")}
         <select value={keyframeKey(item)} title={item.clip_id} disabled={disabled}
-          onChange={(event) => setKey(event.target.value)}>
+          onChange={(event) => onSelectItem?.(event.target.value)}>
           {items.map((item) => <option key={keyframeKey(item)} value={keyframeKey(item)} title={item.clip_id}>
             {t("data.time_clip", { time: format(item.t_s, "s"), clip: clipLabel(item.clip_id) })}
           </option>)}
@@ -109,10 +108,11 @@ export function Sentence({ item }: { item: CocItem }) {
   return <blockquote className="coc-sentence" aria-label={t("data.coc_sentence")}>{item.sentence}</blockquote>;
 }
 
-export function P22View({ runId, revision }: StepViewProps) {
+export function P22View({ runId, revision, itemKey, onSelectItem }: StepViewProps) {
   const t = useT();
+  const { data: items, error } = useCoc(runId, revision);
   return (
-    <KeyframeBrowser runId={runId} revision={revision}>{(item) => (
+    <KeyframeBrowser items={items} error={error} itemKey={itemKey} onSelectItem={onSelectItem}>{(item) => (
       <div className="view" key={keyframeKey(item)}>
         <FrameStrip runId={runId} item={item} />
         <section className="data-block">
@@ -178,10 +178,11 @@ export function ScoreExplanations({ item }: { item: CocItem }) {
   );
 }
 
-export function P23View({ runId, revision }: StepViewProps) {
+export function P23View({ runId, revision, itemKey, onSelectItem }: StepViewProps) {
   const t = useT();
+  const { data: items, error } = useCoc(runId, revision);
   return (
-    <KeyframeBrowser runId={runId} revision={revision}>{(item) => (
+    <KeyframeBrowser items={items} error={error} itemKey={itemKey} onSelectItem={onSelectItem}>{(item) => (
       <div className="view" key={keyframeKey(item)}>
         <FrameStrip runId={runId} item={item} />
         <section className="data-block">

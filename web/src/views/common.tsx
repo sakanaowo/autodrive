@@ -7,6 +7,8 @@ import { useReportFormatting } from "../panel/reportFormatting";
 export interface StepViewProps {
   runId: string;
   clip: string;
+  itemKey?: string | null;
+  onSelectItem?: (key: string, replace?: boolean) => void;
   files: FileInfo[];
   revision?: number;
   noResult?: boolean;
@@ -49,10 +51,10 @@ export function useLanes() {
 
 /** Timeline of the clip and the shared cursor, clamped to the clip. */
 export function useClipView(runId: string, clip: string, revision?: number) {
-  const { data: tl, error } = useTimeline(runId, clip, revision);
+  const { data: tl, error, errorCode } = useTimeline(runId, clip, revision);
   const [time, setCursor] = useCursor();
   const cursor = tl ? Math.min(time, tl.duration_s) : time;
-  return { tl, error, cursor, setCursor };
+  return { tl, error, errorCode, cursor, setCursor };
 }
 
 export function ViewStatus({ error, noResult }: { error?: string | null; noResult?: boolean }) {

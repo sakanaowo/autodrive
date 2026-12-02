@@ -4,8 +4,9 @@ import { CAMERA_ORDER } from "../components/CameraGrid";
 import { MediaCaption } from "../components/ColorLegend";
 import TokenStrip from "../components/TokenStrip";
 import TrajectoryPlot from "../components/TrajectoryPlot";
-import { useCursor, useDebounced, useSample, useSamples } from "../hooks";
+import { useCursor, useDebounced, useInitialItemKey, useSample, useSamples } from "../hooks";
 import { useT } from "../i18n";
+import { hashWith } from "../routing";
 import { useDataFormatting, type StepViewProps } from "./common";
 import ImageFrame from "../components/ImageFrame";
 
@@ -14,12 +15,8 @@ type Phase = 1 | 2;
 const HISTORY_BINS = 1000;
 const FUTURE_BINS = 3000;
 
-function sampleHash(clip: string, time: number) {
-  const [path, query = ""] = window.location.hash.split("?");
-  const params = new URLSearchParams(query);
-  params.set("clip", clip);
-  params.set("t", time.toFixed(2));
-  return `${path}?${params}`;
+function sampleHash(sample: SampleItem) {
+  return hashWith(window.location.hash, { clip: sample.clip_id, t: sample.t0_s.toFixed(2), key: sample.id });
 }
 
 function nearest(items: SampleItem[], time: number): SampleItem | null {
@@ -85,13 +82,15 @@ function SampleDetailView({ runId, sample }: { runId: string; sample: SampleDeta
   );
 }
 
-function SamplesView({ runId, clip, phase }: StepViewProps & { phase: Phase }) {
+function SamplesView({ runId, clip, phase, revision, itemKey, onSelectItem }: StepViewProps & { phase: Phase }) {
   const t = useT();
   const format = useDataFormatting();
-  const { data: list, error } = useSamples(runId, phase);
+  const { data: list, error } = useSamples(runId, phase, revision);
   const [cursor, setCursor] = useCursor();
   const items = useMemo(() => (list?.items ?? []).filter((item) => item.clip_id === clip), [list, clip]);
-  const selected = nearest(items, cursor) ?? (phase === 2 ? list?.items[0] : null);
+  const exact = phase === 2 ? list?.items.find(({ id }) => id === itemKey) : undefined;
+  const selected = exact ?? nearest(items, cursor) ?? (phase === 2 ? list?.items[0] : null);
+  useInitialItemKey(itemKey, phase === 2 ? selected?.id : undefined, onSelectItem);
   const id = useDebounced(selected?.id ?? null, 150);
   const { data: detail, error: detailError } = useSample(runId, phase, id);
 
@@ -107,7 +106,7 @@ function SamplesView({ runId, clip, phase }: StepViewProps & { phase: Phase }) {
             {t("data.sample")}
             <select value={selected.id} title={selected.clip_id} onChange={(event) => {
               const sample = list.items.find((item) => item.id === event.target.value);
-              if (sample) window.location.hash = sampleHash(sample.clip_id, sample.t0_s);
+              if (sample) window.location.hash = sampleHash(sample);
             }}>
               {list.items.map((sample) => <option value={sample.id} key={sample.id} title={sample.clip_id}>
                 {t("data.time_clip", { time: format(sample.t0_s, "s"), clip: clipLabel(sample.clip_id) })}
@@ -121,7 +120,7 @@ function SamplesView({ runId, clip, phase }: StepViewProps & { phase: Phase }) {
                 <thead><tr><th>{t("data.clip")}</th><th>t0</th><th>{t("metric.P2.5.source")}</th><th>{t("data.sample_cot")}</th></tr></thead>
                 <tbody>
                   {list.items.map((item) => {
-                    const href = sampleHash(item.clip_id, item.t0_s);
+                    const href = sampleHash(item);
                     const sourceKey = `metric.P2.5.source.${item.cot_source}`;
                     const source = t(sourceKey);
                     return (

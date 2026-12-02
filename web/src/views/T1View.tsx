@@ -1,9 +1,10 @@
 import { fileUrl } from "../api";
 import CameraGrid from "../components/CameraGrid";
 import { MediaCaption } from "../components/ColorLegend";
-import Timeline from "../components/Timeline";
+import Timeline, { TimelineLoading } from "../components/Timeline";
 import { useRunJson } from "../hooks";
 import { useT } from "../i18n";
+import ReportError from "../panel/ReportError";
 import { findFile, useClipView, useDataFormatting, ViewStatus, type StepViewProps } from "./common";
 import ImageFrame from "../components/ImageFrame";
 
@@ -24,7 +25,8 @@ export default function T1View({ runId, clip, files }: StepViewProps) {
   const format = useDataFormatting();
   const { tl, error, cursor, setCursor } = useClipView(runId, clip);
   const checks = useRunJson<Checks>(runId, findFile(files, /\/checks\/checks\.json$/)?.path ?? null).data;
-  const quality = useRunJson<Quality>(runId, findFile(files, /\/quality\.json$/)?.path ?? null);
+  const qualityPath = findFile(files, /\/quality\.json$/)?.path ?? null;
+  const quality = useRunJson<Quality>(runId, qualityPath);
   const calibs = files.flatMap((file) => {
     const match = /\/checks\/calib_([\d.]+)s\.jpg$/.exec(file.path);
     return match ? [{ path: file.path, time: Number(match[1]) }] : [];
@@ -35,7 +37,12 @@ export default function T1View({ runId, clip, files }: StepViewProps) {
   const facts = projection && calib?.times.find((item) => Math.abs(item.t_s - projection.time) < 0.05);
   const caption = t("data.lidar", { camera: t(`data.camera.${calib?.camera.replace(/^CAM_P_/, "") ?? "F"}`) });
 
-  if (!tl) return <ViewStatus error={error} />;
+  if (!tl) return error ? <ViewStatus error={error} /> : (
+    <section className="data-block">
+      <h3>{t("data.quality_over_time")}</h3>
+      <TimelineLoading lanes={QUALITY_LANES.length} />
+    </section>
+  );
   const intervals = quality.data?.intervals ?? [];
   const lanes = QUALITY_LANES.map(({ key, tone }) => ({
     key, tone, title: t(`data.quality.${key}`),
@@ -53,8 +60,10 @@ export default function T1View({ runId, clip, files }: StepViewProps) {
     <section className="view">
       <section className="data-block">
         <h3>{t("data.quality_over_time")}</h3>
-        <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={lanes} />
-        {!quality.data && <p className="muted">{t("data.quality_unavailable")}</p>}
+        {quality.data ? <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor} lanes={lanes} />
+          : quality.errorCode ? <ReportError error={quality.errorCode} messageKey="data.quality_unavailable" />
+          : qualityPath ? <TimelineLoading lanes={lanes.length} />
+          : <p className="muted">{t("data.quality_unavailable")}</p>}
         {!!checks?.samples?.length && (
           <div className="sample-check-times" role="group" aria-label={t("data.sample_check_times")}>
             <span className="muted">{t("data.sample_check_times")}</span>

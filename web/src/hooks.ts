@@ -1,19 +1,27 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { fileUrl, getCoc, getExports, getFileJson, getSample, getSamples, getTimeline, type CocItem, type ExportEntry, type SampleDetail, type SampleList, type Timeline } from "./api";
+import { fileUrl, getCoc, getExports, getFileJson, getSample, getSamples, getTimeline, requestErrorCode, type CocItem, type ExportEntry, type SampleDetail, type SampleList, type Timeline } from "./api";
 
-interface Loaded<T> { data: T | null; error: string | null }
+interface Loaded<T> { data: T | null; error: string | null; errorCode: string | null }
+const emptyLoad = { data: null, error: null, errorCode: null };
 
-function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[], keepPrevious = false): Loaded<T> {
-  const [state, setState] = useState<Loaded<T>>({ data: null, error: null });
+function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[], keepPrevious = false) {
+  const [state, setState] = useState<Loaded<T>>(emptyLoad);
   useEffect(() => {
-    if (!keepPrevious) setState({ data: null, error: null });
+    if (!keepPrevious) setState(emptyLoad);
     if (!load) return;
     let live = true;
-    load().then((data) => live && setState({ data, error: null }))
-      .catch((e: Error) => live && setState((previous) => ({ data: keepPrevious ? previous.data : null, error: e.message })));
+    load().then((data) => live && setState({ ...emptyLoad, data }))
+      .catch((e: Error & { status?: number }) => live && setState((previous) => ({
+        data: keepPrevious ? previous.data : null,
+        error: e.message,
+        errorCode: requestErrorCode(e),
+      })));
     return () => { live = false; };
   }, deps);
-  return state;
+  const updateData = useCallback((update: (data: T) => T) => {
+    setState((previous) => previous.data === null ? previous : { ...previous, data: update(previous.data) });
+  }, []);
+  return { ...state, updateData };
 }
 
 export const useTimeline = (runId: string, clip: string, revision = 0) =>
@@ -66,6 +74,14 @@ export function useDebounced<T>(value: T, ms: number): T {
   return v;
 }
 
+/** Put the initial visible selection in the hash without adding a history entry. */
+export function useInitialItemKey(key: string | null | undefined, selected: string | undefined,
+                                  onSelectItem?: (key: string, replace?: boolean) => void) {
+  useEffect(() => {
+    if (key == null && selected) onSelectItem?.(selected, true);
+  }, [key, selected, onSelectItem]);
+}
+
 export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   const [w, setW] = useState(0);
   useEffect(() => {
@@ -80,7 +96,7 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 
 async function getJsonl<T>(url: string): Promise<T[]> {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  if (!r.ok) throw Object.assign(new Error(`${r.status} ${url}`), { status: r.status });
   return (await r.text()).split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as T);
 }
 

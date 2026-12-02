@@ -27,6 +27,17 @@ const TOP = 18;
 const AXIS_H = 22;
 const CHAR_W = 6.4;
 
+const axisHeight = (lanes: number) => TOP + lanes * ROW_H + AXIS_H;
+
+export function TimelineLoading({ lanes }: { lanes: number }) {
+  const t = useT();
+  return (
+    <div className="timeline-loading muted" style={{ minHeight: axisHeight(lanes) + 24 }} role="status">
+      {t("panel.loading")}
+    </div>
+  );
+}
+
 function fitLabel(label: string, px: number): string {
   const max = Math.floor((px - 8) / CHAR_W);
   if (max < 2) return "";
@@ -67,7 +78,7 @@ export default function Timeline({ lanes, durationS, cursorS, onSeek }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const width = useElementWidth(wrap);
   const plotW = Math.max(width - LABEL_W - PAD_R, 1);
-  const height = TOP + lanes.length * ROW_H + AXIS_H;
+  const height = axisHeight(lanes.length);
   const x = (t: number) => LABEL_W + (Math.min(Math.max(t, 0), durationS) / (durationS || 1)) * plotW;
   const clampT = (t: number) => Math.min(Math.max(t, 0), durationS);
 

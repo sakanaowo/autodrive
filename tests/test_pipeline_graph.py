@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -103,13 +104,37 @@ def test_panel_step_artifacts_match_pipeline_steps():
     }
 
     def panel_artifact(item):
-        return f"artifact.{artifact_keys[item]}" if item in artifact_keys else item.strip("`")
+        if item in artifact_keys:
+            return f"artifact.{artifact_keys[item]}"
+        machine_paths = {
+            "`configs/prep.yaml`": "configs/prep.yaml",
+            "`configs/cut_in.yaml`": "configs/cut_in.yaml",
+            "`configs/coc.yaml`": "configs/coc.yaml",
+        }
+        if item in machine_paths:
+            return machine_paths[item]
+        assert "`" not in item and item.isascii(), f"Unmapped pipeline artifact: {item!r}"
+        return item
 
     assert json.loads(path.read_text(encoding="utf-8")) == {
         step.id: {"inputs": [panel_artifact(item) for item in step.inputs],
                   "outputs": [panel_artifact(item) for item in step.outputs]}
         for step in STEPS if step.id not in TRAINING
     }
+
+
+def test_panel_artifact_labels_exist_in_both_languages():
+    src = Path(__file__).resolve().parents[1] / "web" / "src"
+    panel = json.loads((src / "panel" / "steps.json").read_text(encoding="utf-8"))
+    keys = {
+        item for step in panel.values() for artifacts in step.values()
+        for item in artifacts if item.startswith("artifact.")
+    }
+    assert keys
+    for lang in ("vi", "en"):
+        text = (src / "i18n" / f"{lang}.ts").read_text(encoding="utf-8")
+        translated = set(re.findall(r'^\s*"(?P<key>artifact\.[^"]+)"\s*:', text, re.MULTILINE))
+        assert keys <= translated, f"{lang} is missing: {sorted(keys - translated)}"
 
 
 def test_get_pipeline(tmp_path):

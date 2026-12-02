@@ -63,6 +63,7 @@ def _checked_clip(path: Path) -> dict:
         "vehicle": clip_vehicle(path.name),
         "duration_s": duration,
         "camera_count": camera_count,
+        "expected_camera_count": NUM_CAMERAS,
         "missing": _raw_clip_issues(path, camera_count),
     }
 

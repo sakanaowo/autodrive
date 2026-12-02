@@ -6,55 +6,16 @@ import TopBar from "./components/TopBar";
 import RunDialog from "./components/RunDialog";
 import { I18nProvider, useT } from "./i18n";
 import NodePanel from "./panel/NodePanel";
+import { hashWith, parseHash, type Route } from "./routing";
 
-type Tab = "overview" | "data" | "technical";
-
-interface Route {
-  runId: string | null;
-  node: string | null;
-  tab: Tab | null;
-  clip: string | null;
-  t: string | null;
+function navigate(patch: Partial<Route>, replace = false) {
+  const next = hashWith(window.location.hash, patch);
+  if (next === window.location.hash) return;
+  if (replace) window.location.replace(next);
+  else window.location.hash = next;
 }
 
-function parseHash(hash: string): Route {
-  const queryStart = hash.indexOf("?");
-  const path = queryStart < 0 ? hash.slice(1) : hash.slice(1, queryStart);
-  const query = new URLSearchParams(queryStart < 0 ? "" : hash.slice(queryStart + 1));
-  const run = /^\/run\/([^/]+)$/.exec(path);
-  let runId: string | null = null;
-  if (run) {
-    try {
-      runId = decodeURIComponent(run[1]);
-    } catch {
-      // A malformed run ID leaves the app in definition mode.
-    }
-  }
-
-  const tab = query.get("tab");
-  return {
-    runId,
-    node: query.get("node"),
-    tab: tab === "overview" || tab === "data" || tab === "technical" ? tab : null,
-    clip: query.get("clip"),
-    t: query.get("t"),
-  };
-}
-
-function formatHash(route: Route): string {
-  const path = route.runId ? `#/run/${encodeURIComponent(route.runId)}` : "#/";
-  const query = new URLSearchParams();
-  for (const key of ["node", "tab", "clip", "t"] as const) {
-    const value = route[key];
-    if (value !== null) query.set(key, value);
-  }
-  const search = query.toString();
-  return search ? `${path}?${search}` : path;
-}
-
-function navigate(patch: Partial<Route>) {
-  window.location.hash = formatHash({ ...parseHash(window.location.hash), ...patch });
-}
+const selectItem = (key: string, replace?: boolean) => navigate({ key }, replace);
 
 function AppContent() {
   const t = useT();
@@ -73,7 +34,7 @@ function AppContent() {
   const { runId } = route;
 
   const refreshReport = () => setReportRevision((revision) => revision + 1);
-  const selectRun = (runId: string | null) => navigate({ runId, node: null, tab: null, clip: null, t: null });
+  const selectRun = (runId: string | null) => navigate({ runId, node: null, tab: null, clip: null, t: null, key: null });
 
   useEffect(() => {
     const onHash = () => setRoute(parseHash(window.location.hash));
@@ -158,7 +119,7 @@ function AppContent() {
     : undefined;
   const clips = runReport?.clips ?? runs.find((run) => run.run_id === runId)?.clips;
 
-  const selectNode = (node: string | null) => navigate({ node, tab: null, t: null });
+  const selectNode = (node: string | null) => navigate({ node, tab: null, t: null, key: null });
 
   return (
     <div className="app">
@@ -197,8 +158,10 @@ function AppContent() {
             dataRevision={runId ? dataRevisions[runId] : undefined}
             clips={clips}
             clip={route.clip}
+            itemKey={route.key}
             tab={route.tab ?? "overview"}
-            onSelectClip={(clip) => navigate({ clip, t: null })}
+            onSelectClip={(clip) => navigate({ clip, t: null, key: null })}
+            onSelectItem={selectItem}
             onSelectTab={(tab) => navigate({ tab })}
             onDataSaved={refreshReport}
             onJobStarted={(job) => {

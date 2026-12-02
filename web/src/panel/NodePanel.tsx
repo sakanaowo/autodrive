@@ -25,9 +25,11 @@ interface Props {
   dataRevision?: number;
   clips?: string[];
   clip?: string | null;
+  itemKey?: string | null;
   tab?: PanelTab;
   onSelectTab?: (tab: PanelTab) => void;
   onSelectClip?: (clip: string) => void;
+  onSelectItem?: (key: string, replace?: boolean) => void;
   onDataSaved?: () => void;
   onClose?: () => void;
   onJobStarted: (job: Job) => void;
@@ -35,7 +37,7 @@ interface Props {
 
 export default function NodePanel({
   nodeId, runId, node, report, reportLoading, apiHasOutput, busy, activeJobId, dataRevision,
-  clips = [], clip, tab, onSelectTab, onSelectClip, onDataSaved, onClose, onJobStarted,
+  clips = [], clip, itemKey, tab, onSelectTab, onSelectClip, onSelectItem, onDataSaved, onClose, onJobStarted,
 }: Props) {
   const t = useT();
   const withTerms = useTermText();
@@ -164,9 +166,9 @@ export default function NodePanel({
                 />
               ) : selectedTab === "data" ? (
                 <DataTab
-                  runId={runId} nodeId={nodeId} clips={clips} clip={clip}
+                  runId={runId} nodeId={nodeId} clips={clips} clip={clip} itemKey={itemKey}
                   report={report} reportLoading={reportLoading} dataRevision={dataRevision}
-                  onSelectClip={onSelectClip} onSaved={onDataSaved}
+                  onSelectClip={onSelectClip} onSelectItem={onSelectItem} onSaved={onDataSaved}
                   onRun={nodeId === "T3e" ? requestRun : undefined} runDisabledReason={disabledReason}
                 />
               ) : reportLoading ? <p className="muted">{t("panel.loading")}</p> : (

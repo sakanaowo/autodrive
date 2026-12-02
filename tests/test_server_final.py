@@ -97,9 +97,11 @@ def test_broken_human_label_file_does_not_break_timeline(env):
     assert r.status_code == 200
     body = r.json()
     assert body["lanes"]["human_cut_in"] == [] and body["human_error"]
+    assert body["human_error_code"] == "ParserError"
     assert body["lanes"]["cut_in"]  # the other lanes are intact
     path.write_text(f"clip_id: {CLIP_ID}\nlabeled: true\nlabels: []\n")
-    assert c.get(f"{BASE}/clips/{CLIP_ID}/timeline").json()["human_error"] is None
+    fixed = c.get(f"{BASE}/clips/{CLIP_ID}/timeline").json()
+    assert fixed["human_error"] is None and fixed["human_error_code"] is None
 
 
 def test_malformed_run_yaml_is_skipped_in_list(env):

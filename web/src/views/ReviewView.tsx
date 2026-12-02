@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { putReview, type CocItem, type CocReview } from "../api";
+import { useCoc } from "../hooks";
 import { useT } from "../i18n";
 import { Decision, FrameStrip, KeyframeBrowser, ScoreExplanations, ScoreTable, Sentence } from "./CocView";
 import { keyframeKey } from "./coc_data";
 import type { StepViewProps } from "./common";
+import { discardReviewDraft, reconcileReviewDrafts, reviewDraftFor, type ReviewEdit } from "./review_drafts";
 
 const REVIEWER_KEY = "tagdrive.reviewer";
 const VERDICTS = ["pending", "ok", "wrong", "unsure"] as const;
@@ -17,13 +19,14 @@ function rememberReviewer(name: string) {
 }
 
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; msg: string };
+type SaveResult = Awaited<ReturnType<typeof putReview>>;
 
-function ReviewCard({ runId, item, draft, onDraft, onSaving, onSaved }: {
-  runId: string; item: CocItem; draft?: CocReview; onDraft: (draft: CocReview) => void;
-  onSaving: (saving: boolean) => void; onSaved?: () => void;
+function ReviewCard({ runId, item, edit, onDraft, onSaving, onResult }: {
+  runId: string; item: CocItem; edit?: ReviewEdit; onDraft: (draft: CocReview) => void;
+  onSaving: (saving: boolean) => void; onResult: (result: SaveResult) => void;
 }) {
   const t = useT();
-  const form = draft ?? { ...item.review, reviewer: item.review.reviewer || savedReviewer() };
+  const form = edit?.kind === "draft" ? edit.value : { ...item.review, reviewer: item.review.reviewer || savedReviewer() };
   const [save, setSave] = useState<Save>({ kind: "idle" });
   const set = (patch: Partial<CocReview>) => { onDraft({ ...form, ...patch }); setSave({ kind: "idle" }); };
 
@@ -31,10 +34,10 @@ function ReviewCard({ runId, item, draft, onDraft, onSaving, onSaved }: {
     onSaving(true);
     setSave({ kind: "saving" });
     try {
-      await putReview(runId, item, form);
-      if (form.reviewer) rememberReviewer(form.reviewer);
-      setSave({ kind: "saved" });
-      onSaved?.();
+      const result = await putReview(runId, item, form, edit?.kind === "draft" ? edit.base : item.review);
+      if (result.kind === "saved" && form.reviewer) rememberReviewer(form.reviewer);
+      setSave({ kind: result.kind === "saved" ? "saved" : "idle" });
+      onResult(result);
     } catch (error) {
       setSave({ kind: "error", msg: (error as Error).message });
     } finally {
@@ -71,6 +74,7 @@ function ReviewCard({ runId, item, draft, onDraft, onSaving, onSaved }: {
             {save.kind === "saving" && <span className="muted">{t("data.saving")}</span>}
             {save.kind === "saved" && <span className="saved">{t("data.saved")}</span>}
             {save.kind === "error" && <span className="error">{t("data.review.error", { error: save.msg })}</span>}
+            {edit?.kind === "updated" && <span className="muted">{t("data.review.updated")}</span>}
           </div>
         </fieldset>
       </section>
@@ -82,14 +86,34 @@ function ReviewCard({ runId, item, draft, onDraft, onSaving, onSaved }: {
   );
 }
 
-export default function ReviewView({ runId, revision, onSaved }: StepViewProps) {
-  const [drafts, setDrafts] = useState<Record<string, CocReview>>({});
+export default function ReviewView({ runId, revision = 0, itemKey, onSelectItem, onSaved }: StepViewProps) {
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, ReviewEdit>>(() => new Map());
   const [saving, setSaving] = useState(false);
+  const [reload, setReload] = useState(0);
+  const { data: items, error, updateData } = useCoc(runId, revision + reload);
+
+  useEffect(() => {
+    if (items) setDrafts((current) => reconcileReviewDrafts(current, items.map((item) => [keyframeKey(item), item.review])));
+  }, [items]);
+
+  function applyResult(key: string, result: SaveResult) {
+    setDrafts((current) => result.kind === "saved"
+      ? discardReviewDraft(current, key)
+      : new Map(current).set(key, { kind: "updated" }));
+    updateData((items) => items.map((item) => keyframeKey(item) === key ? { ...item, review: result.review } : item));
+    setReload((revision) => revision + 1);
+    if (result.kind === "saved") onSaved?.();
+  }
+
   return (
-    <KeyframeBrowser runId={runId} revision={revision} disabled={saving}>{(item) => {
+    <KeyframeBrowser items={items} error={error} itemKey={itemKey} onSelectItem={onSelectItem} disabled={saving}>{(item) => {
       const key = keyframeKey(item);
-      return <ReviewCard key={key} runId={runId} item={item} draft={drafts[key]} onSaving={setSaving} onSaved={onSaved}
-        onDraft={(draft) => setDrafts((current) => ({ ...current, [key]: draft }))} />;
+      const edit = reviewDraftFor(drafts.get(key), item.review);
+      return <ReviewCard key={key} runId={runId} item={item} edit={edit} onSaving={setSaving}
+        onResult={(result) => applyResult(key, result)}
+        onDraft={(value) => setDrafts((current) => new Map(current).set(key, {
+          kind: "draft", base: edit?.kind === "draft" ? edit.base : item.review, value,
+        }))} />;
     }}</KeyframeBrowser>
   );
 }

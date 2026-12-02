@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../i18n";
-import { getCutInLabels, putCutInLabels, type CutInLabel } from "../api";
+import { getCutInLabels, putCutInLabels, requestErrorCode, type CutInLabel } from "../api";
+import ReportError from "../panel/ReportError";
 
 /** One segment as the form holds it: times stay text until saved so a half-typed number is not rewritten. */
 interface Row { start: string; enter: string; end: string; cls: string; side: string; moving: boolean; note: string; extra: Record<string, unknown> }
@@ -53,7 +54,7 @@ export default function CutInLabelForm({ runId, clip, cursor, onRun, runDisabled
     setLoaded(false); setMsg(null); setDirty(false); setSaved(false);
     getCutInLabels(runId, clip)
       .then((r) => { if (live) { setRows(r.labels.map(fromLabel)); setLabeled(r.labeled); setComments(r.has_body_comments); setLoaded(true); } })
-      .catch((e: Error) => { if (live) setMsg({ kind: "error", operation: "load", error: e.message }); });
+      .catch((e: Error) => { if (live) setMsg({ kind: "error", operation: "load", error: requestErrorCode(e) }); });
     return () => { live = false; };
   }, [runId, clip]);
 
@@ -87,14 +88,16 @@ export default function CutInLabelForm({ runId, clip, cursor, onRun, runDisabled
 
   let message: string | undefined;
   if (msg?.kind === "saved") message = t("data.label.saved", { count: msg.count });
-  else if (msg?.kind === "error") message = t(`data.label.${msg.operation}_error`, { error: msg.error });
+  else if (msg?.kind === "error" && msg.operation === "save") message = t("data.label.save_error", { error: msg.error });
   else if (msg?.kind === "invalid") {
     message = t(msg.missing ? "data.label.missing" : "data.label.number", {
       number: msg.number, field: t(`data.${msg.field}`),
     });
   }
 
-  if (!loaded) return <p className={message ? "error" : "muted"}>{message ?? t("panel.loading")}</p>;
+  if (!loaded) return msg?.kind === "error"
+    ? <ReportError error={msg.error} messageKey="data.human_labels_unavailable" />
+    : <p className="muted">{t("panel.loading")}</p>;
   return (
     <section className="labelform">
       <h3>{t("data.label.heading")}</h3>

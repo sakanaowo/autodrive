@@ -4,6 +4,7 @@ import SyncedVideo from "../components/SyncedVideo";
 import Timeline from "../components/Timeline";
 import { useRunJsonl } from "../hooks";
 import { useT } from "../i18n";
+import ReportError from "../panel/ReportError";
 import { findFile, useLanes, useDataFormatting, useClipView, ViewStatus, type StepViewProps } from "./common";
 import ImageFrame from "../components/ImageFrame";
 
@@ -17,13 +18,15 @@ export default function T3View({ runId, clip, files }: StepViewProps) {
   const t = useT();
   const format = useDataFormatting();
   const lanes = useLanes();
-  const { tl, error, cursor, setCursor } = useClipView(runId, clip);
+  const { tl, errorCode, cursor, setCursor } = useClipView(runId, clip);
   const video = findFile(files, /\/cut_in\/annotated\.mp4$/);
   const lateral = findFile(files, /\/cut_in\/lateral\.png$/);
-  const tags = useRunJsonl<CutInTag>(runId, findFile(files, /\/cut_in\/tags\.jsonl$/)?.path ?? null)
-    .data?.filter((tag) => tag.tag === "cut_in") ?? [];
+  const tagFile = useRunJsonl<CutInTag>(runId, findFile(files, /\/cut_in\/tags\.jsonl$/)?.path ?? null);
+  const tags = tagFile.data?.filter((tag) => tag.tag === "cut_in") ?? [];
 
-  if (!tl) return <ViewStatus error={error} />;
+  if (!tl) return errorCode
+    ? <ReportError error={tagFile.errorCode ?? errorCode} messageKey="data.timeline_unavailable" />
+    : <ViewStatus />;
 
   return (
     <section className="view">
@@ -61,6 +64,7 @@ export default function T3View({ runId, clip, files }: StepViewProps) {
           lanes={[lanes.metaLong(tl), lanes.metaLat(tl), lanes.cutIn(tl)]} />
       </section>
 
+      {tagFile.errorCode && <ReportError error={tagFile.errorCode} />}
       {tags.length > 0 && (
         <section className="data-block">
           <h3>{t("data.cut_in_events")}</h3>

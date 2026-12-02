@@ -1,9 +1,8 @@
-import { useState } from "react";
 import { fileUrl } from "../api";
 import CameraGrid from "../components/CameraGrid";
 import { LegendItems, MediaCaption } from "../components/ColorLegend";
 import TokenStrip from "../components/TokenStrip";
-import { useRunText, useSample } from "../hooks";
+import { useInitialItemKey, useRunText, useSample } from "../hooks";
 import { useT } from "../i18n";
 import { useDataFormatting, ViewStatus, type StepViewProps } from "./common";
 import { inspectionSamples, parseConversation, parseTokens, tokenCounts } from "./conversation_data";
@@ -38,12 +37,12 @@ function ModelInput({ runId, output, clipId, conversation, loaded }: {
   );
 }
 
-export default function ConversationView({ runId, files }: StepViewProps) {
+export default function ConversationView({ runId, files, itemKey, onSelectItem }: StepViewProps) {
   const t = useT();
   const format = useDataFormatting();
-  const [selectedStem, setSelectedStem] = useState("");
   const samples = inspectionSamples(files.map(({ path }) => path));
-  const selected = samples.find(({ stem }) => stem === selectedStem) ?? samples[0];
+  const selected = samples.find(({ stem }) => stem === itemKey) ?? samples[0];
+  useInitialItemKey(itemKey, selected?.stem, onSelectItem);
   const convText = useRunText(runId, selected?.conversation ?? null);
   const tokText = useRunText(runId, selected?.tokens ?? null);
   const conversation = convText.data === null ? undefined : parseConversation(convText.data);
@@ -62,7 +61,7 @@ export default function ConversationView({ runId, files }: StepViewProps) {
     <section className="view">
       <label className="data-clip">
         {t("data.sample")}
-        <select title={clipId ?? undefined} value={selected.stem} onChange={(event) => setSelectedStem(event.target.value)}>
+        <select title={clipId ?? undefined} value={selected.stem} onChange={(event) => onSelectItem?.(event.target.value)}>
           {samples.map(({ stem, clipLabel, time }, index) => (
             <option key={stem} value={stem} title={stem === selected.stem ? clipId ?? undefined : undefined}>
               {clipLabel && time !== undefined ? t("data.time_clip", { time: format(time, "s"), clip: clipLabel })

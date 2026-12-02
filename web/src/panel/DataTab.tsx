@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { clipLabel, getFiles, getRawClips, type FileInfo, type NodeReport, type RawClip } from "../api";
+import { clipLabel, getFiles, getRawClips, requestErrorCode, type FileInfo, type NodeReport, type RawClip } from "../api";
 import { useRunJson } from "../hooks";
 import { useLanguage, useT } from "../i18n";
 import { P22View, P23View } from "../views/CocView";
@@ -76,7 +76,10 @@ function RawView({ clips, report }: DataViewProps) {
                     <td className="numeric">{date ? dateFormat.format(new Date(date)) : "—"}</td>
                     <td>{rawMetric("vehicles") ?? folder?.vehicle ?? "—"}</td>
                     <td className="numeric">{format(folder?.duration_s)}</td>
-                    <td className="numeric">{folder?.camera_count == null ? "—" : `${format(folder.camera_count, "count")}/8`}</td>
+                    <td className="numeric">
+                      {folder?.camera_count == null ? "—" : format(folder.camera_count, "count")}
+                      {folder?.expected_camera_count != null && `/${format(folder.expected_camera_count, "count")}`}
+                    </td>
                     <td>{!folder ? <span className="raw-fail">{t("data.raw_missing")}</span>
                       : !missing ? t("data.raw_present")
                         : missing.length ? <ul className="clip-issues raw-fail">
@@ -154,21 +157,23 @@ interface Props {
   nodeId: string;
   clips: string[];
   clip?: string | null;
+  itemKey?: string | null;
   report?: NodeReport;
   reportLoading?: boolean;
   dataRevision?: number;
   onSelectClip?: (clip: string) => void;
+  onSelectItem?: (key: string, replace?: boolean) => void;
   onSaved?: () => void;
   onRun?: () => void;
   runDisabledReason?: string;
 }
 
 function DataContent({
-  runId, nodeId, clips, clip, report, dataRevision, onSaved, onRun, runDisabledReason, noResult,
+  runId, nodeId, clips, clip, itemKey, report, dataRevision, onSelectItem, onSaved, onRun, runDisabledReason, noResult,
 }: Props & { clip: string; noResult: boolean }) {
   const t = useT();
   const [files, setFiles] = useState<FileInfo[]>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Error>();
   const needsFiles = fileViews.has(nodeId);
   const fileClip = clipFiles.has(nodeId) ? clip : undefined;
   const View = Object.hasOwn(DATA_VIEWS, nodeId) ? DATA_VIEWS[nodeId] : undefined;
@@ -182,28 +187,29 @@ function DataContent({
         setFiles(files);
         setError(undefined);
       })
-      .catch((error: Error) => { if (live) setError(error.message); });
+      .catch((error: Error) => { if (live) setError(error); });
     return () => { live = false; };
   }, [runId, nodeId, fileClip, needsFiles, dataRevision]);
 
   if (!View) return <p className="muted">{t("panel.no_result")}</p>;
   if (needsFiles && !files) {
-    return error
-      ? <p className="error">{t("data.files_error", { error })}</p>
-      : <p className="muted">{t("panel.loading")}</p>;
+    if (!error) return <p className="muted">{t("panel.loading")}</p>;
+    if (nodeId === "T3" || nodeId === "T3e") return <ReportError error={requestErrorCode(error)} />;
+    return <p className="error">{t("data.files_error", { error: error.message })}</p>;
   }
 
   return (
     <>
       {nodeId === "T3e" && noResult && !report?.error && <ViewStatus noResult />}
-      <View runId={runId} clips={clips} clip={clip} report={report} files={files ?? []} revision={dataRevision}
-        noResult={noResult} onSaved={onSaved} onRun={onRun} runDisabledReason={runDisabledReason} />
+      <View runId={runId} clips={clips} clip={clip} itemKey={itemKey} report={report} files={files ?? []}
+        revision={dataRevision} noResult={noResult} onSelectItem={onSelectItem}
+        onSaved={onSaved} onRun={onRun} runDisabledReason={runDisabledReason} />
     </>
   );
 }
 
-export default function DataTab({ runId, nodeId, clips, clip, report, reportLoading, dataRevision,
-  onSelectClip, onSaved, onRun, runDisabledReason }: Props) {
+export default function DataTab({ runId, nodeId, clips, clip, itemKey, report, reportLoading, dataRevision,
+  onSelectClip, onSelectItem, onSaved, onRun, runDisabledReason }: Props) {
   const t = useT();
   const [localClip, setLocalClip] = useState<string>();
   const requestedClip = clip ?? localClip;
@@ -229,12 +235,14 @@ export default function DataTab({ runId, nodeId, clips, clip, report, reportLoad
         : !showData ? !report?.error && <ViewStatus noResult />
         : showClip && !selectedClip ? <p className="muted">{t("data.no_clip")}</p> : (
         <DataContent
-          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, contentRevision])}
+          key={JSON.stringify([runId, nodeId, showClip ? selectedClip : null, nodeId === "raw" ? clips : contentRevision])}
           runId={runId}
           nodeId={nodeId}
           clips={clips}
           clip={selectedClip}
+          itemKey={itemKey}
           report={report}
+          onSelectItem={onSelectItem}
           onSaved={onSaved}
           onRun={onRun}
           runDisabledReason={runDisabledReason}

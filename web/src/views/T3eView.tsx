@@ -5,6 +5,7 @@ import SyncedVideo from "../components/SyncedVideo";
 import Timeline from "../components/Timeline";
 import { useRunJson } from "../hooks";
 import { useT } from "../i18n";
+import ReportError from "../panel/ReportError";
 import CutInLabelForm from "./CutInLabelForm";
 import { findFile, useLanes, useDataFormatting, useClipView, ViewStatus, type StepViewProps } from "./common";
 
@@ -18,11 +19,11 @@ export default function T3eView({ runId, clip, files, revision = 0, noResult, on
   const format = useDataFormatting();
   const lanes = useLanes();
   const [labelRevision, setLabelRevision] = useState(0);
-  const { tl, error, cursor, setCursor } = useClipView(runId, clip, labelRevision + revision);
+  const { tl, errorCode, cursor, setCursor } = useClipView(runId, clip, labelRevision + revision);
   const video = files.find((file) => file.path.endsWith(`/label_videos/${clip}.mp4`));
   const resultPath = noResult ? null : findFile(files, /\/eval\/results\.json$/)?.path ?? null;
-  const res = useRunJson<Results>(runId, resultPath, revision).data;
-  const mine = res?.clips[clip];
+  const results = useRunJson<Results>(runId, resultPath, revision);
+  const mine = results.data?.clips?.[clip];
   const span = (label: Span) => `${format(label.start_s)}–${format(label.end_s, "s")}`;
 
   return (
@@ -39,13 +40,18 @@ export default function T3eView({ runId, clip, files, revision = 0, noResult, on
       <section className="data-block">
         <h3>{t("data.cut_in_timeline")}</h3>
         {tl ? <Timeline durationS={tl.duration_s} cursorS={cursor} onSeek={setCursor}
-          lanes={[lanes.cutIn(tl), lanes.human(tl)]} /> : !noResult && <ViewStatus error={error} />}
-        {tl?.human_error && <p className="muted">{t("data.human_labels_unavailable")}</p>}
+          lanes={[lanes.cutIn(tl), lanes.human(tl)]} />
+          : errorCode ? <ReportError error={errorCode} messageKey="data.timeline_unavailable" />
+          : !noResult && <ViewStatus />}
+        {tl?.human_error && (tl.human_error_code
+          ? <ReportError error={tl.human_error_code} messageKey="data.human_labels_unavailable" />
+          : <p className="muted">{t("data.human_labels_unavailable")}</p>)}
       </section>
-      <CutInLabelForm runId={runId} clip={clip} cursor={cursor}
+      {!tl?.human_error && <CutInLabelForm runId={runId} clip={clip} cursor={cursor}
         onSaved={() => { setLabelRevision((value) => value + 1); onSaved?.(); }}
-        onRun={onRun} runDisabledReason={runDisabledReason} />
+        onRun={onRun} runDisabledReason={runDisabledReason} />}
 
+      {results.errorCode && <ReportError error={results.errorCode} />}
       {mine && Boolean(mine.matches?.length || mine.false_positives?.length || mine.false_negatives?.length) && (
         <div className="data-table-scroll">
           <table className="grid">

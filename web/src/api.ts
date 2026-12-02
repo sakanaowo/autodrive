@@ -56,6 +56,10 @@ export interface RunReport {
   nodes: Record<string, NodeReport>;
 }
 
+export function requestErrorCode(error: Error & { status?: number }): string {
+  return error.status === undefined ? error.name : `HTTP ${error.status}`;
+}
+
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
   if (!r.ok) {
@@ -104,6 +108,7 @@ export interface Timeline {
   ego: { t_s: number[]; speed_mps: number[]; yaw_deg: number[] };
   /** set when human_labels/<clip>.yaml cannot be read (the human lane is then empty) */
   human_error?: string | null;
+  human_error_code?: string | null;
   lanes: {
     meta_long: Segment[]; meta_lat: Segment[]; cut_in: Segment[]; human_cut_in: Segment[];
     keyframes: Keyframe[]; keyframe_candidates: Keyframe[];
@@ -155,16 +160,19 @@ export interface CocItem {
 
 export const getCoc = (runId: string) => getJson<CocItem[]>(`/api/runs/${enc(runId)}/coc`);
 
-/** Save one review entry; rejects with the server's message (422) when it is refused. */
-export async function putReview(runId: string, item: CocItem, r: CocReview): Promise<void> {
-  const res = await fetch(`/api/runs/${enc(runId)}/review`, {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ clip_id: item.clip_id, t_us: item.t_us, verdict: r.verdict, note: r.note, corrected_coc: r.corrected_coc, reviewer: r.reviewer }),
-  });
-  if (!res.ok) {
-    let msg = `${res.status}`;
-    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* keep status */ }
-    throw new Error(msg);
+/** Save an entry only if its editable fields still match the form's starting values. */
+export async function putReview(runId: string, item: CocItem, review: CocReview, baseReview: CocReview) {
+  try {
+    const saved = await send<{ review: CocReview }>("PUT", `/api/runs/${enc(runId)}/review`, {
+      clip_id: item.clip_id, t_us: item.t_us, ...review, base_review: baseReview,
+    });
+    return { kind: "saved" as const, review: saved.review };
+  } catch (error) {
+    const { status, detail } = error as { status?: number; detail?: { code?: string; review?: CocReview } };
+    if (status === 409 && detail?.code === "review_changed" && detail.review) {
+      return { kind: "updated" as const, review: detail.review };
+    }
+    throw error;
   }
 }
 
@@ -214,6 +222,7 @@ export interface RawClip {
   vehicle?: string | null;
   duration_s?: number | null;
   camera_count?: number;
+  expected_camera_count?: number;
 }
 export const getRawClips = (clips?: string[]) => {
   const params = new URLSearchParams();

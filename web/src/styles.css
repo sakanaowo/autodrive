@@ -300,6 +300,13 @@ pre.textfile { margin: 0; padding: 12px; max-height: 420px; overflow: auto; back
 .color-legend-dashed { background: transparent; border: 0; border-block-end: 2px dashed currentColor; border-radius: 0; block-size: 3px; }
 .color-legend-gradient { inline-size: 26px; background: linear-gradient(90deg, #355db5, #27bdba, #beda42, #f79421, #b72324); }
 .timeline { width: 100%; user-select: none; }
+.timeline-loading {
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
 .timeline svg { display: block; cursor: col-resize; touch-action: none; outline: none; }
 .timeline svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .timeline text, .egoplot text { font: 11.5px system-ui, sans-serif; fill: var(--text); }
