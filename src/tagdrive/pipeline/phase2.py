@@ -29,7 +29,7 @@ from tagdrive.train.tokens import DEFAULT_CONFIG
 from tagdrive.train.viz import plot_phase2_answers, plot_phase2_loss
 from tagdrive.viz import plot_keyframes
 
-from .phase1 import MODEL_ID, VLM, read_ids, reuse_output, train_set
+from .phase1 import MODEL_ID, VLM, clear_sample_pack, model_training_mode, read_ids, reuse_output, train_set, write_training_mode
 from .preprocess import CONFIGS, FRONT
 from .run import Run, clip_label
 from .steps import REUSE, RUN
@@ -256,6 +256,7 @@ def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFI
     """Build one sample per usable CoC label, with human corrections taking priority."""
     out = run.prepare("P2.5", overwrite=overwrite)
     shutil.rmtree(out / "arrays", ignore_errors=True)
+    clear_sample_pack(out)
     meta = export_phase2(run.step_dir("P2.2"), run.step_dir("P2.4") / "review.yaml",
                          [run.step_dir("T1", c) for c in run.clips], out, config_path=config)
     sources = [u["cot_source"] for u in meta["used"]]
@@ -267,17 +268,17 @@ def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFI
 
 # ---- P2.6, P2.7 ----------------------------------------------------------------------------------------------
 def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, init_from: Path | None = None,
-               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None, pack_ids: Path | None = None) -> None:
+               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None, pack_ids: Path | None = None,
+               *, mode: str = "smoke") -> None:
     """Phase 2 training from the phase 1 model (`init_from`, default P1.3 of the run: `adapter/` in mode smoke,
     `checkpoint/` in mode full). Trains on the pack (smoke) or the train split (full). `reuse`: a phase 2 train
     output folder to copy in instead; its samples.txt must be the samples of P2.5 it was trained on."""
-    src = run.step_dir("P2.5")
-    dataset, records = train_set(run, "P2.5", pack_ids)
+    dataset, records = train_set(run, "P2.5", pack_ids, mode=mode)
     from tagdrive.train.phase2_train import KIND, train_phase2  # imports torch: kept out of module import
 
-    kind = KIND[run.mode]
-    _, every = read_samples(src)
+    kind = KIND[mode]
     if reuse is not None:
+        _, every = read_samples(run.step_dir("P2.5"))
         trained = read_ids(reuse / "samples.txt")
         if trained != [r["id"] for r in records]:
             raise ValueError(f"{reuse}/samples.txt is not the train set of {dataset}")
@@ -285,15 +286,20 @@ def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, ini
         if len(every) != len(trained):
             note += f"; P2.5 nay có {len(every)} mẫu, {len(every) - len(trained)} mẫu chưa được train"
         reuse_output(run, "P2.6", reuse, ["samples.txt", "loss.csv", kind, "generations.json", "predictions.npz"],
-                     overwrite, note)
+                     overwrite, note, mode)
         print(f"P2.6: dùng lại {reuse} ({note})")
         return
-    out = run.prepare("P2.6", overwrite=overwrite)
+    if init_from is None:
+        stage1_mode = model_training_mode(run, "P1.3")
+        if stage1_mode and stage1_mode != mode:
+            raise ValueError(f"P1.3 used mode {stage1_mode}; use --mode {stage1_mode} or pass a matching --init-from")
     init = init_from or run.step_dir("P1.3") / kind
+    out = run.prepare("P2.6", overwrite=overwrite)
     collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
-    res = train_phase2(collator, records, init, out, run.mode, model_id, steps=steps)
+    res = train_phase2(collator, records, init, out, mode, model_id, steps=steps)
+    write_training_mode(out, mode)
     run.record_step("P2.6", RUN, note=f"{len(records)} mẫu, {steps} bước, từ `{_rel(run, init)}`; câu đúng "
-                    f"nguyên văn {res['identical_sentences']}/{len(records)}")
+                    f"nguyên văn {res['identical_sentences']}/{len(records)}", mode=mode)
 
 
 def p2_7_results(run: Run, overwrite: bool = False) -> None:
@@ -301,7 +307,8 @@ def p2_7_results(run: Run, overwrite: bool = False) -> None:
     out = run.prepare("P2.7", overwrite=overwrite)
     s = run.step_dir("P2.6")
     plot_phase2_loss(s / "loss.csv", out / "loss.png")
-    plot_phase2_answers(s / "predictions.npz", s / "generations.json", out / "answers.png", run.mode)
+    plot_phase2_answers(s / "predictions.npz", s / "generations.json", out / "answers.png",
+                        model_training_mode(run, "P2.6"))
     print(f"P2.7: {out / 'loss.png'}, {out / 'answers.png'}")
     run.record_step("P2.7", RUN)
 

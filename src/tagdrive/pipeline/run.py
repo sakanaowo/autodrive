@@ -20,10 +20,6 @@ from tagdrive.fileio import write_atomic
 from tagdrive.pipeline.steps import BLOCKS, HOW, HOW_VI, MODES, REUSE, SKIPPED, STEPS, Step, step
 
 RUN_ID = re.compile(r"^(\d{4}-\d{2}-\d{2})_(full|smoke)(?:_([b-z]))?$")
-MODE_VI = {
-    "full": "full fine-tune toàn bộ VLM (bf16, vision encoder LR × 0.1), tập train của bước chia tập",
-    "smoke": "QLoRA 4-bit, ít mẫu (pack), cố ý học thuộc để thông luồng",
-}
 VIEW_IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg")
 STEPS_FORMAT = 1
 
@@ -192,7 +188,7 @@ class Run:
 
     # ---- provenance ----------------------------------------------------------------------------------------
     def record_step(self, step_id: str, how: str, *, source: str | None = None, date: str | None = None,
-                    note: str | None = None) -> None:
+                    note: str | None = None, mode: str | None = None) -> None:
         """Write where the step's output came from into run.yaml, then regenerate the READMEs."""
         if how not in HOW:
             raise ValueError(f"how {how!r} not in {HOW}")
@@ -200,6 +196,8 @@ class Run:
             raise ValueError(f"step {step_id} does not run in mode {self.mode}")
         if how == REUSE and not source:
             raise ValueError("a reused step needs its source")
+        if mode is not None and mode not in MODES:
+            raise ValueError(f"mode {mode!r} not in {MODES}")
         now = dt.datetime.now()
         entry = {"how": how, "date": date or now.date().isoformat(),
                  "recorded_at": now.isoformat(timespec="microseconds")}
@@ -207,6 +205,8 @@ class Run:
             entry["commit"] = git_commit()
         if source:
             entry["source"] = source
+        if mode is not None:
+            entry["mode"] = mode
         if note:
             entry["note"] = note
         rec = self.record
@@ -239,6 +239,8 @@ class Run:
             text += f" {e['date']}"
         if e.get("source"):
             text += f", từ `{e['source']}`"
+        if e.get("mode"):
+            text += f", mode `{e['mode']}`"
         if e.get("note"):
             text += f" ({e['note']})"
         return text
@@ -248,7 +250,6 @@ class Run:
         lines = [
             f"# Run `{self.run_id}`",
             "",
-            f"- Mode: **{self.mode}**: {MODE_VI[self.mode]}",
             f"- Clip: {clips}",
             f"- Tạo lúc {rec['created']}, commit tagdrive `{rec['tagdrive_commit']}`",
             "- File sinh tự động từ `run.yaml` và `steps.json`, không sửa tay",

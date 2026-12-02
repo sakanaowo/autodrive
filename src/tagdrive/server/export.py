@@ -18,7 +18,7 @@ from tagdrive.train.export import MissingSourceImages, pack_phase1
 
 from .fs import default_export_parent
 from .jobs import JobBusy
-from .paths import allowed_directory, get_run
+from .paths import allowed_export_directory, get_run
 from .samples import _dataset
 
 router = APIRouter(prefix="/api/runs/{run_id}")
@@ -34,7 +34,7 @@ class ExportBody(BaseModel):
 def _parent(request: Request, run_id: str, selected: str | None) -> Path:
     default = default_export_parent(request, run_id)
     path = Path(selected) if selected else default
-    return allowed_directory(request, path, allow_missing=path == default)
+    return allowed_export_directory(request, path, allow_missing=path == default)
 
 
 def _block_message(block: ExportBlock, language: str) -> str:

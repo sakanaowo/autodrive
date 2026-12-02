@@ -85,11 +85,18 @@ Mỗi keyframe (P2.1) cho một nhãn CoC của VLM (P2.2), được VLM tự ki
 
 Điểm 3 lượt tự kiểm **không dùng để lọc** (paper và repo không đặt ngưỡng; trong bộ hiện có, 2 nhãn người đánh `wrong` vẫn được chấm 0.80–0.98, điểm ảo giác chỉ 0.02–0.05). `dataset.json` → `used` ghi mỗi mẫu lấy từ nhãn nào (`coc_trace`); phần còn lại của nhãn (quyết định dọc/ngang, thành phần quan trọng, điểm) nằm trong file nhãn đó, không chép vào mẫu.
 
-## 5. Chia train/val/test
+## 5. Chế độ train và chia train/val/test
 
-P1.3 và P2.6 ở mode `full` chia theo clip khi train, dùng `configs/split.yaml`. Các clip khởi hành trong cùng ô
-tọa độ 2 km vào cùng một tập. Mode `smoke` chọn tối đa 16 mẫu cách đều và hỗ trợ dùng lại `pack/` của run cũ.
-Có thể truyền `--pack-ids` cho P1.3 hoặc P2.6 để tái dùng đúng danh sách mẫu từ `samples.txt`.
+Chọn `--mode smoke|full` khi gọi P1.3, P1.4 hoặc P2.6. Mặc định là `smoke` cho mọi ID run, kể cả run web có hậu tố
+`_full`. Bước train lưu mode trong `training.json` và trong mục tương ứng của `run.yaml`. P1.4 dùng cùng mode và
+danh sách mẫu với P1.3. P2.6 cần model phase 1 tương ứng, dùng `adapter/` ở `smoke` hoặc `checkpoint/` ở `full`.
+
+Ở mode `smoke`, P1.3 và P2.6 mặc định chọn tối đa 16 mẫu cách đều. Bước train chỉ dùng lại `pack/` của run cũ khi
+mọi ID trong pack còn có trong danh sách mẫu hiện tại. Chạy lại P1.1 hoặc P2.5 sẽ xóa `pack/` của bước đó. Có thể
+truyền `--pack-ids` ở mode `smoke` để dùng đúng danh sách mẫu từ `samples.txt`.
+
+Ở mode `full`, P1.3 và P2.6 chia theo clip bằng `configs/split.yaml`. Các clip khởi hành trong cùng ô tọa độ 2 km
+vào cùng một tập. Full fine-tune model 8B cần FSDP hoặc ZeRO-3, hiện chưa được tích hợp.
 
 ## 6. Sửa prompt CoC
 

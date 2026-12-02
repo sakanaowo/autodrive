@@ -16,6 +16,14 @@ test("groups only matching inspection artifacts, including legacy image-only out
   ]);
 });
 
+test("shows only the reported P1.2 example and hides examples explicitly absent from the report", () => {
+  const dir = "phase1/02_conversation/";
+  const paths = [dir + "old_input.png", dir + "current_input.png", dir + "current_tokens.txt", dir + "current_summary.json",
+    dir + "nested/current_input.png"];
+  assert.deepEqual(inspectionSamples(paths, dir + "current_summary.json").map(({ stem }) => stem), [dir + "current"]);
+  assert.deepEqual(inspectionSamples(paths, null), []);
+});
+
 test("reads the exact sample and dialogue without paths, frame markers or the processor dump", () => {
   const data = parseConversation([
     "# Sample conversation 20260303_0900_VF6_01/2200000",

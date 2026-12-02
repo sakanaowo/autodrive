@@ -65,20 +65,6 @@ export function ViewStatus({ error, noResult }: { error?: string | null; noResul
     : <p className="muted">{t("panel.loading")}</p>;
 }
 
-export function ClipIssues({ missing }: { missing: string[] }) {
-  const t = useT();
-  return (
-    <ul className="clip-issues">
-      {missing.map((issue) => {
-        const cameras = /^(CAMERA\/CAM_P_\*) \(c\u00f3 (\d+)\/(\d+) camera\)$/.exec(issue);
-        return <li key={issue}>{cameras
-          ? t("data.raw_camera_count", { path: cameras[1], count: cameras[2], expected: cameras[3] })
-          : <code>{issue}</code>}</li>;
-      })}
-    </ul>
-  );
-}
-
 export function useKeyframeText() {
   const t = useT();
   const format = useDataFormatting();

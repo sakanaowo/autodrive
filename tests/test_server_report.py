@@ -113,6 +113,35 @@ def test_waiting_human_p2_4(run):
     assert node_status(run, "P2.4", [], steps) == "reuse"
 
 
+def test_failed_validation_blocks_new_review_in_report_and_job_api(run, monkeypatch):
+    from tagdrive.server import jobs
+
+    record = run.record
+    record["steps"]["P2.3"] = {"how": "run", "recorded_at": "2026-12-02T08:00:00"}
+    run._save(record)
+    _job(run, 3, "failed", ["p2.3"])
+    client = TestClient(create_app(run.data_root))
+    job_url = f"/api/runs/{RUN_ID}/jobs"
+    body = {"steps": ["p2.4"]}
+    nodes = client.get(REPORT_URL).json()["nodes"]
+    assert nodes["P2.3"]["status"] == "failed"
+    assert nodes["P2.4"]["blocked_reason"] == "phase2_validation_required"
+    monkeypatch.setattr(jobs, "_start", lambda *args: {"accepted": True})
+    blocked = client.post(job_url, json=body)
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"] == {"code": "phase2_validation_required",
+                                        "message": "Chạy Kiểm định nhãn tự động trước khi duyệt."}
+    en = client.post(job_url, json=body, headers={"Accept-Language": "en"})
+    assert en.json()["detail"]["message"] == "Run Auto-label validation before human review."
+
+    review = run.step_dir("P2.4") / "review.yaml"
+    original = "labels: []\n"
+    _write(review, original)
+    assert "blocked_reason" not in client.get(REPORT_URL).json()["nodes"]["P2.4"]
+    assert client.post(job_url, json=body).json() == {"accepted": True}
+    assert review.read_text() == original
+
+
 def test_waiting_human_t3e(run):
     path = run.step_dir("T3e") / "results.json"
     _json(path, {"total": {}, "unlabeled": [CLIP]})

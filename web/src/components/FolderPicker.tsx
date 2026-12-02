@@ -37,7 +37,12 @@ export default function FolderPicker({ purpose, runId, initialPath, onClose, onC
     getFolders(purpose, location, runId).then((data) => {
       if (live) setListing(data);
     }).catch(() => {
-      if (live) setError("folder.browse_failed");
+      if (live) {
+        setListing(undefined);
+        setSelected(undefined);
+        setClip(undefined);
+        setError("folder.browse_failed");
+      }
     }).finally(() => {
       if (live) setLoading(false);
     });
@@ -136,8 +141,7 @@ export default function FolderPicker({ purpose, runId, initialPath, onClose, onC
       </nav>
       <div className="folder-entries" aria-busy={loading}>
         {loading ? <p className="muted">{t("panel.loading")}</p>
-          : !listing?.entries.length ? <p className="muted">{t("folder.empty")}</p>
-          : (
+          : listing && (listing.entries.length === 0 ? <p className="muted">{t("folder.empty")}</p> : (
           <ul aria-label={t("folder.folders")}>
             {listing.entries.map((entry) => (
               <li key={entry.path}>
@@ -156,7 +160,7 @@ export default function FolderPicker({ purpose, runId, initialPath, onClose, onC
               </li>
             ))}
           </ul>
-        )}
+        ))}
       </div>
       <p className="muted folder-key-hint">{t("folder.open_hint")}</p>
       <div className="folder-selection" aria-live="polite">

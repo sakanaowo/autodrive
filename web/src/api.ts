@@ -50,6 +50,7 @@ export interface NodeReport {
   blocked_reason?: string;
   blocked_count?: number;
   sample_errors?: SampleError[];
+  example_summary?: string | null;
   original_call_date?: string;
   status: NodeStatus;
   failed_checks: number;
@@ -219,8 +220,8 @@ export const getCurrentJob = () => getJson<CurrentJob | null>("/api/jobs/current
 export const getRunJobs = (runId: string, step: string) =>
   getJson<Job[]>(`/api/runs/${enc(runId)}/jobs?step=${enc(step)}`);
 export const getJobLog = (jobId: string, since: number) => getJson<JobLog>(`/api/jobs/${enc(jobId)}/log?since=${since}`);
-export const startJob = (runId: string, steps: string[], overwrite: boolean) =>
-  send<Job>("POST", `/api/runs/${enc(runId)}/jobs`, { steps, overwrite });
+export const startJob = (runId: string, steps: string[], overwrite: boolean, language: string) =>
+  send<Job>("POST", `/api/runs/${enc(runId)}/jobs`, { steps, overwrite }, { "Accept-Language": language });
 export const getEstimate = (runId: string) => send<Estimate>("POST", `/api/runs/${enc(runId)}/estimate`);
 export const startApiJob = (runId: string, steps: string[], confirmTotalUsd: number, overwrite: boolean) =>
   send<Job>("POST", `/api/runs/${enc(runId)}/jobs/api`, { steps, confirm_total_usd: confirmTotalUsd, overwrite });

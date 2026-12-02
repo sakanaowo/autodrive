@@ -74,7 +74,7 @@ function SampleErrors({ report }: { report?: NodeReport }) {
 export default function ConversationView({ runId, files, itemKey, onSelectItem, report }: StepViewProps & { report?: NodeReport }) {
   const t = useT();
   const format = useDataFormatting();
-  const samples = inspectionSamples(files.map(({ path }) => path));
+  const samples = inspectionSamples(files.map(({ path }) => path), report?.example_summary);
   const selected = samples.find(({ stem }) => stem === itemKey) ?? samples[0];
   useInitialItemKey(itemKey, selected?.stem, onSelectItem);
   const convText = useRunText(runId, selected?.conversation ?? null);

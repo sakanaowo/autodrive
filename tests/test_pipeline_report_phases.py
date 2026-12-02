@@ -8,7 +8,7 @@ import yaml
 
 from tagdrive.pipeline import Run, phase1
 from tagdrive.pipeline.report import step_report
-from tagdrive.pipeline.sample_validation import SampleValidation
+from tagdrive.pipeline.sample_validation import SampleValidation, phase1_manifest_stamp, write_validation
 
 
 UNAVAILABLE = {"available": False, "metrics": [], "checks": []}
@@ -61,6 +61,23 @@ def test_p1_2_legacy_tokens_txt(run):
     report = step_report(run, "P1.2")
     assert _values(report) == {"total_tokens": 6192, "image_tokens": 5760, "loss_tokens": 130}
     assert report["checks"][0]["passed"] is True
+
+
+def test_p1_2_hides_stale_check_and_example(run):
+    source = run.step_dir("P1.1")
+    _json(source / "dataset.json", {})
+    _write(source / "samples.jsonl", '{}\n')
+    output = run.step_dir("P1.2")
+    summary = "sample_summary.json"
+    _json(output / summary, {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 130})
+    write_validation(output, phase1_manifest_stamp(source), 1, SampleValidation(), example_summary=summary)
+    current = step_report(run, "P1.2")
+    assert current["example_summary"] == (output / summary).relative_to(run.path).as_posix()
+    assert {check["key"] for check in current["checks"]} == {"all_samples_valid", "loss_tokens"}
+
+    _write(source / "samples.jsonl", '{}\n{}\n')
+    stale = step_report(run, "P1.2")
+    assert stale["checks"] == [] and stale["metrics"] == [] and stale["example_summary"] is None
 
 
 def test_p1_2_writes_summary(run, monkeypatch):
@@ -346,6 +363,7 @@ def test_phase2_total_omitted_when_validation_has_no_cost(run, usage):
     {"prompt_tokens": True, "response_tokens": 5, "cost_usd": 0.04},
     {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": "bad"},
     {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": float("nan")},
+    {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": None},
     "unreadable",
 ])
 def test_p2_3_preserves_scores_and_skips_only_malformed_usage(run, broken):
@@ -357,6 +375,7 @@ def test_p2_3_preserves_scores_and_skips_only_malformed_usage(run, broken):
         {"evaluation": {"visual_evidence_score": 1}, "usage": actual},
     ])
     report = step_report(run, "P2.3")
-    assert _values(report) == {"stage1.visual_evidence_score": 0.75, "input_tokens": 10,
-                               "output_tokens": 5, "cost_usd": 0.03}
+    multiplier = 2 if isinstance(broken, dict) and broken.get("cost_usd", 0) is None else 1
+    assert _values(report) == {"stage1.visual_evidence_score": 0.75, "input_tokens": 10 * multiplier,
+                               "output_tokens": 5 * multiplier}
     assert "phase2_cost_usd" not in _values(step_report(run, "P2.2"))

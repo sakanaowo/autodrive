@@ -52,3 +52,16 @@ def allowed_directory(request: Request, path: str | Path, *, allow_missing: bool
     except (OSError, ValueError, RuntimeError):
         pass
     raise HTTPException(422, {"code": "invalid_directory"})
+
+
+def allowed_export_directory(request: Request, path: Path, *, allow_missing: bool = False) -> Path:
+    target = allowed_directory(request, path, allow_missing=allow_missing)
+    data, _ = fs_roots(request)
+    for reserved in (data / "raw", data / "pipeline"):
+        try:
+            resolved = reserved.resolve()
+        except (OSError, RuntimeError):
+            resolved = reserved
+        if path.is_relative_to(reserved) or target.is_relative_to(reserved) or target.is_relative_to(resolved):
+            raise HTTPException(403, {"code": "export_destination_reserved"})
+    return target

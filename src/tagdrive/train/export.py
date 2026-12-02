@@ -1,6 +1,6 @@
 """Phase 1 samples (images + past trajectory -> future trajectory) of prepared clips, written to disk.
 
-  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips and their split)
+  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips)
   <out>/samples.jsonl                   one sample per line: ids, image paths, trajectory tokens
   <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
   <out>/checks.json                     summary, checks for kept samples, and skipped samples with their reasons
@@ -86,11 +86,9 @@ def summarize_checks(per_sample: dict[str, dict]) -> dict[str, Any]:
 
 
 def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: list[str] | None = None,
-                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000,
-                  splits: dict[str, str] | None = None) -> dict[str, Any]:
+                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000) -> dict[str, Any]:
     """Write every valid t0 (step `step_us`) of the clips. `cameras` defaults to all cameras of each clip;
     a t0 is kept only when all of them have their frames and its trajectory tokens are within bounds.
-    `splits` ({clip: train | val | test}, from the split step) goes into dataset.json per clip.
     Returns the dataset.json content."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -117,8 +115,6 @@ def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: lis
                 count += 1
             clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out),
                           "cameras": cams, "num_samples": count}
-            if splits is not None:
-                clips[cid]["split"] = splits[cid]
             n += count
     meta = {
         "format": FORMAT,

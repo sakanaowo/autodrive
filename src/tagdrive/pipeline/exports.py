@@ -54,8 +54,11 @@ def manifest_stamp(path: Path, *manifests: str) -> tuple[int | None, ...]:
 
 
 def completed_packs(run: Run, phase: int) -> Iterator[tuple[Path, dt.datetime, int]]:
-    base = run.data_root.resolve() / "exports" / run.run_id
-    if base.resolve() != base:
+    try:
+        base = (run.data_root / "exports").resolve() / run.run_id
+    except (OSError, RuntimeError):
+        return
+    if base.is_symlink():
         return
     name_format = re.compile(rf"(?:{re.escape(run.run_id)}_)?phase{phase}_(\d{{8}}-\d{{6}})(?:_(\d+))?")
     for path in base.iterdir() if base.is_dir() else ():

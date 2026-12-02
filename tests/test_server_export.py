@@ -69,6 +69,34 @@ def test_phase1_exports_all_to_an_allowed_external_folder(client, tmp_path_facto
     _check_pack(elsewhere, count)
 
 
+def test_export_preview_and_export_refuse_raw_and_pipeline(client):
+    c, root = client
+    step = Run(root, RUN_ID).step_dir("P1.1")
+    alias = root / "step-alias"
+    alias.symlink_to(step, target_is_directory=True)
+    for reserved in (root / "raw", root / "pipeline", step, alias):
+        body = {"phase": 1, "out_parent": str(reserved)}
+        for response in (c.get(PREVIEW, params=body), c.post(URL, json=body)):
+            assert response.status_code == 403
+            assert response.json()["detail"]["code"] == "export_destination_reserved"
+
+
+def test_legacy_export_in_symlinked_exports_root_stays_in_history(tmp_path):
+    root = tmp_path / "data"
+    run = Run.open(root, RUN_ID, [])
+    real_exports = tmp_path / "exports"
+    legacy = real_exports / RUN_ID / "phase1_20261202-074500"
+    legacy.mkdir(parents=True)
+    (legacy / "dataset.json").write_text("{}")
+    (legacy / "samples.jsonl").write_text('{"id": "clip/1000"}\n')
+    (root / "exports").symlink_to(real_exports, target_is_directory=True)
+    c = TestClient(create_app(root))
+    history, = c.get(HISTORY, params={"phase": 1}).json()
+    assert history["path"] == str(legacy) and history["samples"] == 1
+    nodes = c.get(f"/api/runs/{RUN_ID}/report").json()["nodes"]
+    assert nodes["E1"]["status"] == "run"
+
+
 def test_export_rejects_outside_root_and_releases_slot(client, tmp_path_factory):
     c, root = client
     c.app.state.fs_home = root

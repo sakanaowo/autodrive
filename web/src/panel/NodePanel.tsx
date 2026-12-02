@@ -5,7 +5,7 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import ExportDialog from "../components/ExportDialog";
 import { TermContextProvider, useTermText } from "../components/Term";
 import { useExports } from "../hooks";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import DataTab from "./DataTab";
 import DefinitionPanel, { NodePurpose } from "./DefinitionPanel";
 import { ExportOverview, ExportTechnical } from "./ExportDetails";
@@ -40,6 +40,7 @@ export default function NodePanel({
   clips = [], clip, itemKey, tab, onSelectTab, onSelectClip, onSelectItem, onDataSaved, onClose, onJobStarted,
 }: Props) {
   const t = useT();
+  const { lang } = useLanguage();
   const withTerms = useTermText();
   const titleId = useId();
   const contentId = useId();
@@ -61,8 +62,7 @@ export default function NodePanel({
   const disabledReason = starting ? t("job.starting")
     : busy || status === "running" ? t("job.busy")
     : reportLoading ? t("panel.loading")
-    : !report ? t("panel.status_unavailable")
-    : status === "n_a" ? t("job.not_applicable") : undefined;
+    : !report ? t("panel.status_unavailable") : undefined;
 
   useEffect(() => {
     if (exportToast === undefined) return;
@@ -75,7 +75,7 @@ export default function NodePanel({
     setStarting(true);
     setJobError(undefined);
     try {
-      onJobStarted(await startJob(runId, [nodeId.toLowerCase()], hasOutput));
+      onJobStarted(await startJob(runId, [nodeId.toLowerCase()], hasOutput, lang));
     } catch (error) {
       setJobError((error as Error).message);
     } finally {

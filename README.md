@@ -27,7 +27,8 @@ VF/data/
   pipeline/<run-id>/   one run: README.md, run.yaml, steps.json, preprocess/, phase1/, phase2/
 ```
 
-A run id is `<YYYY-MM-DD>_<full|smoke>[_b..]`. The mode comes from the run id. Each step writes to its own folder,
+A run id is `<YYYY-MM-DD>_<full|smoke>[_b..]`. New web runs use `_full` as an ID suffix. Training mode is set
+by `--mode` on the training command and defaults to `smoke` for every run ID. Each step writes to its own folder,
 with a generated `README.md` (inputs, what it does, outputs, embedded figures) that reads well in VS Code's
 Markdown preview. `run.yaml` records, for each step, whether it ran (`run`, with date and commit), reused an earlier
 output (`reuse`, with its source) or was skipped. `steps.json` is the step table in machine-readable form.
@@ -51,16 +52,17 @@ python scripts/phase2.py p2.5 p2.6 p2.7 --run 2026-12-01_smoke
 ```
 
 Each script's docstring lists its steps and options (`--clips`, `--overwrite`, `--reuse-*`, `--pack-ids`,
-`--init-from`, `--model`, `--steps`). Rules the code enforces:
+`--init-from`, `--model`, `--steps`, `--mode`). Rules the code enforces:
 
 - A step refuses to write over existing output unless `--overwrite`.
 - Files written by a person (`preprocess/03_scenario_tagger/eval/human_labels/`, `phase2/04_human_review/review.yaml`)
   are never overwritten, not even with `--overwrite`.
 - P2.2 and P2.3 call the paid API only with `--api`.
 - `--reuse-*` copies a train / VLM output made elsewhere, after checking it matches the run's samples.
-- Training steps (P1.3, P1.4, P2.6) need a GPU. Mode `smoke` trains QLoRA 4-bit on up to 16 evenly spaced samples to show the flow works. Mode `full` does a full fine-tune in bf16 with the vision encoder at LR x 0.1,
-  on the train split computed from clip regions with `configs/split.yaml`. The code supports it, but it runs in a single process (an 8B model needs FSDP /
-  ZeRO-3, not wired up yet).
+- Training steps (P1.3, P1.4, P2.6) need a GPU. The default `--mode smoke` uses 4-bit QLoRA for VLM training
+  on a small subset. `--mode full` uses bf16 with the vision encoder at 0.1× the learning rate on the train split
+  computed from clip regions with `configs/split.yaml`. Full fine-tuning of the 8B model needs FSDP or ZeRO-3,
+  which is not wired up. P1.4 trains the action expert with the P1.3 VLM frozen in either mode.
 
 ## Web
 
@@ -163,18 +165,20 @@ none (they are not in the web either). On a GPU machine, with the same data root
 
 ```bash
 # stage 1 VLM, stage 2 expert, figures
-python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_smoke --steps 160
+python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_full --mode smoke --steps 160
 # phase 2 training, figures
-python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_smoke --steps 80
+python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_full --mode smoke --steps 80
 ```
 
-Optional: `--init-from <phase 1 adapter/ or checkpoint/>` on `p2.6` starts from another phase 1 model (default: P1.3).
+Use the same mode for P1.3 and P1.4. P2.6 defaults to the matching model from P1.3. `--init-from` can point to an
+`adapter/` for `smoke` or a `checkpoint/` for `full`. Each training step records its mode in `training.json` and in
+its `run.yaml` entry.
 
 `--model` sets the base VLM (default `Qwen/Qwen3-VL-8B-Instruct`, downloaded from Hugging Face into
 `~/.cache/huggingface`). `--reuse-vlm`, `--reuse-expert`, `--reuse-train` copy in a result trained elsewhere.
-Mode `smoke` uses up to 16 evenly spaced samples and can reuse a legacy pack. Pass `--pack-ids` to P1.3 or P2.6
-to use the exact IDs from a prior smoke run. Mode `full` computes the train split from the clip regions and needs
-FSDP / ZeRO-3 for an 8B model, which is not wired up yet. Sample format and how to load a pack: `docs/training_handoff.md`.
+Mode `smoke` selects up to 16 evenly spaced samples by default. A legacy pack can still be used if every ID in it
+exists in the current sample list. Rerunning P1.1 or P2.5 removes the generated pack. Pass `--pack-ids` to P1.3 or
+P2.6 in `smoke` to use exact IDs from a prior run. The sample format and pack layout are in `docs/training_handoff.md`.
 
 ## Steps
 

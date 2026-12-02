@@ -103,14 +103,14 @@ STEPS: tuple[Step, ...] = (
         "P1.3", "phase1", "03_train_vlm", "Stage 1: train VLM",
         "VLM học viết 128 token quỹ đạo tương lai",
         ("mẫu P1.1: tập con (smoke) hoặc chia theo vùng (full)", "Qwen3-VL-8B"),
-        ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)"),
+        ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)", "training.json"),
         view=("loss.csv",), needs=("P1.1",), cost=TRAIN,
     ),
     Step(
         "P1.4", "phase1", "04_train_expert", "Stage 2: train action expert",
         "action expert học bằng flow matching, VLM đóng băng",
         ("model của P1.3", "mẫu của P1.1"),
-        ("loss.csv", "expert/", "predictions.npz", "errors.json"),
+        ("loss.csv", "expert/", "predictions.npz", "errors.json", "training.json"),
         view=("errors.json", "loss.csv"), needs=("P1.3", "P1.1"), cost=TRAIN,
     ),
     Step(
@@ -162,7 +162,7 @@ STEPS: tuple[Step, ...] = (
         "model viết câu CoC rồi 128 token quỹ đạo; loss CE trên cả câu và quỹ đạo",
         ("mẫu P2.5: tập con (smoke) hoặc chia theo vùng (full)", "model phase 1 (P1.3) qua `--init-from`"),
         ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)", "generations.json",
-         "predictions.npz"),
+         "predictions.npz", "training.json"),
         view=("generations.json",), needs=("P2.5", "P1.3"), cost=TRAIN,
     ),
     Step(

@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from tagdrive.fileio import write_atomic
 from tagdrive.pipeline import Run
 from tagdrive.pipeline.phase2 import keyframes_hash
+from tagdrive.pipeline.report import node_status, phase2_review_blocked
 from tagdrive.pipeline.run import next_run_id
 from tagdrive.pipeline.steps import STEPS
 
@@ -312,9 +313,13 @@ def create_run(request: Request, body: NewRun) -> dict:
 def start_job(request: Request, run_id: str, body: FreeJob) -> dict:
     run = get_run(request, run_id)
     steps = _check_steps(run, body.steps, FREE_STEPS)
-    if ("p2.4" in steps and not (run.step_dir("P2.4") / "review.yaml").is_file()
-            and (run.record["steps"].get("P2.3") or {}).get("how") not in ("run", "reuse")):
-        raise HTTPException(409, {"code": "phase2_validation_required"})
+    if "p2.4" in steps:
+        status = node_status(run, "P2.3", list_jobs(run.path), run.record.get("steps"))
+        if phase2_review_blocked(run, status):
+            language = request.headers.get("accept-language", "").partition(",")[0].lower()
+            message = ("Run Auto-label validation before human review." if language.startswith("en")
+                       else "Chạy Kiểm định nhãn tự động trước khi duyệt.")
+            raise HTTPException(409, {"code": "phase2_validation_required", "message": message})
     sample = body.sample
     if sample is not None:
         clip, _, t0 = sample.rpartition(":")

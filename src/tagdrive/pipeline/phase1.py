@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +24,7 @@ from tagdrive.train.viz import (conversation_text, draw_answer, draw_input, plot
 from .preprocess import CONFIGS
 from .run import Run, clip_label
 from .sample_validation import VALIDATION_FILE, phase1_manifest_stamp, validate_phase1_samples, write_validation
-from .steps import REUSE, RUN
+from .steps import MODES, REUSE, RUN
 
 SMOKE_PACK = 16  # samples of the smoke run, evenly spaced over all samples
 VLM = "hf/Qwen3-VL-8B-Instruct"  # processor files, relative to VF/data
@@ -37,10 +38,19 @@ def read_ids(path: Path) -> list[str]:
     return [line.split()[0] for line in path.read_text().splitlines() if line.strip()]
 
 
+def clear_sample_pack(out: Path) -> None:
+    pack = out / "pack"
+    if pack.is_symlink():
+        pack.unlink()
+    elif pack.exists():
+        shutil.rmtree(pack)
+
+
 def p1_1_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG) -> None:
     """Build every valid sample with in-range trajectory tokens and all eight cameras."""
     out = run.prepare("P1.1", overwrite=overwrite)
     shutil.rmtree(out / "arrays", ignore_errors=True)
+    clear_sample_pack(out)
     meta = export_phase1([run.step_dir("T1", c) for c in run.clips], out, config_path=config)
     checks = json.loads((out / "checks.json").read_text())
     per_clip = ", ".join(f"{c['num_samples']}" for c in meta["clips"].values())
@@ -134,38 +144,59 @@ def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, floa
     write_validation(out, stamp, len(records), validation, example_summary=summary_path.name)
 
 
-def train_set(run: Run, source: str = "P1.1", pack_ids: Path | None = None) -> tuple[Path, list[dict]]:
+def train_set(run: Run, source: str = "P1.1", pack_ids: Path | None = None, *,
+              mode: str = "smoke") -> tuple[Path, list[dict]]:
     """Training subset for a phase, with the regional split computed from standard clips."""
+    if mode not in MODES:
+        raise ValueError(f"mode {mode!r} not in {MODES}")
+    if mode == "full" and pack_ids is not None:
+        raise ValueError("--pack-ids requires --mode smoke")
     src = run.step_dir(source)
-    if run.mode == "smoke":
+    meta, records = read_samples(src)
+    if mode == "smoke":
         requested = read_ids(pack_ids) if pack_ids is not None else None
+        by_id = {record["id"]: record for record in records}
         legacy = src / "pack"
-        packed = None
         if (legacy / "dataset.json").is_file():
             _, packed = read_samples(legacy)
-            if requested is None:
+            packed_by_id = {record["id"]: record for record in packed}
+            if not packed_by_id.keys() <= by_id.keys():
+                print(f"Warning: ignoring {legacy} because it contains IDs absent from {source}", file=sys.stderr)
+            elif requested is None:
                 return legacy, packed
-            by_id = {record["id"]: record for record in packed}
-            if all(sample_id in by_id for sample_id in requested):
-                return legacy, [by_id[sample_id] for sample_id in requested]
+            elif all(sample_id in packed_by_id for sample_id in requested):
+                return legacy, [packed_by_id[sample_id] for sample_id in requested]
 
-        records = packed if packed is not None and not (src / "dataset.json").is_file() else read_samples(src)[1]
         if requested is None:
             return src, evenly_spaced(records, SMOKE_PACK)
-        by_id = {record["id"]: record for record in records}
         missing = list(dict.fromkeys(sample_id for sample_id in requested if sample_id not in by_id))
         if missing:
             raise ValueError(f"--pack-ids {pack_ids}: sample IDs absent from {source}: {', '.join(missing)}")
         return src, [by_id[sample_id] for sample_id in requested]
 
-    meta, records = read_samples(src)
     prepared = {clip: resolve(src, info["prepared_dir"]) if "prepared_dir" in info else run.step_dir("T1", clip)
                 for clip, info in meta["clips"].items()}
     assignments = split_prepared_clips(prepared, CONFIGS / "split.yaml")["clips"]
     return src, [r for r in records if assignments[r["clip_id"]]["split"] == "train"]
 
 
-def reuse_output(run: Run, step_id: str, src: Path, names: list[str], overwrite: bool, note: str) -> Path:
+def write_training_mode(out: Path, mode: str) -> None:
+    write_atomic(out / "training.json", json.dumps({"mode": mode}) + "\n")
+
+
+def model_training_mode(run: Run, step_id: str) -> str:
+    """Read the recorded mode, or infer it from an unambiguous legacy model directory."""
+    mode = run.record["steps"].get(step_id, {}).get("mode")
+    if mode in MODES:
+        return mode
+    out = run.step_dir(step_id)
+    adapter, checkpoint = (out / "adapter").is_dir(), (out / "checkpoint").is_dir()
+    if adapter == checkpoint:
+        return ""
+    return "smoke" if adapter else "full"
+
+
+def reuse_output(run: Run, step_id: str, src: Path, names: list[str], overwrite: bool, note: str, mode: str) -> Path:
     """Copy a train output made elsewhere (another machine, an earlier layout) into the step, never training.
     The run records it as reused, dated by the source's loss.csv."""
     missing = [n for n in names if not (src / n).exists()]
@@ -176,54 +207,67 @@ def reuse_output(run: Run, step_id: str, src: Path, names: list[str], overwrite:
         shutil.rmtree(out / n, ignore_errors=True)
         (shutil.copytree if (src / n).is_dir() else shutil.copy2)(src / n, out / n)
     date = dt.date.fromtimestamp((src / "loss.csv").stat().st_mtime).isoformat()
+    write_training_mode(out, mode)
     run.record_step(step_id, REUSE, source=os.path.relpath(src.resolve(), run.data_root.resolve().parent),
-                    date=date, note=note)
+                    date=date, note=note, mode=mode)
     return out
 
 
 def p1_3_train_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, model_id: str = MODEL_ID,
-                   steps: int = 160, processor: str | None = None, pack_ids: Path | None = None) -> None:
+                   steps: int = 160, processor: str | None = None, pack_ids: Path | None = None,
+                   *, mode: str = "smoke") -> None:
     """Stage 1 on the train set (`tagdrive.train.stage1`): QLoRA in mode smoke, full fine-tune in mode full.
     `reuse`: a stage 1 output folder to copy in instead; its samples.txt must list the train set."""
-    kind = "adapter" if run.mode == "smoke" else "checkpoint"
-    dataset, records = train_set(run, pack_ids=pack_ids)
+    dataset, records = train_set(run, pack_ids=pack_ids, mode=mode)
+    kind = "adapter" if mode == "smoke" else "checkpoint"
     if reuse is not None:
         trained = read_ids(reuse / "samples.txt")
         if trained != [r["id"] for r in records]:
             raise ValueError(f"{reuse}/samples.txt is not the train set of {dataset}")
         reuse_output(run, "P1.3", reuse, ["samples.txt", "loss.csv", kind], overwrite,
-                     f"{len(trained)} mẫu, mode {run.mode}, `{kind}/`")
+                     f"{len(trained)} mẫu, `{kind}/`", mode)
         print(f"P1.3: dùng lại {reuse} ({len(trained)} mẫu, {kind}/)")
         return
     from tagdrive.train.stage1 import train_stage1  # imports torch: kept out of module import (web server)
 
     out = run.prepare("P1.3", overwrite=overwrite)
     collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
-    train_stage1(collator, records, out, run.mode, model_id, steps)
-    run.record_step("P1.3", RUN, note=f"{len(records)} mẫu, {steps} bước, mode {run.mode}, `{kind}/`")
+    train_stage1(collator, records, out, mode, model_id, steps)
+    write_training_mode(out, mode)
+    run.record_step("P1.3", RUN, note=f"{len(records)} mẫu, {steps} bước, `{kind}/`", mode=mode)
 
 
 def p1_4_train_expert(run: Run, overwrite: bool = False, reuse: Path | None = None, model_id: str = MODEL_ID,
-                      steps: int = 160, inner: int = 8, processor: str | None = None) -> None:
+                      steps: int = 160, inner: int = 8, processor: str | None = None, *, mode: str = "smoke") -> None:
     """Stage 2 on the samples of P1.3 (`tagdrive.train.stage2`), the VLM frozen; then errors.json from the
     predictions. `reuse`: a stage 2 output folder to copy in instead; its samples.txt must be P1.3's."""
     from tagdrive.train.stage2 import errors, train_stage2  # imports torch: kept out of module import
 
-    ids = read_ids(run.step_dir("P1.3") / "samples.txt")
+    if mode not in MODES:
+        raise ValueError(f"mode {mode!r} not in {MODES}")
+    stage1_mode = model_training_mode(run, "P1.3")
+    if stage1_mode and stage1_mode != mode:
+        raise ValueError(f"P1.3 used mode {stage1_mode}; run P1.4 with --mode {stage1_mode}")
+    sample_ids = run.step_dir("P1.3") / "samples.txt"
+    ids = read_ids(sample_ids)
     if reuse is not None:
         if read_ids(reuse / "samples.txt") != ids:
             raise ValueError(f"{reuse}/samples.txt differs from the samples of P1.3")
         out = reuse_output(run, "P1.4", reuse, ["samples.txt", "loss.csv", "expert", "predictions.npz"], overwrite,
-                           f"{len(ids)} mẫu như P1.3")
+                           f"{len(ids)} mẫu như P1.3", mode)
     else:
         out = run.prepare("P1.4", overwrite=overwrite)
-        dataset, records = train_set(run, pack_ids=run.step_dir("P1.3") / "samples.txt")
+        dataset, records = train_set(run, pack_ids=sample_ids if mode == "smoke" else None, mode=mode)
         by_id = {r["id"]: r for r in records}
+        missing = list(dict.fromkeys(sample_id for sample_id in ids if sample_id not in by_id))
+        if missing:
+            raise ValueError(f"P1.3 sample IDs absent from the current training set: {', '.join(missing)}")
         collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
-        kind = "adapter" if run.mode == "smoke" else "checkpoint"
+        kind = "adapter" if mode == "smoke" else "checkpoint"
         train_stage2(collator, [by_id[i] for i in ids], run.step_dir("P1.3") / kind, out, model_id, steps=steps,
                      inner=inner)
-        run.record_step("P1.4", RUN, note=f"{len(ids)} mẫu như P1.3, {steps} bước × {inner} cập nhật expert")
+        write_training_mode(out, mode)
+        run.record_step("P1.4", RUN, note=f"{len(ids)} mẫu như P1.3, {steps} bước × {inner} cập nhật expert", mode=mode)
     pred = np.load(out / "predictions.npz")
     res = {"num_samples": len(ids), "note": "sai số trên mặt đường (m) trên chính các mẫu đã train"}
     for name in ("expert", "vlm"):
@@ -239,7 +283,8 @@ def p1_5_results(run: Run, overwrite: bool = False) -> None:
     out = run.prepare("P1.5", overwrite=overwrite)
     s1, s2 = run.step_dir("P1.3"), run.step_dir("P1.4")
     plot_phase1_loss(s1 / "loss.csv", s2 / "loss.csv", out / "loss.png")
-    plot_phase1_trajectories(s2 / "predictions.npz", out / "trajectories.png", run.mode)
+    mode = model_training_mode(run, "P1.4") or model_training_mode(run, "P1.3")
+    plot_phase1_trajectories(s2 / "predictions.npz", out / "trajectories.png", mode)
     print(f"P1.5: {out / 'loss.png'}, {out / 'trajectories.png'}")
     run.record_step("P1.5", RUN)
 

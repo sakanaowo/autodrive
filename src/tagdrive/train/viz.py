@@ -288,7 +288,8 @@ def plot_phase1_trajectories(predictions: Path, out: Path, mode: str = "smoke") 
         (EXPERT, "--", "action expert (flow matching, 10 Euler steps)"),
         (VLM_COLOR, ":", "VLM's own 128 tokens, decoded")]], loc="lower center", ncol=4, fontsize=10, frameon=False)
     note = "memorised on purpose, not a held-out test" if mode == "smoke" else "trained samples, not a held-out test"
-    fig.suptitle(f"phase 1 {mode} run: the {n} trained samples from above (m, x right, y forward); {note}",
+    mode_label = f" {mode}" if mode else ""
+    fig.suptitle(f"phase 1{mode_label} run: the {n} trained samples from above (m, x right, y forward); {note}",
                  fontsize=12)
     fig.tight_layout(rect=(0, 0.03, 1, 0.97))
     fig.savefig(out, dpi=90)
@@ -356,7 +357,8 @@ def plot_phase2_answers(predictions: Path, generations: Path, out: Path, mode: s
         (BEFORE_COLOR, "--", "written before phase 2 (phase 1 model)"), (AFTER_COLOR, ":", "written after phase 2")]],
         loc="lower center", ncol=4, fontsize=10, frameon=False)
     note = "trained samples, memorised on purpose" if mode == "smoke" else "trained samples"
-    fig.suptitle(f"phase 2 {mode} run: the model writes a CoC sentence, then 128 trajectory tokens "
+    mode_label = f" {mode}" if mode else ""
+    fig.suptitle(f"phase 2{mode_label} run: the model writes a CoC sentence, then 128 trajectory tokens "
                  f"({note}; m, x right, y forward)", fontsize=12)
     fig.tight_layout(rect=(0, 0.03, 1, 0.96))
     fig.savefig(out, dpi=90)

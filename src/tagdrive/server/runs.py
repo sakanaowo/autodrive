@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 from tagdrive.pipeline import Run
 from tagdrive.pipeline.graph import DATA_NODES, TRAINING
-from tagdrive.pipeline.report import node_status, step_report
+from tagdrive.pipeline.report import node_status, phase2_review_blocked, step_report
 from tagdrive.pipeline.run import parse_run_id
 from tagdrive.pipeline.sample_validation import phase1_export_block
 from tagdrive.pipeline.steps import BLOCKS, MODES, STEPS, step
@@ -116,7 +116,7 @@ def run_report(request: Request, run_id: str) -> dict:
                 )
             except OSError as exc:
                 log.warning("Cannot list output for %s in %s: %s", node_id, run_id, exc)
-    if nodes["P2.3"]["status"] not in ("run", "reuse") and not (run.step_dir("P2.4") / "review.yaml").is_file():
+    if phase2_review_blocked(run, nodes["P2.3"]["status"]):
         nodes["P2.4"]["blocked_reason"] = "phase2_validation_required"
     if block := phase1_export_block(run, steps if isinstance(steps, dict) else {}):
         nodes["E1"]["blocked_reason"] = block["code"]

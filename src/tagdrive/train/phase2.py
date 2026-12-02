@@ -49,11 +49,10 @@ def choose_cot(review: dict | None, vlm_sentence: str) -> tuple[str | None, str]
 
 
 def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: list[str | Path], out_dir: str | Path,
-                  cameras: list[str] | None = None, config_path: str | Path = DEFAULT_CONFIG,
-                  splits: dict[str, str] | None = None) -> dict[str, Any]:
+                  cameras: list[str] | None = None, config_path: str | Path = DEFAULT_CONFIG) -> dict[str, Any]:
     """Write one sample per usable CoC label `<labels_dir>/<clip_id>/cot_*.yaml`, judged by `review_path`, for the
     given prepared clips. Samples with saturated trajectory tokens are skipped. `cameras` defaults to all
-    cameras of each clip; `splits` ({clip: train | val | test}) goes into dataset.json per clip.
+    cameras of each clip.
     Returns the dataset.json content."""
     run = Path(labels_dir)
     out = Path(out_dir)
@@ -90,8 +89,6 @@ def export_phase2(labels_dir: str | Path, review_path: str | Path, clip_dirs: li
                 count += 1
             clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out), "cameras": cams,
                           "num_samples": count}
-            if splits is not None:
-                clips[cid]["split"] = splits[cid]
             n += count
     meta = {
         "format": FORMAT,

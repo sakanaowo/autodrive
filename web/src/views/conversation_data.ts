@@ -42,12 +42,15 @@ interface InspectionSample {
   input?: string;
 }
 
-export function inspectionSamples(paths: string[]): InspectionSample[] {
+export function inspectionSamples(paths: string[], exampleSummary?: string | null): InspectionSample[] {
+  if (exampleSummary === null) return [];
+  const exampleStem = exampleSummary?.slice(0, -"_summary.json".length);
   const samples = new Map<string, InspectionSample>();
   for (const path of paths) {
     const match = /^(.*)_(conversation\.txt|tokens\.txt|input\.png)$/.exec(path);
     if (!match) continue;
     const [, stem, suffix] = match;
+    if (exampleStem !== undefined && stem !== exampleStem) continue;
     let sample = samples.get(stem);
     if (!sample) {
       const label = /(?:^|\/)(\d{2})-(\d{2})_t0_(\d+(?:\.\d+)?)s$/.exec(stem);

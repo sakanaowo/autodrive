@@ -6,6 +6,7 @@ import pytest
 from tagdrive.pipeline import Run
 from tagdrive.pipeline.graph import PREP_CONFIG, pipeline_graph
 from tagdrive.pipeline.report import step_report
+from tagdrive.pipeline.sample_validation import phase1_manifest_stamp
 from tagdrive.prep.config import PrepConfig
 
 
@@ -124,7 +125,11 @@ def test_graph_checks_match_step_reports(run):
         out = run.step_dir("T1", clip)
         _write(out / "checks/checks.json", {"valid_t0": {"all_cameras": 10}})
         _write(out / "quality.json", {"thresholds": thresholds, "intervals": []})
-    _write(run.step_dir("P1.2") / "sample_validation.json", {"samples_checked": 4, "samples_invalid": 0})
+    source = run.step_dir("P1.1")
+    _write(source / "dataset.json", {})
+    _write(source / "samples.jsonl", {})
+    _write(run.step_dir("P1.2") / "sample_validation.json",
+           {"samples_checked": 4, "samples_invalid": 0, "source_stamp": phase1_manifest_stamp(source)})
     _write(run.step_dir("P1.2") / "sample_summary.json",
            {"total_tokens": 200, "image_tokens": 50, "loss_tokens": 130})
 
@@ -179,33 +184,7 @@ def test_t3e_omits_undefined_numbers(run):
     }
 
 
-def test_t4_no_empty_split(run):
-    path = run.step_dir("T4") / "split.json"
-    cells = {"0_0": "train", "0_1": "train", "1_0": "test"}
-    clips = {clip: {"split": split, "cell": cell} for clip, (cell, split) in zip(CLIPS, cells.items())}
-    split = {"config": {}, "cells": cells, "clips": clips}
-    _write(path, split)
-    report = step_report(run, "T4")
-    assert _metrics(report) == {
-        "train.clips": (2, "count"), "train.samples": (0, "count"), "val.clips": (0, "count"),
-        "val.samples": (0, "count"), "test.clips": (1, "count"), "test.samples": (0, "count"),
-    }
-    assert report["checks"] == [_check("no_empty_split", False, 0, "count", ">=", 1)]
-
-    cells["0_1"] = clips[CLIPS[1]]["split"] = "val"
-    _write(path, split)
-    _write(run.step_dir("P1.1") / "dataset.json", {"clips": {
-        clip: {"split": clips[clip]["split"], "num_samples": n} for clip, n in zip(CLIPS, (4, 0, 7))
-    }})
-    report = step_report(run, "T4")
-    assert _metrics(report) == {
-        "train.clips": (1, "count"), "train.samples": (4, "count"), "val.clips": (1, "count"),
-        "val.samples": (0, "count"), "test.clips": (1, "count"), "test.samples": (7, "count"),
-    }
-    assert report["checks"] == [_check("no_empty_split", True, 1, "count", ">=", 1)]
-
-
-@pytest.mark.parametrize("node", ["T1", "T2", "T3", "T3e", "T4"])
+@pytest.mark.parametrize("node", ["T1", "T2", "T3", "T3e"])
 def test_missing_output_is_unavailable(run, node, caplog):
     assert step_report(run, node) == UNAVAILABLE
     if node in ("T1", "T2", "T3"):
@@ -257,9 +236,3 @@ def test_corrupt_output_is_unavailable_with_error(run, caplog, node, filename, c
     assert "\n" not in error
     assert any(record.levelno == logging.WARNING and node in record.getMessage() and error in record.getMessage()
                for record in caplog.records if record.name == "tagdrive.pipeline.report")
-
-
-def test_t4_is_unavailable_in_smoke(run):
-    smoke = Run.open(run.data_root, "2026-12-02_smoke", list(CLIPS))
-    _write(smoke.step_dir("T4") / "split.json", {"clips": {}})
-    assert step_report(smoke, "T4") == UNAVAILABLE

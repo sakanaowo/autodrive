@@ -70,3 +70,19 @@ def test_export_default_and_mkdir_cannot_escape_allowed_roots(app_dirs):
     assert client.post(url, json={"parent": str(link), "name": "blocked"}).status_code == 403
     assert client.post(url, json={"parent": str(home), "name": "outside"}).status_code == 403
     assert not list(outside.iterdir())
+
+
+def test_export_browser_excludes_raw_and_pipeline_trees(app_dirs):
+    client, home, data, _ = app_dirs
+    (data / "raw" / "clip").mkdir(parents=True)
+    (data / "pipeline" / "run").mkdir(parents=True)
+    (data / "exports").mkdir()
+    (data / "input-alias").symlink_to(data / "raw" / "clip", target_is_directory=True)
+    url = "/api/fs/dirs"
+    response = client.get(url, params={"purpose": "export", "root": "data"})
+    assert [entry["name"] for entry in response.json()["entries"]] == ["exports"]
+    for path in (data / "raw", data / "raw" / "clip", data / "pipeline", data / "input-alias"):
+        response = client.get(url, params={"purpose": "export", "path": str(path)})
+        assert response.status_code == 403
+        assert response.json()["detail"]["code"] == "export_destination_reserved"
+    assert client.get(url, params={"purpose": "clip", "path": str(data / "raw")}).status_code == 200

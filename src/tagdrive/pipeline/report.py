@@ -20,14 +20,13 @@ from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
 from tagdrive.coc.review import MATCH_US, labels_of, load_review
 from tagdrive.data.loaders.image_folder import clip_date, clip_vehicle
-from tagdrive.prep.split import SPLITS
 from tagdrive.train.constants import PHASE1_LOSS_TOKENS
 from tagdrive.train.export import read_samples, resolve
 
 from .exports import SAMPLE_STEPS, completed_packs, export_history, manifest_stamp, path_mtimes, preview_export_pack
 from .graph import DATA_NODES, _QUALITY_PARAMS
 from .run import Run
-from .sample_validation import SAMPLE_ERROR_LIMIT, VALIDATION_FILE, SampleError
+from .sample_validation import SAMPLE_ERROR_LIMIT, VALIDATION_FILE, SampleError, phase1_manifest_stamp
 from .steps import BY_ID, REUSE, RUN
 
 log = logging.getLogger(__name__)
@@ -58,7 +57,7 @@ class StepReport(TypedDict):
     checks: list[Check]
     error: NotRequired[str]
     sample_errors: NotRequired[list[SampleError]]
-    usage_incomplete: NotRequired[bool]
+    example_summary: NotRequired[str | None]
 
 
 _OPERATORS = {"==": operator.eq, "<=": operator.le, ">=": operator.ge}
@@ -254,30 +253,6 @@ def _report_t3e(run: Run) -> StepReport:
     return _report(metrics)
 
 
-def _report_t4(run: Run) -> StepReport:
-    if not run.in_mode("T4"):
-        return _unavailable()
-
-    assignments = _read_json(run.step_dir("T4") / "split.json")["clips"]
-    # Report zero samples until P1.1 writes its actual per-clip counts after filtering.
-    try:
-        sampled_clips = _read_json(run.step_dir("P1.1") / "dataset.json")["clips"]
-    except FileNotFoundError:
-        sampled_clips = {}
-
-    clips = Counter()
-    samples = Counter()
-    for clip, assignment in assignments.items():
-        split = assignment["split"]
-        clips[split] += 1
-        samples[split] += sampled_clips.get(clip, {}).get("num_samples", 0)
-
-    metrics = []
-    for split in SPLITS:
-        metrics.extend([_metric(f"{split}.clips", clips[split]), _metric(f"{split}.samples", samples[split])])
-    return _report(metrics, [_check("no_empty_split", min(clips[s] for s in SPLITS), "count", ">=", 1)])
-
-
 def _sample_metrics(out: Path) -> list[Metric]:
     checks = _read_json(out / "checks.json")
     skipped = Counter(row["reason"] for row in checks.get("skipped", []))
@@ -311,6 +286,9 @@ def _report_p1_2(run: Run) -> StepReport:
     validation = _read_json(validation_path) if validation_path.is_file() else None
     sample_errors = []
     if validation is not None:
+        stamp = phase1_manifest_stamp(run.step_dir("P1.1"))
+        if None in stamp or validation.get("source_stamp") != stamp:
+            return {**_unavailable(), "example_summary": None}
         checked, invalid = validation["samples_checked"], validation["samples_invalid"]
         if type(checked) is not int or type(invalid) is not int or not 0 <= invalid <= checked:
             raise ValueError("Invalid sample validation counts")
@@ -333,6 +311,8 @@ def _report_p1_2(run: Run) -> StepReport:
         metrics.extend(_metric(key, count) for key, count in zip(_TOKEN_FIELDS, counts))
         checks.insert(0, _check("loss_tokens", summary["loss_tokens"], "count", threshold=PHASE1_LOSS_TOKENS))
     result = _report(metrics, checks) if metrics else _unavailable()
+    if validation is not None and "example_summary" in validation:
+        result["example_summary"] = paths[0].relative_to(run.path).as_posix() if paths else None
     if sample_errors:
         result["sample_errors"] = sample_errors
     return result
@@ -439,7 +419,7 @@ def _report_p2_2(run: Run) -> StepReport:
         validation = step_report(run, "P2.3")
         validation_cost = next((metric["value"] for metric in validation["metrics"]
                                 if metric["key"] == "cost_usd"), None)
-        if validation_cost is not None and not validation.get("usage_incomplete"):
+        if validation_cost is not None:
             metrics.append(_metric("phase2_cost_usd", fsum([*costs, validation_cost]), "usd"))
     return _report(metrics)
 
@@ -480,8 +460,10 @@ def _report_p2_3(run: Run) -> StepReport:
                         usage_incomplete = True
                 # Current outputs nest scores under evaluation. Failed evaluations have no scores.
                 evaluation = row.get("evaluation", row)
-                if evaluation is None:
+                if not isinstance(evaluation, dict):
                     continue
+                if raw_usage is None and evaluation:
+                    usage_incomplete = True
                 for field, value in evaluation.items():
                     if field.endswith("_score") and type(value) in (int, float) and isfinite(value):
                         scores[field].append(value)
@@ -493,12 +475,9 @@ def _report_p2_3(run: Run) -> StepReport:
             _metric("output_tokens", sum(response for _, response, _ in usage)),
         ])
         costs = [cost for _, _, cost in usage if cost is not None]
-        if costs:
+        if costs and not usage_incomplete:
             metrics.append(_metric("cost_usd", fsum(costs), "usd"))
-    result = _report(metrics) if found else _unavailable()
-    if usage_incomplete:
-        result["usage_incomplete"] = True
-    return result
+    return _report(metrics) if found else _unavailable()
 
 
 def _report_p2_4(run: Run) -> StepReport:
@@ -541,7 +520,7 @@ _CLIP_REPORTERS: dict[str, Callable[[Run, list[str]], StepReport]] = {
     "raw": _report_raw, "T1": _report_t1, "T2": _report_t2, "T3": _report_t3, "P2.1": _report_p2_1,
 }
 _REPORTERS: dict[str, Callable[[Run], StepReport]] = {
-    "T3e": _report_t3e, "T4": _report_t4,
+    "T3e": _report_t3e,
     "P1.1": _report_p1_1, "P1.2": _report_p1_2, "E1": partial(_report_exports, phase=1),
     "P2.2": _report_p2_2, "P2.3": _report_p2_3, "P2.4": _report_p2_4, "P2.5": _report_p2_5,
     "E2": partial(_report_exports, phase=2),
@@ -626,3 +605,7 @@ def node_status(run: Run, node_id: str, jobs: list[dict], steps: object, *,
 
     how = entry.get("how") if isinstance(entry, dict) else None
     return how if how in (RUN, REUSE) else "not_run"
+
+
+def phase2_review_blocked(run: Run, validation_status: str) -> bool:
+    return validation_status not in (RUN, REUSE) and not (run.step_dir("P2.4") / "review.yaml").is_file()
