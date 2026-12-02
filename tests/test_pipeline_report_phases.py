@@ -154,8 +154,9 @@ def test_p2_2_cost_sum(run):
             for t, (step, cost) in enumerate([("coc", 0.06), ("stage1", 0.9), ("coc", 0.04)])]
     rows.append({"clip_id": "clip_a", "t_us": 4, "step": "coc", "usage": None})
     _write(out / "usage.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
-    assert _values(step_report(run, "P2.2")) == {"traces": 2, "input_tokens": 20, "output_tokens": 10, "cost_usd": 0.10,
-                                                   "phase2_cost_usd": 0.10}
+    assert _values(step_report(run, "P2.2")) == {
+        "traces": 2, "input_tokens": 20, "output_tokens": 10, "cost_usd": 0.10,
+    }
 
 
 def test_p2_3_stage_score_means(run):
@@ -324,3 +325,38 @@ def test_phase2_api_total_and_reused_call_date(run):
     assert response.status_code == 200
     for node in ("P2.2", "P2.3"):
         assert response.json()["nodes"][node]["original_call_date"] == "2026-11-26"
+
+
+@pytest.mark.parametrize("usage", [None, {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": None}])
+def test_phase2_total_omitted_when_validation_has_no_cost(run, usage):
+    _write(run.step_dir("P2.2") / "usage.jsonl", json.dumps({
+        "step": "coc", "usage": {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": 0.1},
+    }) + "\n")
+    _json(run.step_dir("P2.3") / "coc_eval_stage1_evidence.json",
+          [{"evaluation": {"visual_evidence_score": 0.8}, "usage": usage}])
+    assert _values(step_report(run, "P2.2"))["cost_usd"] == 0.1
+    assert "phase2_cost_usd" not in _values(step_report(run, "P2.2"))
+    validation = _values(step_report(run, "P2.3"))
+    assert validation["stage1.visual_evidence_score"] == 0.8
+    assert "cost_usd" not in validation
+
+
+@pytest.mark.parametrize("broken", [
+    {"prompt_tokens": 10, "cost_usd": 0.04},
+    {"prompt_tokens": True, "response_tokens": 5, "cost_usd": 0.04},
+    {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": "bad"},
+    {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": float("nan")},
+    "unreadable",
+])
+def test_p2_3_preserves_scores_and_skips_only_malformed_usage(run, broken):
+    actual = {"prompt_tokens": 10, "response_tokens": 5, "cost_usd": 0.03}
+    _write(run.step_dir("P2.2") / "usage.jsonl", json.dumps({"step": "coc", "usage": actual}) + "\n")
+    _json(run.step_dir("P2.3") / "coc_eval_stage1_evidence.json", [
+        {"evaluation": {"visual_evidence_score": 0.5}, "usage": broken},
+        None,  # A damaged evaluation row must not hide intact rows.
+        {"evaluation": {"visual_evidence_score": 1}, "usage": actual},
+    ])
+    report = step_report(run, "P2.3")
+    assert _values(report) == {"stage1.visual_evidence_score": 0.75, "input_tokens": 10,
+                               "output_tokens": 5, "cost_usd": 0.03}
+    assert "phase2_cost_usd" not in _values(step_report(run, "P2.2"))

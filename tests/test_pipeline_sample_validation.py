@@ -1,23 +1,50 @@
 import json
+from types import SimpleNamespace
+
+import numpy as np
 
 import pytest
 from fastapi.testclient import TestClient
 
 from server_fixtures import RUN_ID, make_server_run
+from tagdrive.pipeline import phase1
 from tagdrive.pipeline.report import step_report
+from tagdrive.pipeline.sample_validation import VALIDATION_FILE
 from tagdrive.server.app import create_app
 from tagdrive.train.conversation import VF_CAMERAS
 from tagdrive.train.export import read_samples
+
+
+@pytest.fixture
+def collator_stub(monkeypatch):
+    class Collator:
+        processor = SimpleNamespace(image_token_id=3, apply_chat_template=lambda *args, **kwargs: "chat")
+
+        def __call__(self, records):
+            ids = np.full((1, 130), 3)
+            return {"input_ids": ids, "labels": ids}
+
+        def messages(self, record):
+            return []
+
+    calls = []
+    def load(*args):
+        calls.append(args)
+        return Collator()
+
+    monkeypatch.setattr(phase1.Phase1Collator, "from_pretrained", load)
+    for name in ("draw_input", "draw_answer", "TrajTokenizer"):
+        monkeypatch.setattr(phase1, name, lambda *args: None)
+    for name in ("conversation_text", "tokens_text"):
+        monkeypatch.setattr(phase1, name, lambda *args: "")
+    return calls
 
 
 @pytest.mark.parametrize(("damage", "reason"), [
     (None, None), ("camera", "camera_count"), ("image", "missing_image"), ("history", "past_tokens"),
     ("future", "future_tokens"), ("cot", "loss_tokens"),
 ])
-def test_p1_2_checks_every_sample_before_permitting_e1(tmp_path, damage, reason, monkeypatch):
-    from tagdrive.pipeline.phase1 import p1_2_conversation
-    from tagdrive.train.collate import Phase1Collator
-
+def test_p1_2_checks_every_sample_before_permitting_e1(tmp_path, damage, reason, collator_stub):
     root, run = make_server_run(tmp_path, cams=tuple(VF_CAMERAS))
     client = TestClient(create_app(root))
     url = f"/api/runs/{RUN_ID}/export"
@@ -45,21 +72,12 @@ def test_p1_2_checks_every_sample_before_permitting_e1(tmp_path, damage, reason,
     if damage:
         (out / "samples.jsonl").write_text("".join(json.dumps(row) + "\n" for row in records))
 
-    # Drive the real structural pass, with a deliberate failure at the only processor call.
-    calls = []
-    def no_processor(*args):
-        calls.append(args)
-        raise RuntimeError("processor stub")
-
-    monkeypatch.setattr(Phase1Collator, "from_pretrained", no_processor)
-    with pytest.raises(RuntimeError, match="processor stub"):
-        p1_2_conversation(run)
-    assert len(calls) == 1
+    phase1.p1_2_conversation(run)
+    assert len(collator_stub) == 1
     report = step_report(run, "P1.2")
     assert next(m["value"] for m in report["metrics"] if m["key"] == "samples_checked") == len(records)
     check = next(c for c in report["checks"] if c["key"] == "all_samples_valid")
     assert check["passed"] == (damage is None)
-    run.record_step("P1.2", "run")
     response = client.post(url, json={"phase": 1})
     if damage:
         expected = [{"id": last["id"], "clip_id": last["clip_id"], "t0_us": last["t0_us"], "reason": reason}]
@@ -108,3 +126,33 @@ def test_validation_reports_full_failure_count_and_caps_examples(tmp_path):
     assert len(report["sample_errors"]) == 50
     assert [row["id"] for row in report["sample_errors"]] == [row["id"] for row in records[:50]]
     assert {row["reason"] for row in report["sample_errors"]} == {"camera_count"}
+
+
+@pytest.mark.parametrize("failure", ["processor", "batch", "figure", "provenance"])
+def test_failed_p1_2_rerun_revokes_previous_export_pass(tmp_path, monkeypatch, collator_stub, failure):
+    root, run = make_server_run(tmp_path, cams=tuple(VF_CAMERAS))
+    url = f"/api/runs/{RUN_ID}/export"
+    client = TestClient(create_app(root))
+    phase1.p1_2_conversation(run)
+    assert client.post(url, json={"phase": 1}).status_code == 200
+
+    validation_path = run.step_dir("P1.2") / VALIDATION_FILE
+    def fail(*args, **kwargs):
+        assert not validation_path.exists(), "an unfinished P1.2 must not authorize E1"
+        assert client.post(url, json={"phase": 1}).status_code == 409
+        raise RuntimeError("illustration failed")
+
+    if failure == "processor":
+        monkeypatch.setattr(phase1.Phase1Collator, "from_pretrained", fail)
+    elif failure == "batch":
+        monkeypatch.setattr(phase1.Phase1Collator, "from_pretrained", lambda *args: fail)
+    elif failure == "figure":
+        monkeypatch.setattr(phase1, "draw_answer", fail)
+    else:
+        monkeypatch.setattr(type(run), "record_step", fail)
+    with pytest.raises(RuntimeError, match="illustration failed"):
+        phase1.p1_2_conversation(run, overwrite=True)
+    assert not validation_path.exists()
+    response = client.post(url, json={"phase": 1})
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "phase1_validation_stale"

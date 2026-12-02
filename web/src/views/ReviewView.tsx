@@ -5,7 +5,7 @@ import { useT } from "../i18n";
 import { Decision, FrameStrip, KeyframeBrowser, ScoreExplanations, ScoreTable, Sentence } from "./CocView";
 import { keyframeKey } from "./coc_data";
 import type { StepViewProps } from "./common";
-import { discardReviewDraft, editReview, reconcileReviewDrafts, reviewDraftFor, type ReviewEdit } from "./review_drafts";
+import { discardReviewDraft, editReview, reconcileReviewDrafts, reviewConflict, reviewDraftFor, type ReviewEdit } from "./review_drafts";
 
 const REVIEWER_KEY = "tagdrive.reviewer";
 const VERDICTS = ["pending", "ok", "wrong", "unsure"] as const;
@@ -21,6 +21,24 @@ function rememberReviewer(name: string) {
 type Save = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; msg: string };
 type SaveResult = Awaited<ReturnType<typeof putReview>>;
 
+function ReviewSnapshot({ value, disabled, onRestore }: {
+  value: CocReview; disabled: boolean; onRestore: (value: CocReview) => void;
+}) {
+  const t = useT();
+  return (
+    <>
+      <dl>
+        <dt>{t("panel.result")}</dt><dd>{t(`data.review.${value.verdict ?? "pending"}`)}</dd>
+        <dt>{t("data.review.reviewer")}</dt><dd>{value.reviewer || "—"}</dd>
+        <dt>{t("data.note")}</dt><dd>{value.note || "—"}</dd>
+        <dt>{t("data.review.correction")}</dt><dd>{value.corrected_coc || "—"}</dd>
+      </dl>
+      <button type="button" className="plain" disabled={disabled}
+        onClick={() => onRestore(value)}>{t("data.review.restore_draft")}</button>
+    </>
+  );
+}
+
 function ReviewCard({ runId, item, edit, onDraft, onSaving, onResult }: {
   runId: string; item: CocItem; edit?: ReviewEdit; onDraft: (draft: CocReview, restore?: boolean) => void;
   onSaving: (saving: boolean) => void; onResult: (result: SaveResult, submitted: CocReview) => void;
@@ -29,9 +47,13 @@ function ReviewCard({ runId, item, edit, onDraft, onSaving, onResult }: {
   const form = edit?.kind === "draft" ? edit.value
     : edit?.kind === "updated" ? item.review
     : { ...item.review, reviewer: item.review.reviewer || savedReviewer() };
-  const previous = edit?.kind === "updated" ? edit.value : edit?.previous;
+  const [latest, ...earlier] = edit?.kind === "updated" ? [edit.value, ...(edit.previous ?? [])] : edit?.previous ?? [];
   const [save, setSave] = useState<Save>({ kind: "idle" });
   const set = (patch: Partial<CocReview>) => { onDraft({ ...form, ...patch }); setSave({ kind: "idle" }); };
+  const restore = (value: CocReview) => {
+    onDraft(value, true);
+    setSave({ kind: "idle" });
+  };
 
   const onSave = async () => {
     onSaving(true);
@@ -84,19 +106,16 @@ function ReviewCard({ runId, item, edit, onDraft, onSaving, onResult }: {
             {edit?.kind === "updated" && <span className="muted">{t("data.review.updated")}</span>}
           </div>
         </fieldset>
-        {previous && (
+        {latest && (
           <details className="data-disclosure review-recovery">
             <summary>{t("data.review.your_draft")}</summary>
-            <dl>
-              <dt>{t("panel.result")}</dt><dd>{t(`data.review.${previous.verdict ?? "pending"}`)}</dd>
-              <dt>{t("data.review.reviewer")}</dt><dd>{previous.reviewer || "—"}</dd>
-              <dt>{t("data.note")}</dt><dd>{previous.note || "—"}</dd>
-              <dt>{t("data.review.correction")}</dt><dd>{previous.corrected_coc || "—"}</dd>
-            </dl>
-            <button type="button" className="plain" disabled={save.kind === "saving"} onClick={() => {
-              onDraft(previous, true);
-              setSave({ kind: "idle" });
-            }}>{t("data.review.restore_draft")}</button>
+            <ReviewSnapshot value={latest} disabled={save.kind === "saving"} onRestore={restore} />
+            {earlier.map((value, index) => (
+              <details className="data-disclosure" key={index}>
+                <summary>{t("data.review.earlier_draft", { number: index + 1 })}</summary>
+                <ReviewSnapshot value={value} disabled={save.kind === "saving"} onRestore={restore} />
+              </details>
+            ))}
           </details>
         )}
       </section>
@@ -119,7 +138,7 @@ export default function ReviewView({ runId, revision = 0, itemKey, onSelectItem,
   function applyResult(key: string, result: SaveResult, submitted: CocReview) {
     setDrafts((current) => result.kind === "saved"
       ? discardReviewDraft(current, key)
-      : new Map(current).set(key, { kind: "updated", value: submitted }));
+      : new Map(current).set(key, reviewConflict(current.get(key), submitted)));
     updateData((items) => items.map((item) => keyframeKey(item) === key ? { ...item, review: result.review } : item));
     setReload((revision) => revision + 1);
     if (result.kind === "saved") onSaved?.();

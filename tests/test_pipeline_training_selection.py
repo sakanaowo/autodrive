@@ -62,3 +62,34 @@ def test_smoke_training_selects_16_and_honors_legacy_pack_and_explicit_ids(tmp_p
     ids = tmp_path / "ids.txt"
     ids.write_text("12 extra\n2\n")
     assert train_set(run, source, pack_ids=ids) == (dataset, [rows[12], rows[2]])
+
+
+@pytest.mark.parametrize(("source", "invoke"), [
+    ("P1.1", p1_3_train_vlm), ("P2.5", p2_6_train),
+])
+def test_pack_ids_names_missing_samples_before_training(tmp_path, source, invoke):
+    run = Run.open(tmp_path, "2026-12-02_smoke", [])
+    dataset = run.step_dir(source)
+    (dataset / "dataset.json").write_text("{}")
+    (dataset / "samples.jsonl").write_text('{"id": "known/1000"}\n')
+    pack_ids = tmp_path / "requested.txt"
+    pack_ids.write_text("missing/2000\nknown/1000\nmissing/3000\nmissing/2000\n")
+    with pytest.raises(ValueError) as error:
+        invoke(run, pack_ids=pack_ids, reuse=tmp_path / "unused")
+    assert "--pack-ids" in str(error.value)
+    assert "missing/2000" in str(error.value) and "missing/3000" in str(error.value)
+    assert "known/1000" not in str(error.value)
+
+
+def test_pack_ids_names_missing_samples_when_only_legacy_pack_exists(tmp_path):
+    from tagdrive.pipeline.phase1 import train_set
+
+    run = Run.open(tmp_path, "2026-12-02_smoke", [])
+    pack = run.step_dir("P1.1") / "pack"
+    pack.mkdir()
+    (pack / "dataset.json").write_text("{}")
+    (pack / "samples.jsonl").write_text('{"id": "known/1000"}\n')
+    pack_ids = tmp_path / "requested.txt"
+    pack_ids.write_text("known/1000\nmissing/2000\n")
+    with pytest.raises(ValueError, match=r"--pack-ids .*P1\.1: missing/2000$"):
+        train_set(run, pack_ids=pack_ids)

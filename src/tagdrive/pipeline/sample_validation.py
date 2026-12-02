@@ -96,10 +96,11 @@ def validate_phase1_samples(dataset: Path, meta: dict, records: list[dict]) -> S
     return validation
 
 
-def write_validation(out: Path, stamp: list[int | None], checked: int, validation: SampleValidation) -> None:
+def write_validation(out: Path, stamp: list[int | None], checked: int, validation: SampleValidation,
+                     *, example_summary: str | None = None) -> None:
     summary = {
         "source_stamp": stamp, "samples_checked": checked, "samples_invalid": validation.invalid,
-        "sample_errors": validation.errors,
+        "sample_errors": validation.errors, "example_summary": example_summary,
     }
     write_atomic(out / VALIDATION_FILE, json.dumps(summary) + "\n")
 

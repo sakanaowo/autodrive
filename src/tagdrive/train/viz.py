@@ -154,7 +154,7 @@ def _token_strip(ax, ids, labels, collator) -> None:
                  fontsize=10)
 
 
-def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, checks: dict, split: str,
+def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, checks: dict,
                 out: Path, title: str) -> None:
     fig = plt.figure(figsize=(17, 11))
     gs = fig.add_gridspec(3, 3, height_ratios=[0.32, 1.25, 0.8], width_ratios=[1.5, 1, 1], hspace=0.45)
@@ -216,7 +216,6 @@ def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, chec
         f"past tokens  {record['history_tokens'][:6]} ...",
         f"future tokens  {record['future_tokens'][:6]} ...",
         "  (pairs: accel bin, curvature bin)",
-        f"split  {split}",
     ]), va="top", family="monospace", fontsize=9)
     fig.suptitle(f"{title}\nwhat the model must answer (assistant turn) and how it is scored", fontsize=11)
     fig.savefig(out, dpi=90, bbox_inches="tight")

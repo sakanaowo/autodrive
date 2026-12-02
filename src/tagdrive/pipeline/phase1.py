@@ -22,7 +22,7 @@ from tagdrive.train.viz import (conversation_text, draw_answer, draw_input, plot
 
 from .preprocess import CONFIGS
 from .run import Run, clip_label
-from .sample_validation import phase1_manifest_stamp, validate_phase1_samples, write_validation
+from .sample_validation import VALIDATION_FILE, phase1_manifest_stamp, validate_phase1_samples, write_validation
 from .steps import REUSE, RUN
 
 SMOKE_PACK = 16  # samples of the smoke run, evenly spaced over all samples
@@ -87,14 +87,15 @@ def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, floa
     the input images and the answer as figures, and a summary of the token counts. `sample` = (clip id or part of
     it, t0 s); default per run."""
     out = run.prepare("P1.2", overwrite=overwrite)
+    (out / VALIDATION_FILE).unlink(missing_ok=True)  # Revoke the previous pass before attempting a rerun.
     src = run.step_dir("P1.1")
     stamp = phase1_manifest_stamp(src)
     meta, records = read_samples(src)
     validation = validate_phase1_samples(src, meta, records)
     valid = validation.valid
-    write_validation(out, stamp, len(records), validation)
     if not valid:
         run.record_step("P1.2", RUN, note=f"đã kiểm {len(records)} mẫu, {validation.invalid} mẫu lỗi")
+        write_validation(out, stamp, len(records), validation, example_summary=None)
         return
     if sample:
         record = pick_sample(valid, *sample)
@@ -118,38 +119,46 @@ def p1_2_conversation(run: Run, overwrite: bool = False, sample: tuple[str, floa
     (out / f"{name}_tokens.txt").write_text(tokens_text(record, batch, collator))
     draw_input(record, arrays, collator, batch, out / f"{name}_input.png", title)
     draw_answer(record, arrays, collator, batch, TrajTokenizer(meta["traj_tokenizer"]), calib, checks,
-                "—", out / f"{name}_answer.png", title)
+                out / f"{name}_answer.png", title)
     ids = batch["input_ids"][0]
     n_loss = int((batch["labels"][0] != -100).sum())
     if n_loss != PHASE1_LOSS_TOKENS:
         validation.reject(record, "loss_tokens")
-        write_validation(out, stamp, len(records), validation)
     summary = {"total_tokens": len(ids), "image_tokens": int((ids == collator.processor.image_token_id).sum()),
                "loss_tokens": n_loss}
-    write_atomic(out / f"{name}_summary.json", json.dumps(summary) + "\n")
+    summary_path = out / f"{name}_summary.json"
+    write_atomic(summary_path, json.dumps(summary) + "\n")
     print(f"P1.2: mẫu {name}: {len(ids)} token, {n_loss} token tính loss")
     run.record_step("P1.2", RUN, note=f"mẫu clip {clip_label(record['clip_id'])}, t0 {t0:.1f} s; "
                     f"{len(ids)} token, {n_loss} token tính loss")
+    write_validation(out, stamp, len(records), validation, example_summary=summary_path.name)
 
 
 def train_set(run: Run, source: str = "P1.1", pack_ids: Path | None = None) -> tuple[Path, list[dict]]:
     """Training subset for a phase, with the regional split computed from standard clips."""
     src = run.step_dir(source)
-    legacy = src / "pack"
-    if run.mode == "smoke" and (legacy / "dataset.json").is_file():
-        _, packed = read_samples(legacy)
-        if pack_ids is None:
-            return legacy, packed
-        ids = read_ids(pack_ids)
-        by_id = {r["id"]: r for r in packed}
-        if all(i in by_id for i in ids):
-            return legacy, [by_id[i] for i in ids]
-    meta, records = read_samples(src)
     if run.mode == "smoke":
-        if pack_ids is None:
+        requested = read_ids(pack_ids) if pack_ids is not None else None
+        legacy = src / "pack"
+        packed = None
+        if (legacy / "dataset.json").is_file():
+            _, packed = read_samples(legacy)
+            if requested is None:
+                return legacy, packed
+            by_id = {record["id"]: record for record in packed}
+            if all(sample_id in by_id for sample_id in requested):
+                return legacy, [by_id[sample_id] for sample_id in requested]
+
+        records = packed if packed is not None and not (src / "dataset.json").is_file() else read_samples(src)[1]
+        if requested is None:
             return src, evenly_spaced(records, SMOKE_PACK)
-        by_id = {r["id"]: r for r in records}
-        return src, [by_id[i] for i in read_ids(pack_ids)]
+        by_id = {record["id"]: record for record in records}
+        missing = list(dict.fromkeys(sample_id for sample_id in requested if sample_id not in by_id))
+        if missing:
+            raise ValueError(f"--pack-ids {pack_ids}: sample IDs absent from {source}: {', '.join(missing)}")
+        return src, [by_id[sample_id] for sample_id in requested]
+
+    meta, records = read_samples(src)
     prepared = {clip: resolve(src, info["prepared_dir"]) if "prepared_dir" in info else run.step_dir("T1", clip)
                 for clip, info in meta["clips"].items()}
     assignments = split_prepared_clips(prepared, CONFIGS / "split.yaml")["clips"]

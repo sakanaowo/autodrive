@@ -14,6 +14,7 @@ from math import fsum, isfinite
 from os.path import dirname
 from pathlib import Path
 from statistics import fmean
+from sys import float_info
 from time import monotonic
 from typing import Any, Callable, Iterator, Literal, NotRequired, TypedDict
 
@@ -57,6 +58,7 @@ class StepReport(TypedDict):
     checks: list[Check]
     error: NotRequired[str]
     sample_errors: NotRequired[list[SampleError]]
+    usage_incomplete: NotRequired[bool]
 
 
 _OPERATORS = {"==": operator.eq, "<=": operator.le, ">=": operator.ge}
@@ -317,7 +319,9 @@ def _report_p1_2(run: Run) -> StepReport:
         sample_errors = validation.get("sample_errors", [])[:min(invalid, SAMPLE_ERROR_LIMIT)]
     # Overwrite can leave outputs for earlier sample names in the step directory.
     paths = list(out.glob("*_summary.json")) or list(out.glob("*_tokens.txt"))
-    if validation is not None and invalid == checked:
+    if validation is not None and "example_summary" in validation:
+        paths = [path for path in paths if path.name == validation["example_summary"]]
+    elif validation is not None and invalid == checked:
         validation_time = validation_path.stat().st_mtime_ns
         paths = [path for path in paths if path.stat().st_mtime_ns >= validation_time]
     if paths:
@@ -429,11 +433,26 @@ def _report_p2_2(run: Run) -> StepReport:
     except FileNotFoundError:
         if not traces:
             return _unavailable()
-    validation_cost = next((m["value"] for m in step_report(run, "P2.3")["metrics"]
-                            if m["key"] == "cost_usd"), 0)
-    return _report([_metric("traces", traces), _metric("input_tokens", input_tokens),
-                    _metric("output_tokens", output_tokens), _metric("cost_usd", fsum(costs), "usd"),
-                    _metric("phase2_cost_usd", fsum([*costs, validation_cost]), "usd")])
+    metrics = [_metric("traces", traces), _metric("input_tokens", input_tokens),
+               _metric("output_tokens", output_tokens), _metric("cost_usd", fsum(costs), "usd")]
+    if costs:
+        validation = step_report(run, "P2.3")
+        validation_cost = next((metric["value"] for metric in validation["metrics"]
+                                if metric["key"] == "cost_usd"), None)
+        if validation_cost is not None and not validation.get("usage_incomplete"):
+            metrics.append(_metric("phase2_cost_usd", fsum([*costs, validation_cost]), "usd"))
+    return _report(metrics)
+
+
+def _validation_usage(usage: object) -> tuple[int, int, float | None] | None:
+    if not isinstance(usage, dict):
+        return None
+    prompt, response, cost = (usage.get(key) for key in ("prompt_tokens", "response_tokens", "cost_usd"))
+    if type(prompt) is not int or prompt < 0 or type(response) is not int or response < 0:
+        return None
+    if cost is not None and (type(cost) not in (int, float) or not 0 <= cost <= float_info.max):
+        return None
+    return prompt, response, cost
 
 
 def _report_p2_3(run: Run) -> StepReport:
@@ -441,6 +460,7 @@ def _report_p2_3(run: Run) -> StepReport:
     found = False
     metrics = []
     usage = []
+    usage_incomplete = False
     for stage in range(1, 4):
         scores = defaultdict(list)
         for path in sorted(out.glob(f"coc_eval_stage{stage}_*.json")):
@@ -449,8 +469,15 @@ def _report_p2_3(run: Run) -> StepReport:
             if not isinstance(rows, list):
                 raise ValueError(f"{path.name} must contain a list")
             for row in rows:
-                if row.get("usage") is not None:
-                    usage.append(row["usage"])
+                if not isinstance(row, dict):
+                    usage_incomplete = True
+                    continue
+                if (raw_usage := row.get("usage")) is not None:
+                    if (entry := _validation_usage(raw_usage)) is not None:
+                        usage.append(entry)
+                        usage_incomplete |= entry[2] is None
+                    else:
+                        usage_incomplete = True
                 # Current outputs nest scores under evaluation. Failed evaluations have no scores.
                 evaluation = row.get("evaluation", row)
                 if evaluation is None:
@@ -462,11 +489,16 @@ def _report_p2_3(run: Run) -> StepReport:
                        for field, values in sorted(scores.items()))
     if usage:
         metrics.extend([
-            _metric("input_tokens", sum(row["prompt_tokens"] for row in usage)),
-            _metric("output_tokens", sum(row["response_tokens"] for row in usage)),
-            _metric("cost_usd", fsum(row["cost_usd"] for row in usage if row.get("cost_usd") is not None), "usd"),
+            _metric("input_tokens", sum(prompt for prompt, _, _ in usage)),
+            _metric("output_tokens", sum(response for _, response, _ in usage)),
         ])
-    return _report(metrics) if found else _unavailable()
+        costs = [cost for _, _, cost in usage if cost is not None]
+        if costs:
+            metrics.append(_metric("cost_usd", fsum(costs), "usd"))
+    result = _report(metrics) if found else _unavailable()
+    if usage_incomplete:
+        result["usage_incomplete"] = True
+    return result
 
 
 def _report_p2_4(run: Run) -> StepReport:
