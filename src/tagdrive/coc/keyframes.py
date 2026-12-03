@@ -10,11 +10,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..data.clip import EgoMotion
-from ..prep.egomotion import interpolate
 from ..prep.sample import InvalidSample, PreparedClip
 from ..schema import Tag
-from ..taggers.meta_action import run_meta_action
 from .config import CocConfig
 from .vlm_input import FrameGap, latest_frame_idx
 
@@ -37,12 +34,15 @@ class Keyframe:
         return {"t_us": self.t_us, "sources": self.sources, "clamped_from_us": self.clamped_from_us,
                 "status": self.status}
 
+    @classmethod
+    def from_dict(cls, d: dict) -> "Keyframe":
+        return cls(int(d["t_us"]), list(d["sources"]), d.get("clamped_from_us"), d.get("status", "ok"))
+
 
 @dataclass
 class KeyframeSelection:
     keyframes: list[Keyframe]
     meta_tags: list[Tag]  # meta-action tags (seconds on the clip axis), reused for the prompt text
-    ego: EgoMotion
     lo_us: int
     hi_us: int
     cut_in_tags: list[Tag] = field(default_factory=list)
@@ -52,18 +52,6 @@ def window_us(clip: PreparedClip, cfg: CocConfig) -> tuple[int, int]:
     """Earliest and latest keyframe with `history_s` of frames before and `future_s` after."""
     ft = clip.frame_t[cfg.camera]
     return int(ft[0] + round(cfg.history_s * 1e6)), int(ft[-1] - round(cfg.future_s * 1e6))
-
-
-def ego_10hz(clip: PreparedClip, camera: str) -> EgoMotion:
-    """Egomotion of the prepared clip at 10 Hz over the camera span (the repo runs meta-action on the clip)."""
-    ft = clip.frame_t[camera]
-    t_us = ft[0] + np.arange(0, ft[-1] - ft[0] + 1, 100_000)
-    xyz, rot = interpolate(clip.ego_t, clip.ego_xyz, clip.ego_rot, t_us)
-    fwd = rot.apply([1.0, 0.0, 0.0])
-    heading = np.unwrap(np.arctan2(fwd[:, 1], fwd[:, 0]))
-    ego_v = np.hypot(clip.ego_v[:, 0], clip.ego_v[:, 1])
-    speed = np.interp(t_us, clip.ego_t, ego_v)
-    return EgoMotion(t=t_us * 1e-6, x=xyz[:, 0], y=xyz[:, 1], heading=heading, speed=speed)
 
 
 def _in_window(t_us: int, lo: int, hi: int) -> bool:
@@ -135,13 +123,15 @@ def check_keyframe(clip: PreparedClip, kf: Keyframe, cfg: CocConfig) -> str:
     return "ok"
 
 
-def select_keyframes(clip: PreparedClip, cut_in_tags: list[Tag], cfg: CocConfig) -> KeyframeSelection:
+def select_keyframes(clip: PreparedClip, cut_in_tags: list[Tag], cfg: CocConfig,
+                     meta_tags: list[Tag]) -> KeyframeSelection:
+    """`meta_tags`: ego meta-actions of the clip on the clip axis over `cfg.camera` (pipeline step T2,
+    `run_meta_action(ego_10hz(clip, cfg.camera))`); they are not computed again here."""
     lo, hi = window_us(clip, cfg)
-    ego = ego_10hz(clip, cfg.camera)
-    meta = run_meta_action(ego, clip.meta["clip_id"])
+    meta = list(meta_tags)
     kfs = meta_action_keyframes(meta, lo, hi) + cut_in_keyframes(cut_in_tags, lo, hi, int(clip.frame_t[cfg.camera][0]))
     kfs = merge_keyframes(kfs, int(round(cfg.merge_keyframes_s * 1e6)))
     for k in kfs:
         if k.ok:
             k.status = check_keyframe(clip, k, cfg)
-    return KeyframeSelection(kfs, meta, ego, lo, hi, [g for g in cut_in_tags if g.tag == "cut_in"])
+    return KeyframeSelection(kfs, meta, lo, hi, [g for g in cut_in_tags if g.tag == "cut_in"])

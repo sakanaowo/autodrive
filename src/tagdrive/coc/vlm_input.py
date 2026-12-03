@@ -128,14 +128,15 @@ def coc_messages(clip: PreparedClip, kf, meta_tags: list[Tag], cfg: CocConfig):
               for f, t in zip(files, t_us)]
     frames = [{"file": f, "t_us": int(t), "frame_idx": int(i)} for f, t, i in zip(files, t_us, idx)]
     kf_s = kf.t_us * 1e-6
+    pm = P.coc_prompt(cfg.structured)
     messages = [
-        {"role": "system", "content": [P.coc.system]},
-        {"role": "user", "content": [P.coc.images_prompt]},
+        {"role": "system", "content": [pm.system]},
+        {"role": "user", "content": [pm.images_prompt]},
         {"role": "user", "content": images},
-        {"role": "user", "content": [P.coc.meta_action_prompt]},
+        {"role": "user", "content": [pm.meta_action_prompt]},
         {"role": "user", "content": [meta_action_text(meta_tags, kf_s, cfg.rel_s(), cfg.feed_lateral_meta_action)]},
-        {"role": "user", "content": [P.coc.ego_state_prompt]},
+        {"role": "user", "content": [pm.ego_state_prompt]},
         {"role": "user", "content": [ego_speed_text(clip, kf.t_us, cfg)]},
-        {"role": "user", "content": [P.coc.output_prompts]},
+        {"role": "user", "content": [pm.output_prompts]},
     ]
     return messages, frames

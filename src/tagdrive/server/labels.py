@@ -1,0 +1,138 @@
+"""Human cut-in labels of a clip (T3e): read and replace `human_labels/<clip>.yaml` through `tagdrive.evaluate`."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
+
+from tagdrive.evaluate import _check_label, is_labeled, load_labels, save_human_labels
+
+from tagdrive.fileio import archive_copy, leading_comments
+
+from .jobs import JobBusy
+from .paths import get_run
+
+router = APIRouter(prefix="/api/runs/{run_id}/clips/{clip}")
+CLASSES = ("car", "bus", "truck")
+SIDES = ("left", "right")
+TAG = "cut_in"
+KNOWN = {"tag", "start_s", "end_s", "enter_s", "cls", "side", "start_observed", "note"}
+INLINE_COMMENT = re.compile(r"(^|\s)#")
+
+
+class LabelsBody(BaseModel):
+    labels: list[dict]
+
+
+def _path(request: Request, run_id: str, clip: str):
+    run = get_run(request, run_id)
+    if clip not in run.clips:
+        raise HTTPException(404, "clip not found")
+    return run.step_dir("T3e") / "human_labels" / f"{clip}.yaml"
+
+
+def _has_body_comments(path: Path) -> bool:
+    """True when the file has comment text after its leading comment block (a save would drop it)."""
+    if not path.is_file():
+        return False
+    head = leading_comments(path)
+    body = path.read_text(encoding="utf-8")[len(head):]
+    return any(INLINE_COMMENT.search(line) for line in body.splitlines())
+
+
+def _check_existing(path: Path) -> None:
+    """ValueError when the current file cannot be read as a label file (a save would silently replace it)."""
+    if not path.is_file():
+        return
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        ok = isinstance(raw, dict) and (raw.get("labels") is None or isinstance(raw["labels"], list))
+    except yaml.YAMLError as e:
+        raise ValueError(f"file nhãn hiện tại hỏng: {str(e).splitlines()[0]}") from None
+    if not ok:
+        raise ValueError("file nhãn hiện tại hỏng: không phải danh sách labels")
+
+
+def _check_order(item: dict, i: int) -> None:
+    """Range checks with the form's wording (1-based), before the library check."""
+    if item["end_s"] < item["start_s"]:
+        raise ValueError(f"Đoạn {i + 1}: kết thúc phải sau lúc bắt đầu")
+    if item.get("enter_s") is not None and not item["start_s"] <= item["enter_s"] <= item["end_s"]:
+        raise ValueError(f"Đoạn {i + 1}: lúc chạm vạch phải nằm giữa bắt đầu và kết thúc")
+
+
+def _clean(item: dict, i: int) -> dict:
+    """One label as stored: known keys only, values checked; ValueError (-> 422) otherwise."""
+    out: dict = {"tag": TAG}
+    if item.get("enter_s") is None and item.get("touch_s") is not None:  # older name of enter_s
+        item = {**item, "enter_s": item["touch_s"]}
+    for key in ("start_s", "end_s", "enter_s"):
+        v = item.get(key)
+        if v is None:
+            if key != "enter_s":
+                raise ValueError(f"Đoạn {i + 1}: thiếu {key}")
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError(f"Đoạn {i + 1}: {key} phải là số")
+        if v < 0:
+            raise ValueError(f"Đoạn {i + 1}: {key} không được âm")
+        out[key] = round(float(v), 2)
+    for key, allowed in (("cls", CLASSES), ("side", SIDES)):
+        v = item.get(key)
+        if v in (None, ""):
+            continue
+        if v not in allowed:
+            raise ValueError(f"Đoạn {i + 1}: {key} phải là một trong {', '.join(allowed)}")
+        out[key] = v
+    if item.get("start_observed") is False:
+        out["start_observed"] = False
+    out["note"] = str(item.get("note") or "")
+    for k, v in item.items():  # unknown keys the page got from GET and sends back
+        if k not in KNOWN and k != "touch_s":
+            out[k] = v
+    return out
+
+
+@router.get("/cut_in_labels")
+def get_labels(request: Request, run_id: str, clip: str) -> dict:
+    path = _path(request, run_id, clip)
+    if not is_labeled(path):
+        return {"labeled": False, "labels": [], "has_body_comments": _has_body_comments(path)}
+    labels = []
+    for g in load_labels(path):
+        if g.tag != TAG:
+            continue
+        item = {"start_s": g.start_s, "end_s": g.end_s, **g.attributes}
+        if "touch_s" in item:  # the name older label files used for enter_s
+            item.setdefault("enter_s", item.pop("touch_s"))
+        labels.append(item)
+    return {"labeled": True, "labels": [{k: v for k, v in x.items() if k != "tag"} for x in labels],
+            "has_body_comments": _has_body_comments(path)}
+
+
+@router.put("/cut_in_labels")
+def put_labels(request: Request, run_id: str, clip: str, body: LabelsBody) -> dict:
+    path = _path(request, run_id, clip)
+    runner = request.app.state.jobs
+    try:
+        token = runner.claim(run_id, "labels")
+    except JobBusy:
+        raise HTTPException(409, "đang có một việc chạy, lưu sau khi nó xong") from None
+    try:
+        _check_existing(path)
+        labels = [_clean(x, i) for i, x in enumerate(body.labels)]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for i, item in enumerate(labels):
+            _check_order(item, i)
+            _check_label(item, i)
+        archive_copy(path)
+        save_human_labels(path, clip, labels)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    finally:
+        runner.release(token)
+    return get_labels(request, run_id, clip)
