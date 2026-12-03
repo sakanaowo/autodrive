@@ -244,6 +244,8 @@ export const getRawClips = (clips?: string[], check = clips !== undefined) => {
 export const addClip = (path: string) => send<{ clip_id: string }>("POST", "/api/clips", { path });
 
 export type FolderPurpose = "clip" | "export";
+export const pickFolder = (body: { purpose: FolderPurpose; lang: string; start?: string; run?: string }) =>
+  send<{ path: string | null }>("POST", "/api/fs/pick", body);
 export interface FolderEntry { name: string; path: string; kind: "clip_ok" | "clip_bad" | "dir" }
 export interface FolderListing {
   path: string;

@@ -88,6 +88,9 @@ python scripts/serve_web.py --data /path/to/data --port 8765
   a NAV CSV and calibration valid on the recording date. Click **Create run** (Tạo run) and follow the canvas.
 - Click **Dataset export** in E1 or E2 to export every sample. E1 opens after P1.2 passes. The dialog estimates
   the package size and lets you change the destination folder. The export history lists previous destinations.
+- Folder selection uses the desktop dialog. On Linux, the app tries `zenity` first, then `kdialog` or
+  `tkinter` if those tools are unavailable. On Windows, it uses `tkinter`. If the desktop dialog is unavailable,
+  the app opens its built-in folder picker.
 - Use **VI / EN** in the top bar to switch languages. The browser remembers your choice and defaults to Vietnamese.
   Hover over terms with dotted underlines for definitions.
 
@@ -155,7 +158,8 @@ holds `periods` with `[valid_from, valid_to)`. VF6_01 has one period, `2026-02-2
 ### Adding a clip
 
 Follow **New run** under [Web](#web). On Linux and macOS the symlink in `data/raw/` points to the original clip folder.
-On Windows, use another way to make the clip available under `data/raw/`. Then create a run
+On Windows, adding a clip through the picker requires permission to create directory symlinks. You can also place a
+clip directly under `data/raw/`. Then create a run
 (`<YYYY-MM-DD>_<full|smoke>[_b..]`) and run the data steps from the web or with the scripts above.
 
 ### Training

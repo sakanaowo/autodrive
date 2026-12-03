@@ -46,10 +46,19 @@ export function missingSourceImageCount(error: unknown) {
   return detail.count;
 }
 
+const windowsPath = /^(?:[a-z]:[\\/]|\\\\)/i;
+
 export function shortFolderName(path: string): string {
+  if (windowsPath.test(path)) {
+    const segments = path.split(/[\\/]+/).filter(Boolean);
+    return segments.length === 1 && /^[a-z]:$/i.test(segments[0]) ? path.slice(0, 3) : (segments.at(-1) ?? path);
+  }
   return path.replace(/\/+$/, "").split("/").at(-1) || "/";
 }
 
 export function exportFolder(path: string): string {
-  return path.slice(0, path.lastIndexOf("/")) || "/";
+  const slash = path.lastIndexOf("/");
+  if (!windowsPath.test(path)) return path.slice(0, slash) || "/";
+  const separator = Math.max(slash, path.lastIndexOf("\\"));
+  return path.slice(0, separator === 2 && /^[a-z]:/i.test(path) ? 3 : separator);
 }

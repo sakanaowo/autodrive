@@ -49,4 +49,10 @@ test("folder labels use only the last path segment", () => {
   assert.equal(shortFolderName("/tmp/export packs///"), "export packs");
   assert.equal(shortFolderName("/"), "/");
   assert.equal(exportFolder("/tmp/mentor/demo_pack"), "/tmp/mentor");
+  assert.equal(shortFolderName("E:\\export packs\\"), "export packs");
+  assert.equal(shortFolderName("E:\\"), "E:\\");
+  assert.equal(shortFolderName("\\\\server\\share\\packs"), "packs");
+  assert.equal(exportFolder("E:\\demo_pack"), "E:\\");
+  assert.equal(exportFolder("\\\\server\\share\\packs\\demo_pack"), "\\\\server\\share\\packs");
+  assert.equal(shortFolderName("/tmp/clip\\name"), "clip\\name");
 });

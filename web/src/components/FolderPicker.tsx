@@ -34,7 +34,13 @@ export default function FolderPicker({ purpose, runId, initialPath, onClose, onC
 
   useEffect(() => {
     let live = true;
-    getFolders(purpose, location, runId).then((data) => {
+    getFolders(purpose, location, runId).catch((error: { status?: number }) => {
+      if (purpose === "export" && location && "path" in location && location.path === initialPath
+          && error.status === 403) {
+        return getFolders(purpose, undefined, runId);
+      }
+      throw error;
+    }).then((data) => {
       if (live) setListing(data);
     }).catch(() => {
       if (live) {
@@ -47,7 +53,7 @@ export default function FolderPicker({ purpose, runId, initialPath, onClose, onC
       if (live) setLoading(false);
     });
     return () => { live = false; };
-  }, [purpose, location, runId]);
+  }, [purpose, location, runId, initialPath]);
 
   useEffect(() => {
     if (loading || !focusCrumb.current) return;

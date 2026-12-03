@@ -34,7 +34,7 @@ class ExportBody(BaseModel):
 def _parent(request: Request, run_id: str, selected: str | None) -> Path:
     default = default_export_parent(request, run_id)
     path = Path(selected) if selected else default
-    return allowed_export_directory(request, path, allow_missing=path == default)
+    return allowed_export_directory(request, path, allow_missing=path == default, allow_picked=True)
 
 
 def _block_message(block: ExportBlock, language: str) -> str:

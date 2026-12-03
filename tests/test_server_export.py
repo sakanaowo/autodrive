@@ -110,6 +110,37 @@ def test_export_rejects_outside_root_and_releases_slot(client, tmp_path_factory)
     assert not list(outside.iterdir())
 
 
+def test_preview_and_export_allow_only_exact_native_pick_and_still_refuse_reserved(client, tmp_path_factory):
+    c, data = client
+    c.app.state.fs_home = data
+    outside = tmp_path_factory.mktemp("external")
+    child = outside / "child"
+    child.mkdir()
+
+    def pick(path):
+        c.app.state.native_dialog_runner = lambda *_: str(path)
+        assert c.post("/api/fs/pick", json={"purpose": "export", "run": RUN_ID}).status_code == 200
+
+    for parent in (outside, child):
+        body = {"phase": 1, "out_parent": str(parent)}
+        assert c.get(PREVIEW, params=body).status_code == 403
+        assert c.post(URL, json=body).status_code == 403
+    pick(outside)
+    body = {"phase": 1, "out_parent": str(child)}
+    assert c.get(PREVIEW, params=body).status_code == 403
+    assert c.post(URL, json=body).status_code == 403
+    for reserved in (data / "raw", data / "pipeline"):
+        pick(reserved)
+        body = {"phase": 1, "out_parent": str(reserved)}
+        assert c.get(PREVIEW, params=body).json()["detail"]["code"] == "export_destination_reserved"
+        assert c.post(URL, json=body).json()["detail"]["code"] == "export_destination_reserved"
+    body = {"phase": 1, "out_parent": str(outside)}
+    assert c.get(PREVIEW, params=body).json()["out_parent"] == str(outside)
+    result = c.post(URL, json=body)
+    assert result.status_code == 200
+    assert Path(result.json()["out_dir"]).parent == outside
+
+
 def test_phase2_keeps_cot_and_everything_by_default(client):
     c, _ = client
     r = c.post(URL, json={"phase": 2})

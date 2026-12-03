@@ -1,4 +1,4 @@
-"""Directory browsing and selection inside the configured local roots."""
+"""Native directory selection and directory browsing inside the configured local roots."""
 
 from __future__ import annotations
 
@@ -7,16 +7,88 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from .clips import quick_clip_issues
+from .native_dialog import NativeDialogUnavailable
 from .paths import allowed_directory, allowed_export_directory, fs_roots, get_run
 
 router = APIRouter(prefix="/api/fs")
+_PICK_TITLES = {
+    "vi": {"clip": "Chọn thư mục clip", "export": "Chọn thư mục xuất"},
+    "en": {"clip": "Choose clip folder", "export": "Choose export folder"},
+}
+_PICK_BUSY = {"vi": "Hộp chọn thư mục đang mở", "en": "The folder picker is already open"}
 
 
 def default_export_parent(request: Request, run_id: str) -> Path:
     return fs_roots(request)[0] / "exports" / run_id
+
+
+class PickDirectory(BaseModel):
+    purpose: Literal["clip", "export"]
+    start: str | None = None
+    run: str | None = None
+    lang: Literal["vi", "en"] = "vi"
+
+
+def _pick_start(request: Request, body: PickDirectory) -> Path:
+    data, _ = fs_roots(request)
+    if body.purpose == "clip":
+        start = data / "raw"
+    else:
+        if body.run is not None:
+            get_run(request, body.run)
+        start = Path(body.start) if body.start else (
+            default_export_parent(request, body.run) if body.run else data / "exports"
+        )
+    if not start.is_absolute():
+        raise HTTPException(422, {"code": "invalid_directory"})
+    try:
+        start = start.resolve()
+        for folder in (start, *start.parents):
+            if folder.is_dir():
+                return folder
+    except (OSError, ValueError, RuntimeError):
+        pass
+    raise HTTPException(422, {"code": "invalid_directory"})
+
+
+def _pick_directory(request: Request, body: PickDirectory) -> str | None:
+    state = request.app.state
+    lock = state.native_dialog_lock
+    if not lock.acquire(blocking=False):
+        raise HTTPException(409, _PICK_BUSY[body.lang])
+    try:
+        start = _pick_start(request, body)
+        selected = state.native_dialog_runner(_PICK_TITLES[body.lang][body.purpose], start)
+        if selected is None:
+            return None
+        folder = Path(selected)
+        if not folder.is_absolute():
+            raise NativeDialogUnavailable
+        folder = folder.resolve(strict=True)
+        if not folder.is_dir():
+            raise NativeDialogUnavailable
+        state.picked_paths.add(folder)
+        return str(folder)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise NativeDialogUnavailable from error
+    finally:
+        lock.release()
+
+
+@router.post("/pick", response_model=dict[str, str | None])
+async def pick_directory(request: Request, body: PickDirectory) -> dict[str, str | None] | JSONResponse:
+    origin = request.headers.get("origin")
+    if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(403)
+    try:
+        return {"path": await run_in_threadpool(_pick_directory, request, body)}
+    except NativeDialogUnavailable:
+        return JSONResponse(status_code=501, content={"reason": "native_dialog_unavailable"})
 
 
 def _new_export_default(request: Request, path: Path) -> bool:

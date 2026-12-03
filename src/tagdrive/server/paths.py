@@ -37,15 +37,17 @@ def fs_roots(request: Request) -> tuple[Path, Path]:
     return request.app.state.data_root.resolve(), request.app.state.fs_home.resolve()
 
 
-def allowed_directory(request: Request, path: str | Path, *, allow_missing: bool = False) -> Path:
+def allowed_directory(request: Request, path: str | Path, *, allow_missing: bool = False,
+                      allow_picked: bool = False) -> Path:
     target = Path(path)
     if not target.is_absolute():
         raise HTTPException(422, {"code": "invalid_directory"})
     try:
         target = target.resolve()
-        if not any(target.is_relative_to(root) for root in fs_roots(request)):
+        in_roots = any(target.is_relative_to(root) for root in fs_roots(request))
+        if not (in_roots or (allow_picked and target in request.app.state.picked_paths)):
             raise HTTPException(403, {"code": "directory_outside_roots"})
-        if target.is_dir() or (allow_missing and not target.exists()):
+        if target.is_dir() or (in_roots and allow_missing and not target.exists()):
             return target
     except PermissionError:
         raise HTTPException(403, {"code": "directory_unreadable"}) from None
@@ -54,8 +56,9 @@ def allowed_directory(request: Request, path: str | Path, *, allow_missing: bool
     raise HTTPException(422, {"code": "invalid_directory"})
 
 
-def allowed_export_directory(request: Request, path: Path, *, allow_missing: bool = False) -> Path:
-    target = allowed_directory(request, path, allow_missing=allow_missing)
+def allowed_export_directory(request: Request, path: Path, *, allow_missing: bool = False,
+                             allow_picked: bool = False) -> Path:
+    target = allowed_directory(request, path, allow_missing=allow_missing, allow_picked=allow_picked)
     data, _ = fs_roots(request)
     for reserved in (data / "raw", data / "pipeline"):
         try:

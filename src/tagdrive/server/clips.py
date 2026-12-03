@@ -30,7 +30,11 @@ def check_raw_clip(path: str | Path) -> list[str]:
 
 
 def _camera_count(path: Path) -> int:
-    return sum((path / "CAMERA" / camera).is_dir() for camera in VF_CAMERAS)
+    return len(VF_CAMERAS) - len(_missing_cameras(path))
+
+
+def _missing_cameras(path: Path) -> list[str]:
+    return [camera for camera in VF_CAMERAS if not (path / "CAMERA" / camera).is_dir()]
 
 
 def quick_clip_issues(path: Path, camera_count: int | None = None) -> list[str]:
@@ -112,12 +116,13 @@ def inspect_clip(request: Request, path: str) -> dict:
 
 @router.post("")
 def add_clip(request: Request, body: ClipBody) -> dict:
-    src = allowed_directory(request, body.path)
+    src = allowed_directory(request, body.path, allow_picked=True)
     if not src.name:
         raise HTTPException(422, {"message": "Thư mục không có tên", "missing": []})
     missing = check_raw_clip(src)
     if missing:
-        raise HTTPException(422, {"message": "Thư mục clip còn thiếu", "missing": missing})
+        raise HTTPException(422, {"message": "Thư mục clip còn thiếu", "missing": missing,
+                                  "missing_cameras": _missing_cameras(src)})
     raw = allowed_directory(request, request.app.state.data_root.resolve() / "raw", allow_missing=True)
     raw.mkdir(parents=True, exist_ok=True)
     link = raw / src.name
