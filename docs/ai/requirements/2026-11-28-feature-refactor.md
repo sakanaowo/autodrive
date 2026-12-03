@@ -6,6 +6,14 @@ description: Refactor tagdrive theo các bước của pipeline (tiền xử lý
 
 # Requirements & Problem Understanding
 
+> [!warning] Đã đổi sau khi triển khai (02–03/12)
+> - **T4 (chia tập) không còn là bước của data pipeline.** `t4_split` và `configs/split.yaml` vẫn còn, nhưng P1.3 và P2.6 ở mode `full` tự chia tập lúc train. P1.1 và P2.5 không đọc `split.json`, nên `dataset.json` không có `split`.
+> - **`--mode smoke|full` chỉ là tham số của bước train** (P1.3, P1.4, P2.6), mặc định `smoke`. Hậu tố `_smoke` / `_full` của tên run không quyết định gì nữa.
+> - **P1.1 và P2.5 không tạo `pack/` nữa.** Mode `smoke` tự chọn tối đa 16 mẫu cách đều, hoặc dùng `--pack-ids`. `pack/` của run cũ chỉ được dùng khi mọi id trong đó vẫn còn trong mẫu hiện tại. Chạy lại P1.1 hoặc P2.5 sẽ xoá `pack/`.
+> - **P1.2 kiểm cấu trúc mọi mẫu** và ghi `sample_validation.json`. Xuất E1 cần P1.2 đạt. Run cũ phải chạy lại P1.2 một lần.
+>
+> Bảng bước và phần "Kết quả so khớp" dưới đây giữ nguyên như lúc refactor (30/11).
+
 ## Problem Statement
 
 - Họp mentor 27/11 (`vault/00 - Inbox/Daily/2026-11-28.md`): phase 1 và 2 đã thông luồng bằng smoke run. Mentor giao (1) slide báo cáo, (2) refactor code, (3) cho xem luồng chạy thực tế: **lưu kết quả từng bước** là đủ, không cần chạy trước mặt.
@@ -195,17 +203,17 @@ Kiểm kê 30/11 (so hash từng file cũ với cây mới): mọi file cũ ho�
 
 ## Success Criteria
 
-- [ ] `data/pipeline/2026-11-26_smoke/` có đủ các thư mục trong bảng (trừ T4), mỗi thư mục có `README.md`; run có `run.yaml` và `steps.json`.
-- [ ] Bước chạy lại khớp bản cũ:
+- [x] `data/pipeline/2026-11-26_smoke/` có đủ các thư mục trong bảng (trừ T4), mỗi thư mục có `README.md`; run có `run.yaml` và `steps.json`.
+- [x] Bước chạy lại khớp bản cũ:
 	- egomotion, quality, chỉ mục JPG giống hệt
 	- tag cut-in và `keyframes.json` giống hệt
 	- mẫu phase 1 / 2 có cùng id, token, mảng (trừ các trường đã bỏ)
-- [ ] Cho mẫu cũ và mẫu mới qua collate: `input_ids`, `labels`, `pixel_values` giống hệt.
-- [ ] Test nhánh `full` với Qwen3-VL tí hon: mọi tham số VLM có gradient, nhóm tham số vision có LR = 0.1 × LR chính, lưu và nạp lại được checkpoint.
-- [ ] `--init-from` nạp được cả `adapter/` cũ của stage 1 lẫn một `checkpoint/` (test với model tí hon).
-- [ ] Bước chia tập: test không clip / ô nào nằm ở hai tập; smoke bỏ qua.
-- [ ] Các test cũ còn giá trị vẫn chạy qua (34 file trong `tests/`), test của script bị bỏ thì bỏ theo.
-- [ ] Không gọi OpenAI API, không train lại trong suốt đợt refactor.
+- [x] Cho mẫu cũ và mẫu mới qua collate: `input_ids`, `labels`, `pixel_values` giống hệt.
+- [x] Test nhánh `full` với Qwen3-VL tí hon: mọi tham số VLM có gradient, nhóm tham số vision có LR = 0.1 × LR chính, lưu và nạp lại được checkpoint.
+- [x] `--init-from` nạp được cả `adapter/` cũ của stage 1 lẫn một `checkpoint/` (test với model tí hon).
+- [x] Bước chia tập: test không clip / ô nào nằm ở hai tập; smoke bỏ qua.
+- [x] Các test cũ còn giá trị vẫn chạy qua (34 file trong `tests/`), test của script bị bỏ thì bỏ theo.
+- [x] Không gọi OpenAI API, không train lại trong suốt đợt refactor.
 
 ## Constraints & Assumptions
 
@@ -235,4 +243,3 @@ Kiểm kê 30/11 (so hash từng file cũ với cây mới): mọi file cũ ho�
 	- Hệ quả: chạy lại P2.5 sẽ ra **6 mẫu** (4 câu VLM `ok` của 03/03 + 2 câu người sửa của 28/02), trong khi P2.6 (dùng lại) đã train trên 4. `06_train/samples.txt` giữ đúng 4 mẫu đã train; `run.yaml` ghi chênh lệch này.
 - [x] Mẫu C thô của bước CoC (`<coc run>/<clip>/samples/`, `coc/sample.py`): P2.5 không đọc, đã thay thế nó. **Bỏ** cả output lẫn code, sửa `docs/training_handoff.md` theo (user, 28/11).
 - [x] Cỡ ô lưới khi chia tập: **tạm 2 km** (user, 28/11; hai clip cách nhau ~6.8 km). Hạn chế đã biết: lưới có biên cứng, hai clip cùng một ngã tư nằm hai bên biên vẫn bị chia vào hai tập; cách thay thế là gom clip theo khoảng cách quỹ đạo (thành phần liên thông, ngưỡng ~1 km). Ghi trong note `Slide báo cáo - Ghi chú trình bày`.
-- [ ] Mẫu dùng cho P1.2: đang dùng mặc định clip 03/03, t0 = 2.0 s (keyframe cut-in, cũng có trong phase 2, nên so được cùng một t0 ở hai phase); đổi bằng tham số `sample` của `p1_2_conversation`. Chờ user xác nhận.

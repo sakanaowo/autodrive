@@ -60,14 +60,14 @@ description: Gán nhãn CoC cho clip VF theo pipeline alpamayo-coc-autolabeler (
 ## Success Criteria
 
 Trên 2 clip:
-- [ ] Danh sách keyframe có mốc bắt đầu cut-in từ `CutInTagger` và các keyframe meta-action hợp lệ, mỗi cái có nguồn.
-- [ ] Mỗi keyframe có YAML với câu CoC không rỗng, đúng khuôn JSON; câu của keyframe cut-in nhắc tới xe cắt vào làn ego (user đọc và đánh giá).
-- [ ] Mỗi keyframe có đủ 3 file kiểm tra, điểm nằm trong [0, 1].
-- [ ] Request gửi đi: ảnh độ phân giải gốc, `detail: "high"`, không có `temperature`/`seed`, `store=False` (kiểm bằng unit test với client giả, test không gọi mạng).
-- [ ] Mẫu C nạp lại được; t0 = keyframe; khoá và shape phần quan sát/hành động giống mẫu B.
-- [ ] Gia tốc/độ cong (64, 2) hợp lý với quỹ đạo: test đi thẳng đều cho gia tốc ≈ 0, độ cong ≈ 0; trên clip 03/03 gia tốc âm ở đoạn ego giảm tốc.
-- [ ] Chi phí thật của từng clip được ghi lại; dự kiến dưới $2 cho cả hai.
-- [ ] `docs/training_handoff.md` có đủ các mục ở goal 7.
+- [x] Danh sách keyframe có mốc bắt đầu cut-in từ `CutInTagger` và các keyframe meta-action hợp lệ, mỗi cái có nguồn.
+- [x] Mỗi keyframe có YAML với câu CoC không rỗng, đúng khuôn JSON; câu của keyframe cut-in nhắc tới xe cắt vào làn ego (user đọc và đánh giá).
+- [x] Mỗi keyframe có đủ 3 file kiểm tra, điểm nằm trong [0, 1].
+- [x] Request gửi đi: ảnh độ phân giải gốc, `detail: "high"`, không có `temperature`/`seed`, `store=False` (kiểm bằng unit test với client giả, test không gọi mạng).
+- [x] Mẫu C nạp lại được; t0 = keyframe; khoá và shape phần quan sát/hành động giống mẫu B.
+- [x] Gia tốc/độ cong (64, 2) hợp lý với quỹ đạo: test đi thẳng đều cho gia tốc ≈ 0, độ cong ≈ 0; trên clip 03/03 gia tốc âm ở đoạn ego giảm tốc.
+- [x] Chi phí thật của từng clip được ghi lại; dự kiến dưới $2 cho cả hai.
+- [x] `docs/training_handoff.md` có đủ các mục ở goal 7.
 
 ## Constraints & Assumptions
 
@@ -95,7 +95,7 @@ Trên 2 clip:
 
 ## Questions & Open Items
 
-- [ ] Mức `reasoning.effort` hợp lý: thử `medium` trên keyframe cut-in trước, xem token suy luận và chất lượng câu rồi mới chạy cả clip.
+- [x] Mức `reasoning.effort` hợp lý: thử `medium` trên keyframe cut-in trước, xem token suy luận và chất lượng câu rồi mới chạy cả clip.
 - [x] Prompt: copy vào tagdrive (user, 2026-11-18), để bên train sửa được.
 - [x] Mẫu C có sẵn 64 × 2 gia tốc/độ cong (user, 2026-11-18).
 - [x] Keyframe cut-in clip 03/03 = 2.0 s (dời về mốc hợp lệ sớm nhất, ghi mốc gốc 0.90 s): user chốt 2026-11-18.

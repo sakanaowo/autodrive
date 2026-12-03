@@ -8,11 +8,11 @@ description: Thứ tự task cho scaffold tagdrive, calibration, CutInTagger tro
 
 ## Milestones
 
-- [ ] M1: Package cài được, `schema` + `data` có test (task 1.1–1.3)
-- [ ] M2: Calibration + LiDAR: chiếu xuống mặt đường có test, kiểm khớp trên clip thật (task 2.1–2.2)
-- [ ] M3: `CutInTagger` trong không gian mét + CLI chạy đúng trên CAM_P_F thật (task 3.1–3.3)
-- [ ] M4: third_party meta-action + adapter có test (task 4.1–4.2)
-- [ ] M5: README, docs implementation, commit trên `dev` (task 5.1–5.2)
+- [x] M1: Package cài được, `schema` + `data` có test (task 1.1–1.3)
+- [x] M2: Calibration + LiDAR: chiếu xuống mặt đường có test, kiểm khớp trên clip thật (task 2.1–2.2)
+- [x] M3: `CutInTagger` trong không gian mét + CLI chạy đúng trên CAM_P_F thật (task 3.1–3.3)
+- [x] M4: third_party meta-action + adapter có test (task 4.1–4.2)
+- [x] M5: README, docs implementation, commit trên `dev` (task 5.1–5.2)
 
 ## Task Breakdown
 
@@ -55,8 +55,8 @@ Mỗi task làm theo TDD (viết test trước khi có test được), commit nh
 
 ### Phase 5: Integration & Polish
 
-- [ ] **5.1 README + doc implementation.** Cách cài env, chạy hai CLI, kết quả E2E thật, `ground_z`, khác biệt so với spike pixel. Phụ thuộc: 3.3, 4.2.
-- [ ] **5.2 Kiểm tra cuối.** `pytest -q`, `ai-devkit lint --feature tagdrive-scaffold`, `git status` sạch (không lọt data/media). Hỏi user trước khi push `dev`. Phụ thuộc: tất cả.
+- [x] **5.1 README + doc implementation.** Cách cài env, chạy hai CLI, kết quả E2E thật, `ground_z`, khác biệt so với spike pixel. Phụ thuộc: 3.3, 4.2.
+- [x] **5.2 Kiểm tra cuối.** `pytest -q`, `ai-devkit lint --feature tagdrive-scaffold`, `git status` sạch (không lọt data/media). Hỏi user trước khi push `dev`. Phụ thuộc: tất cả.
 
 ## Dependencies
 

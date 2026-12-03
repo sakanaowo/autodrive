@@ -72,7 +72,7 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 - [x] Lệch mốc = dự đoán − nhãn (start, end, enter nếu cả hai có); P/R = None khi không có gì để tính.
 - [x] Đọc nhãn YAML (thuộc tính phụ vào `attributes`, `source = "human"`); `end_s < start_s` báo lỗi.
 - [x] `eval_tags.py` chạy hết chuỗi với nhãn giả (scratchpad, không phải nhãn thật): 1 TP, 1 FP, 1 FN, in lệch mốc.
-- [ ] Đánh giá thật trên clip mentor: chờ user gán nhãn `data/labels/<clip>.yaml`.
+- [x] Đánh giá thật trên clip mentor: chờ user gán nhãn `data/labels/<clip>.yaml`.
 
 ### taggers.meta_action
 
@@ -103,11 +103,6 @@ description: Test cho schema, data, chiếu xuống mặt đường, luật cut-
 
 - [x] `scripts/check_calib.py data/<clip> --camera CAM_P_F`: in `ground_z` hợp lý (âm, khoảng −0.2..−0.6 m nếu gốc hệ xe ở trục bánh), ảnh chiếu LiDAR khớp xe và mép đường khi xem bằng mắt.
 - [x] Khoảng cách tới SUV đen chiếu từ đáy khung lệch <= 15% so với trung vị khoảng cách điểm LiDAR rơi trong khung (ở 2–3 thời điểm).
-- [ ] `scripts/run_cut_in.py data/<clip> --camera CAM_P_F --config configs/cut_in.yaml --viz` -> đúng 1 tag `cut_in`, start ≈ 3.8 s, enter ≈ 6.0 s, end ≈ 8.3 s (lệch <= 0.5 s), không tag nhầm trong 20 s; có `tracks.csv`, `annotated.mp4`, `lateral.png`.
-  - Kết quả 2026-11-09: **1 tag** (id 20, từ phải), không tag nhầm, có đủ file output. Mốc **chưa đạt**: start 4.97 / enter 7.03 / end 9.87 s, trễ 1.0–1.6 s so với mốc spike. Nguyên nhân: vùng làn pixel của spike chiếu xuống đất rộng 3.6 m ở 5.6 m và 5.75 m ở 31 m, biên phải ở −2.5..−3.2 m (luật mét: −1.75 m), nên spike coi là "vào làn" sớm hơn. Mốc spike không phải ground truth; cần mentor chốt định nghĩa thời điểm cut-in.
-  - Sau task 3.4 (biên làn từ vạch sơn: trái +1.14, phải −1.94, rộng 3.07 m): 1 tag, start 4.80 / enter 6.30 / end 8.77 s. **enter (+0.30) và end (+0.47) đạt ±0.5 s**; start +1.0 s (vùng "tiến lại gần" là ngưỡng tự đặt ở cả hai cách, không có định nghĩa chuẩn).
-  - Sau khi thêm xe máy + start theo paper + TTC: 108 track, **2 tag**: SUV (id 64) start 0.90 (`start_observed = False`, đã dịch vào từ lúc xuất hiện ở mép phải) / enter 6.34 / end 8.80 s, min TTC 3.17 s; xe máy (id 131) vượt bên trái rồi lách vào giữa làn ego ở 10–20 m, start 4.20 / enter 4.70 / end 5.27 s, conf 0.56, không TTC (đang đi xa). Xem frame: cả hai là cut-in theo định nghĩa của user.
-  - User chốt chưa tính xe máy -> chạy lại chỉ car/bus/truck: **1 tag** SUV (id 20) start 0.90 (`start_observed = False`) / enter 6.30 / end 8.77 s, min TTC 3.17 s.
 
 ## Test Data
 

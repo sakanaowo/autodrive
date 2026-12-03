@@ -58,7 +58,7 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- `GET /api/pipeline` trả `pipeline_graph()`.
 - Không có tên hiển thị ở backend: chữ nằm trong từ điển frontend (Task 6).
 
-- [ ] **Step 1: Viết test** `test_nodes_and_lanes`, `test_edges`, `test_no_training`:
+- [x] **Step 1: Viết test** `test_nodes_and_lanes`, `test_edges`, `test_no_training`:
 	- `[n["id"] for n in g["nodes"]] == list(DATA_NODES)`.
 	- Lane của từng node: `raw`, T1–T4 thuộc `preprocess`; P1.1, P1.2, E1 thuộc `phase1`; P2.1–P2.5, E2 thuộc `phase2`.
 	- `{(e["source"], e["target"]) for e in g["edges"]}` đúng bằng tập sau:
@@ -67,13 +67,13 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- `cost`: P2.2, P2.3 là `"api"`; T3e, P2.4 là `"human"`.
 	- T4 có `modes == ["full"]`.
 	- `GET /api/pipeline` trả 200, với `len(nodes) == 15`.
-- [ ] **Step 2: Chạy test, thấy fail** vì chưa có module.
-- [ ] **Step 3: Cài đặt.**
+- [x] **Step 2: Chạy test, thấy fail** vì chưa có module.
+- [x] **Step 3: Cài đặt.**
 	- Edge giữa các bước lấy từ `Step.needs` trong `steps.py`, lọc bỏ id thuộc `TRAINING`.
 	- Thêm cố định `raw→T1`, `raw→T3`, `P1.1→E1`, `P2.5→E2` (T3 đọc thẳng clip thô).
 	- Nếu tập edge suy ra khác tập trong test thì sửa `needs` trong `steps.py` cho đúng với code đọc thật của bước, không sửa test.
-- [ ] **Step 4: Chạy test, thấy pass.** Chạy toàn bộ suite.
-- [ ] **Step 5: Commit** `feat: data pipeline graph API`.
+- [x] **Step 4: Chạy test, thấy pass.** Chạy toàn bộ suite.
+- [x] **Step 5: Commit** `feat: data pipeline graph API`.
 
 ## Task 2: Bỏ mẫu có token ngoài biên (P1.1, P2.5)
 
@@ -84,14 +84,14 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- P2.5 giữ các lý do sẵn có của nó trong cùng danh sách.
 	- Mẫu bị bỏ không có trong `samples.jsonl`, `arrays/` hay `dataset.json`.
 
-- [ ] **Step 1: Viết test** `test_phase1_drops_saturated_sample` và `test_phase2_drops_saturated_sample`.
+- [x] **Step 1: Viết test** `test_phase1_drops_saturated_sample` và `test_phase2_drops_saturated_sample`.
 	- Monkeypatch `TrajTokenizer.saturated` cho trả `1` đúng ở một t0 đã chọn.
 	- Assert: t0 đó không có trong `read_samples(...)[1]`; `checks.json["skipped"]` có `{"clip_id": ..., "t0_us": t0, "reason": "saturated_tokens"}`; `checks.json["num_samples"]` giảm 1.
 	- Test thêm: khi không có token ngoài biên thì danh sách mẫu giống hệt trước khi sửa.
-- [ ] **Step 2: Chạy test, thấy fail.**
-- [ ] **Step 3: Cài đặt:** quyết định bỏ mẫu nằm ở chỗ `build_record` đã tính `saturated_tokens`. Bỏ mẫu trước khi ghi mảng và bản ghi.
-- [ ] **Step 4: Chạy test và toàn bộ suite, thấy pass.** Test cũ dựa trên `saturated_tokens == 0` vẫn phải qua.
-- [ ] **Step 5: Commit** `feat: drop samples with saturated trajectory tokens`.
+- [x] **Step 2: Chạy test, thấy fail.**
+- [x] **Step 3: Cài đặt:** quyết định bỏ mẫu nằm ở chỗ `build_record` đã tính `saturated_tokens`. Bỏ mẫu trước khi ghi mảng và bản ghi.
+- [x] **Step 4: Chạy test và toàn bộ suite, thấy pass.** Test cũ dựa trên `saturated_tokens == 0` vẫn phải qua.
+- [x] **Step 5: Commit** `feat: drop samples with saturated trajectory tokens`.
 
 ## Task 3: Báo cáo bước, phần tiền xử lý (raw, T1–T4)
 
@@ -125,7 +125,7 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 			- metric: `<split>.clips`, `<split>.samples` cho train, val, test;
 			- check: `no_empty_split`, với `op ">="`, `threshold 1`, `value` là số clip nhỏ nhất của một tập.
 
-- [ ] **Step 1: Viết test** cho từng node, dùng run giả dựng trong `tmp_path` (mở rộng `tests/server_fixtures.py` nếu cần). Mỗi check có hai trường hợp:
+- [x] **Step 1: Viết test** cho từng node, dùng run giả dựng trong `tmp_path` (mở rộng `tests/server_fixtures.py` nếu cần). Mỗi check có hai trường hợp:
 	- `test_t1_checks_pass_and_fail`:
 		- `quality.json` không có đoạn nào thì cả 3 check `passed`.
 		- Thêm một đoạn `{"kind": "speed_mismatch", ...}` thì `speed_mismatch.passed is False`, `value == 1`, còn hai check kia vẫn `passed`.
@@ -135,10 +135,10 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- `test_t3_metrics`, `test_t3e_metrics` (có và không có `unlabeled`).
 	- `test_t4_no_empty_split`: tập val rỗng thì không passed.
 	- `test_missing_output_is_unavailable`: bước chưa có thư mục output thì `available is False`.
-- [ ] **Step 2: Chạy test, thấy fail.**
-- [ ] **Step 3: Cài đặt** mỗi node bằng một hàm riêng `_report_<id>`, đăng ký trong một dict. File nào thiếu thì coi là không có output, không raise.
-- [ ] **Step 4: Chạy test, thấy pass.**
-- [ ] **Step 5: Commit** `feat: step reports for preprocessing`.
+- [x] **Step 2: Chạy test, thấy fail.**
+- [x] **Step 3: Cài đặt** mỗi node bằng một hàm riêng `_report_<id>`, đăng ký trong một dict. File nào thiếu thì coi là không có output, không raise.
+- [x] **Step 4: Chạy test, thấy pass.**
+- [x] **Step 5: Commit** `feat: step reports for preprocessing`.
 
 ## Task 4: Báo cáo bước, phase 1 và phase 2 (P1.1, P1.2, E1, P2.1–P2.5, E2)
 
@@ -171,7 +171,7 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- P2.5:
 			- metric: `samples`, `skipped.<reason>`, `source.<source>`, `decode_err_median_m`, `decode_err_max_m`.
 
-- [ ] **Step 1: Viết test:**
+- [x] **Step 1: Viết test:**
 	- `test_p1_2_loss_tokens_check`: 130 thì passed; 129 thì không passed.
 	- `test_p1_2_legacy_tokens_txt`: không có `summary.json` thì đọc từ header, cho `total_tokens == 6192`, `loss_tokens == 130`.
 	- `test_p1_1_and_p2_5_skipped_reasons`.
@@ -179,10 +179,10 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- `test_p2_2_cost_sum`: hai dòng `cost_usd` 0.06 và 0.04 thì tổng 0.10.
 	- `test_p2_4_counts`.
 	- `test_export_unavailable_then_available`.
-- [ ] **Step 2: Chạy test, thấy fail.**
-- [ ] **Step 3: Cài đặt.**
-- [ ] **Step 4: Chạy test và toàn bộ suite, thấy pass.**
-- [ ] **Step 5: Commit** `feat: step reports for phase 1 and phase 2`.
+- [x] **Step 2: Chạy test, thấy fail.**
+- [x] **Step 3: Cài đặt.**
+- [x] **Step 4: Chạy test và toàn bộ suite, thấy pass.**
+- [x] **Step 5: Commit** `feat: step reports for phase 1 and phase 2`.
 
 ## Task 5: Trạng thái node và API báo cáo run
 
@@ -204,16 +204,16 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- `raw` là `run` khi run có ít nhất một clip. E1, E2 là `run` khi đã có ít nhất một lần xuất, ngược lại là `not_run`.
 	- `GET /api/runs/{run_id}/report` trả `{"run_id", "mode", "clips", "nodes": {<id>: {"status", "failed_checks": int, **step_report}}}`.
 
-- [ ] **Step 1: Viết test:**
+- [x] **Step 1: Viết test:**
 	- `test_status_priority`: viết job `failed` cho T1 trong khi `run.yaml` ghi `run`, thì kết quả là `failed`.
 	- `test_smoke_t4_na`.
 	- `test_waiting_human_p2_4`.
 	- `test_report_route`: 200, có đủ 15 node, `failed_checks` đúng.
 	- `test_report_unknown_run_404`.
-- [ ] **Step 2: Chạy test, thấy fail.**
-- [ ] **Step 3: Cài đặt.** Đọc job bằng hàm đọc trạng thái sẵn có trong `jobs.py`. Nếu chỉ có hàm private thì thêm một hàm công khai `list_jobs(run_dir) -> list[dict]` trong `jobs.py`, không viết đọc file trùng lặp.
-- [ ] **Step 4: Chạy test và toàn bộ suite, thấy pass.**
-- [ ] **Step 5: Commit** `feat: node status and run report API`.
+- [x] **Step 2: Chạy test, thấy fail.**
+- [x] **Step 3: Cài đặt.** Đọc job bằng hàm đọc trạng thái sẵn có trong `jobs.py`. Nếu chỉ có hàm private thì thêm một hàm công khai `list_jobs(run_dir) -> list[dict]` trong `jobs.py`, không viết đọc file trùng lặp.
+- [x] **Step 4: Chạy test và toàn bộ suite, thấy pass.**
+- [x] **Step 5: Commit** `feat: node status and run report API`.
 
 ## Task 6: Nền frontend: từ điển, popup thuật ngữ, thanh trên cùng, routing
 
@@ -245,12 +245,12 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- query `node`, `tab` (`overview|data|technical`), `clip`, `t`.
 	- `TopBar` gồm: tên app, ô chọn run (có mục "Định nghĩa pipeline"), nút "Run mới" (mở dialog ở Task 10), nút chuyển VI/EN.
 
-- [ ] **Step 1:** Thêm dependency, `npm --prefix web install`. Kiểm `package-lock.json` có đúng `@xyflow/react@12.12.1`.
-- [ ] **Step 2:** Cài đặt các phần trên. Gỡ `Sidebar.tsx`, `StepPage.tsx` khỏi `App` (xoá file ở Task 9 khi không còn chỗ nào dùng).
-- [ ] **Step 3: Kiểm tra:**
+- [x] **Step 1:** Thêm dependency, `npm --prefix web install`. Kiểm `package-lock.json` có đúng `@xyflow/react@12.12.1`.
+- [x] **Step 2:** Cài đặt các phần trên. Gỡ `Sidebar.tsx`, `StepPage.tsx` khỏi `App` (xoá file ở Task 9 khi không còn chỗ nào dùng).
+- [x] **Step 3: Kiểm tra:**
 	- `npm --prefix web run build` qua (`tsc --noEmit` không lỗi).
 	- Kiểm tay trên server scratch (port 8765): đổi VI/EN thì giữ nguyên route hash (node, tab, clip, t); popup `t0` hiện khi rê chuột và khi focus bằng Tab.
-- [ ] **Step 4: Commit** `feat(web): i18n, glossary popups, top bar and routing` (gồm bản build).
+- [x] **Step 4: Commit** `feat(web): i18n, glossary popups, top bar and routing` (gồm bản build).
 
 ## Task 7: Canvas React Flow
 
@@ -271,8 +271,8 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- Ở chế độ run, nền hoặc viền thẻ theo `status`, cộng huy hiệu `failed_checks` khi lớn hơn 0.
 	- Chú giải ở dưới canvas: biểu tượng, viền đứt, và các màu trạng thái (màu chỉ hiện ở chế độ run).
 
-- [ ] **Step 1:** Cài đặt.
-- [ ] **Step 2: Kiểm tra:**
+- [x] **Step 1:** Cài đặt.
+- [x] **Step 2: Kiểm tra:**
 	- Build qua.
 	- Kiểm tay trên run chép:
 		- 15 node và 23 mũi tên;
@@ -280,7 +280,7 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- ở chế độ run, T4 hiện "Không áp dụng" (mode smoke), P2.4 có màu đúng với số câu đã duyệt;
 		- đổi VI/EN thì đổi toàn bộ chữ trên canvas.
 	- Chụp màn hình đưa vào báo cáo task.
-- [ ] **Step 3: Commit** `feat(web): pipeline canvas`.
+- [x] **Step 3: Commit** `feat(web): pipeline canvas`.
 
 ## Task 8: Panel node: định nghĩa, Tổng quan, Kỹ thuật
 
@@ -308,15 +308,15 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- Tham số: các file config liên quan.
 		- Log: job gần nhất của bước.
 
-- [ ] **Step 1:** Cài đặt.
-- [ ] **Step 2: Kiểm tra:**
+- [x] **Step 1:** Cài đặt.
+- [x] **Step 2: Kiểm tra:**
 	- Build qua.
 	- Kiểm tay:
 		- T1 hiện 4 thẻ số và 3 dòng kiểm tra;
 		- P1.2 hiện kiểm tra `loss_tokens` Đạt;
 		- bước chưa chạy hiện "Chưa có kết quả";
 		- tab Kỹ thuật của T1 clip 03/03 gập lại và ghi số file.
-- [ ] **Step 3: Commit** `feat(web): node panel overview and technical tabs`.
+- [x] **Step 3: Commit** `feat(web): node panel overview and technical tabs`.
 
 ## Task 9: Tab Dữ liệu: đặt lại các màn v1
 
@@ -328,8 +328,8 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 	- Ô chọn clip dùng `clip_label`. Node không theo clip (P1.2, P2.2–P2.5, E1, E2) thì không có ô này.
 	- Mỗi hình hoặc video chính có đúng một dòng chú giải màu.
 
-- [ ] **Step 1:** Cài đặt. Chữ cứng tiếng Việt trong các view chuyển hết sang từ điển (grep `web/src/views` cho chữ có dấu tiếng Việt nằm ngoài từ điển: kết quả phải rỗng).
-- [ ] **Step 2: Kiểm tra:**
+- [x] **Step 1:** Cài đặt. Chữ cứng tiếng Việt trong các view chuyển hết sang từ điển (grep `web/src/views` cho chữ có dấu tiếng Việt nằm ngoài từ điển: kết quả phải rỗng).
+- [x] **Step 2: Kiểm tra:**
 	- Build qua.
 	- Kiểm tay trên run chép:
 		- T3 phát video và timeline đồng bộ;
@@ -338,7 +338,7 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- P1.1 hiện mẫu;
 		- console không có lỗi.
 	- Chụp màn hình T3 và P2.4.
-- [ ] **Step 3: Commit** `feat(web): data tab reuses v1 views`.
+- [x] **Step 3: Commit** `feat(web): data tab reuses v1 views`.
 
 ## Task 10: Hành động: Run mới, chạy bước, ước tính và gọi API, xuất
 
@@ -359,28 +359,28 @@ description: Plan làm lại giao diện web tagdrive theo kiểu Kubeflow (canv
 		- `raw`: mở `RunDialog`.
 	- Trong lúc job chạy, node chuyển `running` (làm mới `report` mỗi 2 s khi có job); xong thì làm mới report và dữ liệu đang mở.
 
-- [ ] **Step 1:** Nếu thêm `GET /api/clips`: viết test trước (`test_list_raw_clips`, liệt kê đúng các thư mục trong `data/raw`, không đi theo đường dẫn ngoài `data_root`), xem fail, rồi cài đặt.
-- [ ] **Step 2:** Cài đặt frontend.
-- [ ] **Step 3: Kiểm tra end-to-end trên data root scratch:**
+- [x] **Step 1:** Nếu thêm `GET /api/clips`: viết test trước (`test_list_raw_clips`, liệt kê đúng các thư mục trong `data/raw`, không đi theo đường dẫn ngoài `data_root`), xem fail, rồi cài đặt.
+- [x] **Step 2:** Cài đặt frontend.
+- [x] **Step 3: Kiểm tra end-to-end trên data root scratch:**
 	- thêm clip 03/03 dưới tên khác qua dialog;
 	- tạo run smoke;
 	- chạy T1 → P2.1, P1.1, P1.2 từ panel; canvas đổi màu theo tiến trình;
 	- ước tính P2.2 hiện bảng chi phí (**không bấm Gọi API**);
 	- xuất E1 thành công;
 	- toàn bộ suite qua.
-- [ ] **Step 4: Commit** `feat(web): run dialog and node actions`.
+- [x] **Step 4: Commit** `feat(web): run dialog and node actions`.
 
 ## Task 11: README, tiêu chí, kiểm tra cuối
 
 **Files:** Modify `README.md`, `docs/ai/requirements/2026-12-02-feature-web-ui-v2.md` (đánh dấu tiêu chí).
 
-- [ ] **Step 1:** README:
+- [x] **Step 1:** README:
 	- thay phần hướng dẫn dùng web bằng giao diện mới: canvas định nghĩa, chế độ run, panel ba tab, Run mới, VI/EN;
 	- giữ nguyên phần bàn giao của v1.
-- [ ] **Step 2:** Cài thử trong conda env mới chỉ có Python 3.12 (`pip install -e ".[web]"`, không Node):
+- [x] **Step 2:** Cài thử trong conda env mới chỉ có Python 3.12 (`pip install -e ".[web]"`, không Node):
 	- `serve_web.py` mở được `/`, `/api/pipeline`, `/api/runs/<id>/report`;
 	- dừng server, xoá env;
 	- chạy từng lệnh một, không dùng vòng lặp cài.
-- [ ] **Step 3:** Toàn bộ test qua.
-- [ ] **Step 4:** Đi lại từng tiêu chí trong requirements. Đánh `[x]` kèm bằng chứng (tên test, commit, hoặc ảnh chụp), còn lại để `[ ]` kèm ghi chú.
-- [ ] **Step 5: Commit** `docs: web v2 usage and handoff`.
+- [x] **Step 3:** Toàn bộ test qua.
+- [x] **Step 4:** Đi lại từng tiêu chí trong requirements. Đánh `[x]` kèm bằng chứng (tên test, commit, hoặc ảnh chụp), còn lại để `[ ]` kèm ghi chú.
+- [x] **Step 5: Commit** `docs: web v2 usage and handoff`.

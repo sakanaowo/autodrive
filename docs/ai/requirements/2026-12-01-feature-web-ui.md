@@ -9,6 +9,9 @@ description: Web app local cho mentor đi hết khâu data của pipeline: đưa
 > [!info] Trạng thái
 > User duyệt 2026-12-01. Nhánh `feature-web-ui`, tách từ `feature-refactor` (`c51b507`). Mục ghi "(đề xuất của Claude)" là chỗ Claude tự quyết, user chưa xác nhận.
 
+> [!warning] Đã thay bằng web v2
+> Giao diện của tài liệu này (danh sách bước, chọn mode khi tạo run, T4, xuất "N mẫu rải đều / tick tay", `pack/`) đã được thay. Xem `2026-12-02-feature-web-ui-v2.md`, gồm cả khối "Đã đổi sau khi triển khai" ở đầu file đó. Backend của v1 (API đọc run, chạy bước, duyệt CoC, nhãn cut-in) vẫn dùng.
+
 ## Problem Statement
 
 - Mentor yêu cầu, theo đúng lời trong ghi chép họp:
@@ -198,6 +201,3 @@ User yêu cầu ghi lại (2026-12-01):
 
 - [x] Duyệt toàn bộ phần "Thiết kế" (user, 2026-12-01).
 - [x] Gán nhãn cut-in của người trên web: **làm**, bản form cạnh video, cuối thứ tự ưu tiên (user, 2026-12-01).
-- [ ] Đưa clip vào bằng symlink: chạy trên Linux / macOS; nếu máy mentor là Windows cần cách khác.
-- [ ] Mẫu phase 0: ngoài phạm vi; ô "đưa cho mentor 3 mẫu" chỉ đóng được phần phase 1, 2.
-- [ ] Remote đã đổi tên thành `sakanaowo/autodrive` (GitHub báo khi push 2026-12-01): sửa URL remote khi nào tiện.

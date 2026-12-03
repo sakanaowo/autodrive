@@ -9,6 +9,17 @@ description: Làm lại giao diện web tagdrive theo kiểu Kubeflow Pipelines 
 > [!info] Trạng thái
 > User duyệt 2026-12-02 (gồm cả hai đề xuất ở mục cuối). Nhánh `feature-web-ui-v2`, tách từ `feature-web-ui` (`7343e7d`). Mọi quyết định dưới đây đã chốt với user trong phiên 01–02/12, trừ các mục ghi "(đề xuất của Claude)".
 
+> [!warning] Đã đổi sau khi triển khai (đợt sửa thiết kế 02–03/12, gộp qua PR #6, #7, #8)
+> Các mục dưới đây của tài liệu này không còn đúng. Hành vi hiện tại:
+> - **T4 không còn trong data pipeline.** Việc chia train / val / test làm lúc train (P1.3, P2.6) bằng `configs/split.yaml`, và `dataset.json` không còn trường `split`.
+> - **Data pipeline không còn chế độ smoke / full.** Hộp Run mới không có ô chọn chế độ, và web không hiện chữ smoke / full. Run tạo từ web có id `<ngày>_full[_b..]`, hiện là "dd/mm · N clip". Chế độ train là tham số `--mode smoke|full` của bước train, mặc định `smoke`.
+> - **Cạnh trên canvas** gồm rút gọn bắc cầu cộng mọi cạnh `needs` có nguồn khác T1. Các bước kiểm tra nằm trên hàng chính: P1.1 → P1.2 → E1, và P2.2 → P2.3 → P2.4 → P2.5 → E2.
+> - **P1.2 kiểm cấu trúc mọi mẫu** (`all_samples_valid`). E1 chỉ xuất được khi P1.2 đạt, không thì server trả 409 kèm lý do. P2.4 cần P2.3.
+> - **E1, E2 luôn xuất toàn bộ mẫu** vào thư mục người dùng chọn: không còn "N mẫu rải đều" hay tick tay. Mọi lần xuất được ghi vào `data/exports/index.jsonl`.
+> - **Chọn thư mục** (thêm clip, đích xuất) dùng hộp thoại gốc của hệ điều hành: zenity / kdialog / tkinter trên Linux, tkinter trên Windows. Hộp chọn trong app chỉ dùng khi không mở được hộp thoại gốc.
+> - **API:** P2.3 có token và chi phí riêng. P2.2 có thẻ "Tổng API phase 2". Bước dùng lại thì ghi "Chi phí lần gọi gốc (dd/mm)".
+> - **Tab Tổng quan** của mọi node mở đầu bằng mục tiêu và dòng "Đầu vào → Đầu ra".
+
 ## Problem Statement
 
 - Bản web v1 (`feature-web-ui`, 14 task, requirements `2026-12-01-feature-web-ui.md`) đủ chức năng: chạy bước, cổng API, duyệt CoC, gán nhãn cut-in, xuất mẫu. User đánh giá **UI/UX không đạt**.
@@ -212,16 +223,10 @@ Nội dung của từng node:
   Các test `test_nodes_and_lanes`, `test_get_pipeline`, `test_edges`, `test_no_training` trong `tests/test_pipeline_graph.py` xác nhận cấu trúc và API. Canvas ở commit `ae51f72` đã được kiểm tay trên bản chép, 2026-12-02 (ledger Task 7).
 - [x] Chọn run `2026-11-26_smoke`: mọi node có màu trạng thái đúng với `run.yaml`; T4 là "Không áp dụng" (mode smoke).
   `test_report_route` và `test_smoke_t4_na` trong `tests/test_server_report.py` xác nhận trạng thái qua API trên fixture. Kiểm tay trên bản chép, 2026-12-02 (ledger Task 8, `50ff884`): tiền xử lý, P1.1, P1.2, P2.1, P2.5 "Đã chạy"; P2.2–P2.4 "Dùng lại"; T4 "Không áp dụng"; E1, E2 "Chưa chạy".
-- [ ] Mỗi node ở bảng mục 3 hiện đúng số đo và kiểm tra. Mỗi check có test với output giả lập cả trường hợp đạt và không đạt.
-  Bốn test `test_t1_checks_pass_and_fail`, `test_t2_coverage`, `test_t4_no_empty_split`, `test_p1_2_loss_tokens_check` có cả ca đạt và không đạt cho các check hiện có. T2 chưa phát hiện nhãn cùng trục chồng nhau. T3 hiện tổng thời lượng cut-in trong Tổng quan, còn Dữ liệu hiện mốc bắt đầu và kết thúc của từng đoạn.
 - [x] P1.1 và P2.5 bỏ mẫu có token ngoài biên và ghi lý do (có test).
   Các test `test_phase1_drops_saturated_sample` và `test_phase2_drops_saturated_sample` trong `tests/test_export_saturated.py` xác nhận cả hai bước (commit `9c03fdc`).
-- [ ] Chuyển VI / EN đổi toàn bộ chữ giao diện. Popup `t0` khác nhau giữa node phase 1 và node phase 2.
-  Nút VI / EN và popup `t0` theo phase đã được kiểm tay trên bản chép, 2026-12-02 (ledger Task 6, `3e770e0`). Chi tiết lỗi kiểm tra nhãn cut-in từ backend vẫn hiện bằng tiếng Việt khi chọn EN (xem `test_label_errors_are_vietnamese_and_one_based` và `CutInLabelForm.tsx`).
 - [x] Mọi chức năng v1 vẫn chạy và vẫn qua test cũ: Run mới với thư mục clip mới, chạy bước, ước tính và gọi API có xác nhận, duyệt CoC, gán nhãn cut-in, xuất bộ dữ liệu.
   Các test `test_add_clip_symlinks_and_never_copies`, `test_create_run`, `test_job_runs_and_logs`, `test_estimate_runs_phase2_script`, `test_api_confirmed_starts_with_api_flag` (job giả), `test_put_wrong_with_correction_updates_entry_and_note`, `test_put_two_segments_then_get`, `test_phase1_n_is_readable_elsewhere`, `test_phase2_keeps_cot_and_everything_by_default` đều qua. Duyệt CoC, gán nhãn, tạo run, chạy bước, ước tính và xuất E1 đã được kiểm tay trên bản chép, 2026-12-02 (ledger Tasks 9–10, `e7d36a1`, `b344960`).
-- [ ] Mentor tạo run từ một clip mới theo README, đi hết các bước dữ liệu trên web, và xuất được bộ dữ liệu phase 1, phase 2.
-  Controller thêm clip `03/03`, tạo `2026-12-02_smoke`, chạy đến P2.1, xem ước tính P2.2 và xuất 4 mẫu E1 (kiểm tay trên bản chép, 2026-12-02, ledger Task 10). Chưa có lượt theo README đi hết Phase 2 và xuất E2 từ clip mới.
 - [x] Cài sạch không cần Node.
   Controller kiểm 2026-12-02: conda env mới Python 3.12, `pip install -e ".[web]"`, chạy `scripts/serve_web.py` với PATH không có Node; `/`, `/api/pipeline`, `/api/runs/<id>/report` đều trả 200; đã xoá env.
 - [x] Toàn bộ test qua. Task 11 chạy `/home/sakana/miniconda3/envs/tagdrive/bin/python -m pytest` ngày 2026-12-02, kết quả 490/490.

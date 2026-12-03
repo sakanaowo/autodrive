@@ -74,11 +74,11 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 **Interfaces:**
 - Produces: `default_sample(run: Run, records: list[dict]) -> tuple[str, float]`; `p1_2_conversation(run, overwrite=False, sample: tuple[str, float] | None = None, ...)`; CLI `--sample CLIP_ID:T0_S`.
 
-- [ ] Test `test_default_sample_prefers_show_sample_then_keyframe_then_middle`: run có clip `SHOW_SAMPLE[0]` → trả `SHOW_SAMPLE`; run khác có P2.1 với keyframe ok đầu tiên 2.5 s → `(clip, 2.5)`; không có P2.1 → t0 của mẫu ở giữa danh sách của clip đầu tiên.
-- [ ] Chạy, thấy FAIL.
-- [ ] Viết `default_sample` (clip lấy theo `run.clips[0]` trừ khi có clip khớp tiền tố `SHOW_SAMPLE[0]`); `p1_2_conversation` dùng nó khi `sample is None`; `scripts/phase1.py` thêm `--sample` (tách `clip:t0` ở dấu `:` cuối).
-- [ ] Chạy `pytest tests/test_pipeline_phase1.py -q`: PASS.
-- [ ] Commit `feat(pipeline): P1.2 sample chosen per run`.
+- [x] Test `test_default_sample_prefers_show_sample_then_keyframe_then_middle`: run có clip `SHOW_SAMPLE[0]` → trả `SHOW_SAMPLE`; run khác có P2.1 với keyframe ok đầu tiên 2.5 s → `(clip, 2.5)`; không có P2.1 → t0 của mẫu ở giữa danh sách của clip đầu tiên.
+- [x] Chạy, thấy FAIL.
+- [x] Viết `default_sample` (clip lấy theo `run.clips[0]` trừ khi có clip khớp tiền tố `SHOW_SAMPLE[0]`); `p1_2_conversation` dùng nó khi `sample is None`; `scripts/phase1.py` thêm `--sample` (tách `clip:t0` ở dấu `:` cuối).
+- [x] Chạy `pytest tests/test_pipeline_phase1.py -q`: PASS.
+- [x] Commit `feat(pipeline): P1.2 sample chosen per run`.
 
 ### Task 2: ước tính P2.2 ra JSON
 
@@ -87,9 +87,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 **Interfaces:**
 - Produces: `p2_2_coc_vlm(..., estimate_json: Path | None = None)`; CLI `--estimate-json PATH` (ngụ ý `--estimate`). File: `{"run_id", "keyframes_hash", "rows": [{"clip_id", "t_us", "images", "input_tokens", "output_tokens", "cost_usd"}], "total_usd"}`; `keyframes_hash(run: Run) -> str` (sha256 của các `01_keyframes/<clip>/keyframes.json` theo thứ tự clip).
 
-- [ ] Test `test_estimate_json_lists_every_ok_keyframe`: fixture có 1 keyframe ok → 1 dòng, `total_usd == sum(cost_usd)`, `keyframes_hash == keyframes_hash(run)`; thư mục P2.2 không được tạo.
-- [ ] FAIL → viết (dòng lấy nguyên từ `estimate_clip`, thêm `clip_id`) → PASS.
-- [ ] Commit `feat(pipeline): P2.2 estimate as JSON`.
+- [x] Test `test_estimate_json_lists_every_ok_keyframe`: fixture có 1 keyframe ok → 1 dòng, `total_usd == sum(cost_usd)`, `keyframes_hash == keyframes_hash(run)`; thư mục P2.2 không được tạo.
+- [x] FAIL → viết (dòng lấy nguyên từ `estimate_clip`, thêm `clip_id`) → PASS.
+- [x] Commit `feat(pipeline): P2.2 estimate as JSON`.
 
 ### Task 3: T3e không tính clip chưa gán nhãn
 
@@ -98,9 +98,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 **Interfaces:**
 - Produces: `LABEL_TEMPLATE` thêm dòng `labeled: false` sau `clip_id`; `is_labeled(path) -> bool` (thiếu khoá `labeled` = đã gán, để file cũ vẫn đúng); `results.json` có `"unlabeled": [clip_id, ...]`, mục của clip chưa gán là `{"labeled": false, "preds": n}`.
 
-- [ ] Test `test_t3e_leaves_unlabeled_clips_out`: run 1 clip, T3 có 1 tag, T3e không có nhãn → `results["total"]` có TP 0, FP 0, FN 0; `results["unlabeled"] == [clip]`. Test thứ hai: file nhãn cũ không có khoá `labeled` vẫn được tính.
-- [ ] FAIL → viết → PASS (`pytest tests/test_pipeline_preprocess.py tests/test_evaluate*.py -q`).
-- [ ] Commit `fix(pipeline): T3e skips clips not labeled yet`.
+- [x] Test `test_t3e_leaves_unlabeled_clips_out`: run 1 clip, T3 có 1 tag, T3e không có nhãn → `results["total"]` có TP 0, FP 0, FN 0; `results["unlabeled"] == [clip]`. Test thứ hai: file nhãn cũ không có khoá `labeled` vẫn được tính.
+- [x] FAIL → viết → PASS (`pytest tests/test_pipeline_preprocess.py tests/test_evaluate*.py -q`).
+- [x] Commit `fix(pipeline): T3e skips clips not labeled yet`.
 
 ### Task 4: ghi hai file của người
 
@@ -114,15 +114,15 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `save_human_labels(path: Path, clip_id: str, labels: list[dict]) -> None` (ghi phần chú thích của `LABEL_TEMPLATE`, `labeled: true`, rồi `labels`; kiểm như `load_labels`: đủ khoá, `end_s >= start_s`, `start_s <= enter_s <= end_s` nếu có `enter_s`)
 	- `refresh_review_note(run: Run) -> str` (cập nhật `note` của P2.4 trong `run.yaml`, chữ như `p2_4_human_review`: "x/y câu đã duyệt (ok n, wrong n)")
 
-- [ ] Tests:
+- [x] Tests:
 	- `test_write_atomic_leaves_no_partial_file` (lỗi giữa chừng do `os.replace` bị patch ném lỗi → file cũ còn nguyên, không còn file tạm)
 	- `test_save_review_entry_changes_only_that_entry`: review 2 mục; lưu mục 2 → mục 1 giữ nguyên `verdict`, `note`, `corrected_coc`; file bắt đầu bằng `HEADER`; `review_for` đọc lại đúng
 	- `test_save_review_entry_reads_latest_file`: ghi tay mục 1 sau khi đã đọc lần trước, rồi lưu mục 2 → mục 1 mới vẫn còn
 	- `test_save_review_entry_rejects_bad_verdict`
 	- `test_save_human_labels_roundtrip`: 2 đoạn → `load_labels` ra 2 `Tag`, `is_labeled` True, file chứa dòng chú thích `# Definitions`; `end_s < start_s` → `ValueError`, file cũ không đổi
 	- `test_refresh_review_note`
-- [ ] FAIL → viết → PASS.
-- [ ] Commit `feat: atomic writers for review.yaml and cut-in labels`.
+- [x] FAIL → viết → PASS.
+- [x] Commit `feat: atomic writers for review.yaml and cut-in labels`.
 
 ### Task 5: backend đọc run
 
@@ -138,9 +138,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `GET /api/runs/{run_id}/file/{path:path}` → `FileResponse` qua `safe_join(run.path, path)`
 	- `scripts/serve_web.py [--data DIR] [--port 8000]`: `uvicorn.run(create_app(...), host="127.0.0.1")`
 
-- [ ] Tests: liệt kê run của fixture; danh sách bước không có `P1.3`; status của `T1` là `run`; files của T1 có `checks/checks.json` kind `json`; `GET .../file/../../raw/x` → 404; `GET .../file/preprocess/01_standard_clip/<clip>/meta.json` → 200; request có header `Range: bytes=0-9` cho một file mp4 nhỏ → 206.
-- [ ] FAIL → viết → PASS (`pytest tests/test_server_runs.py -q`).
-- [ ] Commit `feat(server): read-only API over pipeline runs`.
+- [x] Tests: liệt kê run của fixture; danh sách bước không có `P1.3`; status của `T1` là `run`; files của T1 có `checks/checks.json` kind `json`; `GET .../file/../../raw/x` → 404; `GET .../file/preprocess/01_standard_clip/<clip>/meta.json` → 200; request có header `Range: bytes=0-9` cho một file mp4 nhỏ → 206.
+- [x] FAIL → viết → PASS (`pytest tests/test_server_runs.py -q`).
+- [x] Commit `feat(server): read-only API over pipeline runs`.
 
 ### Task 6: frame và timeline
 
@@ -152,8 +152,8 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `GET /api/runs/{run_id}/clips/{clip}/frame_by_idx?camera=&idx=&w=` (dùng cho 16 ảnh CoC và ảnh mẫu)
 	- `GET /api/runs/{run_id}/clips/{clip}/timeline` → `{"duration_s", "cameras", "ego": {"t_s": [...], "speed_mps": [...], "yaw_deg": [...]}` (10 Hz, từ `PreparedClip` của T1)`, "lanes": {"meta_long": [...], "meta_lat": [...], "cut_in": [...], "human_cut_in": [...], "keyframes": [{"t_s", "status", "sources"}]}}`; mỗi đoạn `{"start_s", "end_s", "label"}`; làn nào chưa có output thì là `[]`
 
-- [ ] Tests: frame t=3.0 trả `image/jpeg` rộng 480; t ngoài clip → 404; timeline có `ego.t_s` tăng dần, `lanes.cut_in` có đoạn 2.5–6.0 của tag giả, `lanes.keyframes[0].t_s == 2.5`.
-- [ ] FAIL → viết → PASS → commit `feat(server): frames and clip timeline`.
+- [x] Tests: frame t=3.0 trả `image/jpeg` rộng 480; t ngoài clip → 404; timeline có `ego.t_s` tăng dần, `lanes.cut_in` có đoạn 2.5–6.0 của tag giả, `lanes.keyframes[0].t_s == 2.5`.
+- [x] FAIL → viết → PASS → commit `feat(server): frames and clip timeline`.
 
 ### Task 7: khung frontend và trang bước chung
 
@@ -163,11 +163,11 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 - Consumes: route của Task 5.
 - Produces: `api.ts` với `getRuns()`, `getRun(runId)`, `getFiles(runId, stepId, clip?)`, `fileUrl(runId, path)`, `frameUrl(runId, clip, camera, t, w)`; `StepPage` nhận `view?: ReactNode` để các task sau gắn phần vẽ riêng; khi không có view riêng thì `FileView` hiện ảnh, video (`<video controls>`), JSON / YAML / text theo `kind`.
 
-- [ ] Xoá `web/dist`, `web/node_modules`, `web/tsconfig.tsbuildinfo` cũ (không thuộc git); `npm create vite`-tương đương bằng tay, `npm install`.
-- [ ] Giao diện theo phác hoạ trong spec: thanh trái các bước theo khối, chọn run, chọn clip (nhãn `03/03`), trang bước: tiêu đề, `does`, input, output, trạng thái, file.
-- [ ] `npm run build` → có `src/tagdrive/server/static/index.html`.
-- [ ] Kiểm bằng trình duyệt: `python scripts/serve_web.py` → mở `127.0.0.1:8000`, run `2026-11-26_smoke`, bấm T1, T3, P2.1: thấy hình, video `annotated.mp4` chạy; console không lỗi. Chụp màn hình.
-- [ ] Commit `feat(web): app shell and generic step page` (gồm bản build).
+- [x] Xoá `web/dist`, `web/node_modules`, `web/tsconfig.tsbuildinfo` cũ (không thuộc git); `npm create vite`-tương đương bằng tay, `npm install`.
+- [x] Giao diện theo phác hoạ trong spec: thanh trái các bước theo khối, chọn run, chọn clip (nhãn `03/03`), trang bước: tiêu đề, `does`, input, output, trạng thái, file.
+- [x] `npm run build` → có `src/tagdrive/server/static/index.html`.
+- [x] Kiểm bằng trình duyệt: `python scripts/serve_web.py` → mở `127.0.0.1:8000`, run `2026-11-26_smoke`, bấm T1, T3, P2.1: thấy hình, video `annotated.mp4` chạy; console không lỗi. Chụp màn hình.
+- [x] Commit `feat(web): app shell and generic step page` (gồm bản build).
 
 ### Task 8: timeline và phần vẽ T1, T2, T3, T3e, P2.1
 
@@ -177,9 +177,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 - Consumes: `timeline`, `frame` (Task 6).
 - Produces: `Timeline({lanes, durationS, cursorS, onSeek})`: SVG, mỗi làn một hàng, con trỏ kéo được; `SyncedVideo({src, cursorS, onTime})` (video và con trỏ theo nhau); `CameraGrid({runId, clip, cameras, tS})` 8 ảnh.
 
-- [ ] T1: `CameraGrid` theo con trỏ + `calib_*.jpg` + bảng `checks.json`. T2: đường tốc độ và yaw (SVG) trên cùng trục với làn meta-action. T3: `annotated.mp4` đồng bộ timeline (làn cut-in) + `lateral.png`. T3e: video nhãn + làn tag máy và làn nhãn người + bảng TP / FP / FN, tIoU, danh sách `unlabeled`. P2.1: làn ứng viên và keyframe, bảng lý do bị bỏ.
-- [ ] Build, kiểm trên run `2026-11-26_smoke` clip 03/03: kéo con trỏ ở T3 thì video nhảy theo; T2 thấy đoạn `gentle_deceleration` 1.2–6.55 s; P2.1 thấy 4 keyframe. Chụp màn hình.
-- [ ] Commit `feat(web): timeline and preprocessing / keyframe views`.
+- [x] T1: `CameraGrid` theo con trỏ + `calib_*.jpg` + bảng `checks.json`. T2: đường tốc độ và yaw (SVG) trên cùng trục với làn meta-action. T3: `annotated.mp4` đồng bộ timeline (làn cut-in) + `lateral.png`. T3e: video nhãn + làn tag máy và làn nhãn người + bảng TP / FP / FN, tIoU, danh sách `unlabeled`. P2.1: làn ứng viên và keyframe, bảng lý do bị bỏ.
+- [x] Build, kiểm trên run `2026-11-26_smoke` clip 03/03: kéo con trỏ ở T3 thì video nhảy theo; T2 thấy đoạn `gentle_deceleration` 1.2–6.55 s; P2.1 thấy 4 keyframe. Chụp màn hình.
+- [x] Commit `feat(web): timeline and preprocessing / keyframe views`.
 
 ### Task 9: xem mẫu P1.1, P1.2, P2.5
 
@@ -191,9 +191,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `GET /api/runs/{run_id}/samples/{phase}/{sample_id:path}` → `{"id", "clip_id", "t0_s", "cameras", "frames": {cam: [{"idx", "t_s"}] × 4}, "history_xyz", "future_xyz", "history_tokens", "future_tokens", "cot"?, "checks"}`
 	- `TrajectoryPlot` nhìn từ trên (x tới trước hướng lên, y trái sang trái); `TokenStrip` tô 45 quá khứ / 128 tương lai.
 
-- [ ] Tests: phase 1 của fixture có `count > 0`; một mẫu có 16 điểm quá khứ, 64 tương lai, 45 + 128 token; phase 2 mẫu có `cot`; id không tồn tại → 404.
-- [ ] Web: P1.1 thanh chọn t0 → 8 camera × 4 frame, quỹ đạo, token, checks; P1.2 hiện `*_conversation.txt` và `*_tokens.txt` tô màu theo đoạn + ảnh `_input.png`, `_answer.png`; P2.5 bảng mẫu (`cot_source`) và câu bị bỏ.
-- [ ] Kiểm trên run smoke (mẫu 03/03 t0 2.0 s: 6192 token, 130 tính loss như `README` của P1.2). Commit `feat: sample views for P1.1, P1.2, P2.5`.
+- [x] Tests: phase 1 của fixture có `count > 0`; một mẫu có 16 điểm quá khứ, 64 tương lai, 45 + 128 token; phase 2 mẫu có `cot`; id không tồn tại → 404.
+- [x] Web: P1.1 thanh chọn t0 → 8 camera × 4 frame, quỹ đạo, token, checks; P1.2 hiện `*_conversation.txt` và `*_tokens.txt` tô màu theo đoạn + ảnh `_input.png`, `_answer.png`; P2.5 bảng mẫu (`cot_source`) và câu bị bỏ.
+- [x] Kiểm trên run smoke (mẫu 03/03 t0 2.0 s: 6192 token, 130 tính loss như `README` của P1.2). Commit `feat: sample views for P1.1, P1.2, P2.5`.
 
 ### Task 10: CoC và duyệt (P2.2, P2.3, P2.4)
 
@@ -205,9 +205,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `GET /api/runs/{run_id}/coc` → `[{"clip_id", "t_us", "sentence", "structured"?, "frames": [{"idx", "t_s"}] (16), "meta_action_text", "scores": {"stage1": {...}, "stage2": {...}, "stage3": {...}}, "explanations": {...}, "review": {"verdict", "note", "corrected_coc", "reviewer"}}]`
 	- `PUT /api/runs/{run_id}/review` body `{"clip_id", "t_us", "verdict", "note", "corrected_coc", "reviewer"}` → mục đã lưu; lỗi kiểm → 422
 
-- [ ] Tests: GET ra 1 mục với 16 frame; PUT `wrong` + câu sửa → `review.yaml` đổi đúng mục, `run.yaml` note P2.4 = "1/1 câu đã duyệt (wrong 1)"; PUT verdict `bad` → 422, file không đổi.
-- [ ] Web: P2.2 thẻ mỗi keyframe (16 ảnh, meta-action, câu, quyết định, thành phần); P2.3 điểm 3 lượt + giải thích; P2.4 form duyệt (verdict, ghi chú, câu sửa, tên người duyệt; nhớ tên người duyệt trong `localStorage`), nút Lưu, báo đã lưu / lỗi.
-- [ ] Kiểm trên một **bản chép** của run smoke (không sửa `review.yaml` thật): chấm lại 28/02 2.2 s → file đổi đúng mục. Commit `feat: CoC views and review form`.
+- [x] Tests: GET ra 1 mục với 16 frame; PUT `wrong` + câu sửa → `review.yaml` đổi đúng mục, `run.yaml` note P2.4 = "1/1 câu đã duyệt (wrong 1)"; PUT verdict `bad` → 422, file không đổi.
+- [x] Web: P2.2 thẻ mỗi keyframe (16 ảnh, meta-action, câu, quyết định, thành phần); P2.3 điểm 3 lượt + giải thích; P2.4 form duyệt (verdict, ghi chú, câu sửa, tên người duyệt; nhớ tên người duyệt trong `localStorage`), nút Lưu, báo đã lưu / lỗi.
+- [x] Kiểm trên một **bản chép** của run smoke (không sửa `review.yaml` thật): chấm lại 28/02 2.2 s → file đổi đúng mục. Commit `feat: CoC views and review form`.
 
 ### Task 11: chạy bước, run mới, thêm clip, ước tính API
 
@@ -223,10 +223,10 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 	- `POST /api/runs/{run_id}/jobs/api` `{"steps": ["p2.2", "p2.3"], "confirm_total_usd"}` → chỉ chạy khi: có key, có `estimate.json`, `keyframes_hash` khớp hiện tại, `confirm_total_usd` bằng `total_usd`; không thì 400 kèm lý do
 	- `GET /api/jobs/current`, `GET /api/jobs/{job_id}/log?since=`
 
-- [ ] Tests (script giả bằng `python -c` qua tham số `python` của `JobRunner` cho phần chạy; phần map bước dùng argv): việc thứ hai khi việc đầu đang chạy → 409; `p1.3` → 400; API không có ước tính → 400; ước tính có nhưng hash lệch (sửa `keyframes.json`) → 400; tổng sai → 400; đủ điều kiện → argv chứa `--api`; `check_raw_clip` trên thư mục thiếu NAV → trả `["OTHERS/*NAV*.csv"]`; calibration không có kỳ phủ ngày của clip → một dòng nêu ngày thiếu, và `POST /api/clips` không tạo symlink.
-- [ ] Web: nút Chạy / Ghi đè (hỏi lại khi bước có output), bảng log tự cuộn, trạng thái bước cập nhật khi xong; hộp Run mới (mode + clip, một dòng giải thích mode); hộp Thêm clip (đường dẫn, danh sách thiếu); ở P2.2: nút Ước tính → bảng chi phí từng keyframe → nút "Gọi API ($x.xx)".
-- [ ] Kiểm end-to-end: thêm clip 03/03 từ `data/raw` dưới tên khác qua symlink, tạo run `<hôm nay>_smoke`, chạy T1 → P2.1, P1.1, P1.2 trên web; so hash output với cùng các bước chạy bằng lệnh vào run thứ hai (chỉ khác `run.yaml`, README, thời gian). **Không bấm Gọi API.**
-- [ ] Commit `feat: run pipeline steps from the web`.
+- [x] Tests (script giả bằng `python -c` qua tham số `python` của `JobRunner` cho phần chạy; phần map bước dùng argv): việc thứ hai khi việc đầu đang chạy → 409; `p1.3` → 400; API không có ước tính → 400; ước tính có nhưng hash lệch (sửa `keyframes.json`) → 400; tổng sai → 400; đủ điều kiện → argv chứa `--api`; `check_raw_clip` trên thư mục thiếu NAV → trả `["OTHERS/*NAV*.csv"]`; calibration không có kỳ phủ ngày của clip → một dòng nêu ngày thiếu, và `POST /api/clips` không tạo symlink.
+- [x] Web: nút Chạy / Ghi đè (hỏi lại khi bước có output), bảng log tự cuộn, trạng thái bước cập nhật khi xong; hộp Run mới (mode + clip, một dòng giải thích mode); hộp Thêm clip (đường dẫn, danh sách thiếu); ở P2.2: nút Ước tính → bảng chi phí từng keyframe → nút "Gọi API ($x.xx)".
+- [x] Kiểm end-to-end: thêm clip 03/03 từ `data/raw` dưới tên khác qua symlink, tạo run `<hôm nay>_smoke`, chạy T1 → P2.1, P1.1, P1.2 trên web; so hash output với cùng các bước chạy bằng lệnh vào run thứ hai (chỉ khác `run.yaml`, README, thời gian). **Không bấm Gọi API.**
+- [x] Commit `feat: run pipeline steps from the web`.
 
 ### Task 12: xuất mẫu
 
@@ -236,9 +236,9 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 - Consumes: `pack_phase1(dataset_dir, out_dir, ids)`, `evenly_spaced(records, n)`.
 - Produces: `POST /api/runs/{run_id}/export` `{"phase": 1|2, "ids"?: [...], "n"?: int}` → `{"out_dir", "count"}`; thư mục `data/exports/<run_id>/phase<k>_<YYYYmmdd-HHMMSS>/`; không có `ids` và `n` → tất cả mẫu.
 
-- [ ] Tests: xuất phase 1 `n=2` → 2 mẫu, đọc lại bằng `read_samples`, ảnh có trong `clips/`; phase 2; id lạ → 422; phase 0 → 422 với thông báo "chưa có mẫu phase 0".
-- [ ] Web: trang Xuất mẫu (phase, tất cả / N rải đều / tick tay, đường dẫn kết quả, một dòng chỉ tới `docs/training_handoff.md`; phase 0 ghi "chưa có mẫu").
-- [ ] Commit `feat: export training samples from the web`.
+- [x] Tests: xuất phase 1 `n=2` → 2 mẫu, đọc lại bằng `read_samples`, ảnh có trong `clips/`; phase 2; id lạ → 422; phase 0 → 422 với thông báo "chưa có mẫu phase 0".
+- [x] Web: trang Xuất mẫu (phase, tất cả / N rải đều / tick tay, đường dẫn kết quả, một dòng chỉ tới `docs/training_handoff.md`; phase 0 ghi "chưa có mẫu").
+- [x] Commit `feat: export training samples from the web`.
 
 ### Task 13: form nhãn cut-in (T3e)
 
@@ -248,16 +248,16 @@ Fixture chung cho test server (`tests/server_fixtures.py`): một run `2026-12-0
 - Consumes: `save_human_labels`, `is_labeled`, `load_labels` (Task 3, 4).
 - Produces: `GET /api/runs/{run_id}/clips/{clip}/cut_in_labels` → `{"labeled", "labels": [{"start_s", "enter_s"?, "end_s", "cls", "side", "start_observed"?, "note"}]}`; `PUT` cùng đường dẫn, body `{"labels": [...]}` → lưu (thêm `tag: cut_in`), lỗi kiểm → 422.
 
-- [ ] Tests: PUT 2 đoạn → GET ra 2 đoạn, `labeled` true; `end_s < start_s` → 422, file không đổi.
-- [ ] Web: form cạnh video nhãn theo phác hoạ trong spec (start / enter / end, nút "lấy t" lấy thời điểm video; loại xe; vào từ trái / phải; ô "đã chuyển động khi mới xuất hiện"; ghi chú; thêm / xoá đoạn; Lưu); lưu xong hiện nút "Chạy lại T3e" (job `t3e` có `overwrite`).
-- [ ] Commit `feat: cut-in labeling form for T3e`.
+- [x] Tests: PUT 2 đoạn → GET ra 2 đoạn, `labeled` true; `end_s < start_s` → 422, file không đổi.
+- [x] Web: form cạnh video nhãn theo phác hoạ trong spec (start / enter / end, nút "lấy t" lấy thời điểm video; loại xe; vào từ trái / phải; ô "đã chuyển động khi mới xuất hiện"; ghi chú; thêm / xoá đoạn; Lưu); lưu xong hiện nút "Chạy lại T3e" (job `t3e` có `overwrite`).
+- [x] Commit `feat: cut-in labeling form for T3e`.
 
 ### Task 14: README bàn giao và kiểm tra cuối
 
 **Files:** Modify `README.md`, `docs/ai/requirements/2026-12-01-feature-web-ui.md` (đánh dấu tiêu chí)
 
-- [ ] README thêm mục "Web" (cách chạy, máy cần gì) và mục "Bàn giao cho mentor" theo spec: conda env, `pip install -e ".[dev,lidar,prep,coc,train,track,web]"`, `pip install -e ../alpamayo2`, file trong `data/hf/` và `data/weights/`, key OpenAI của mentor, calibration đúng ngày, symlink (Linux / macOS), train chạy bằng script trên máy GPU.
-- [ ] Cài thử trong conda env mới chỉ có Python (không Node): `pip install -e ".[...]"`, `python scripts/serve_web.py`, mở được web.
-- [ ] `pytest -q` toàn bộ: PASS.
-- [ ] Đi lại từng tiêu chí trong spec, đánh dấu cái đã đạt, ghi cái chưa đạt.
-- [ ] Commit `docs: web usage and mentor handoff`.
+- [x] README thêm mục "Web" (cách chạy, máy cần gì) và mục "Bàn giao cho mentor" theo spec: conda env, `pip install -e ".[dev,lidar,prep,coc,train,track,web]"`, `pip install -e ../alpamayo2`, file trong `data/hf/` và `data/weights/`, key OpenAI của mentor, calibration đúng ngày, symlink (Linux / macOS), train chạy bằng script trên máy GPU.
+- [x] Cài thử trong conda env mới chỉ có Python (không Node): `pip install -e ".[...]"`, `python scripts/serve_web.py`, mở được web.
+- [x] `pytest -q` toàn bộ: PASS.
+- [x] Đi lại từng tiêu chí trong spec, đánh dấu cái đã đạt, ghi cái chưa đạt.
+- [x] Commit `docs: web usage and mentor handoff`.

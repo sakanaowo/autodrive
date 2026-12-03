@@ -9,7 +9,7 @@ trajectory -> future trajectory) and phase 2 (learning to explain: a Chain-of-Ca
 ```bash
 conda activate tagdrive
 # + [track] for detection/tracking (ultralytics, AGPL-3.0)
-pip install -e ".[dev,lidar,prep,coc,train]"
+pip install -e ".[dev,lidar,prep,coc,train,web]"
 # alpamayo2_super: trajectory tokens, conversation, action space
 pip install -e ../alpamayo2
 ```
@@ -27,8 +27,9 @@ VF/data/
   pipeline/<run-id>/   one run: README.md, run.yaml, steps.json, preprocess/, phase1/, phase2/
 ```
 
-A run id is `<YYYY-MM-DD>_<full|smoke>[_b..]`. New web runs use `_full` as an ID suffix. Training mode is set
-by `--mode` on the training command and defaults to `smoke` for every run ID. Each step writes to its own folder,
+A run id is `<YYYY-MM-DD>_<suffix>[_b..]`. Runs created from the web use `_full`; older runs use `_smoke`. The
+suffix is only part of the name: the data pipeline has no mode and always writes every sample, and the training
+mode is the `--mode` option of the training steps (default `smoke`). Each step writes to its own folder,
 with a generated `README.md` (inputs, what it does, outputs, embedded figures) that reads well in VS Code's
 Markdown preview. `run.yaml` records, for each step, whether it ran (`run`, with date and commit), reused an earlier
 output (`reuse`, with its source) or was skipped. `steps.json` is the step table in machine-readable form.
@@ -86,11 +87,14 @@ python scripts/serve_web.py --data /path/to/data --port 8765
 - Click **New run** (Run mới) and tick the clips to include. Use **Add clip from folder…** (Thêm clip từ thư mục…)
   to browse for a new clip. Before linking the folder into `data/raw/`, the app checks for all 8 camera folders,
   a NAV CSV and calibration valid on the recording date. Click **Create run** (Tạo run) and follow the canvas.
-- Click **Dataset export** in E1 or E2 to export every sample. E1 opens after P1.2 passes. The dialog estimates
-  the package size and lets you change the destination folder. The export history lists previous destinations.
+- Click **Dataset export** in E1 or E2 to export every sample. E1 opens after P1.2 passes; until then the panel
+  says why (P1.2 not run, out of date, or N samples with structural errors, listed in P1.2's Data tab). Runs made
+  before 02/12 need one P1.2 rerun (structural check only, no API call). The dialog estimates the package size and
+  lets you change the destination folder. The export history lists previous destinations.
 - Folder selection uses the desktop dialog. On Linux, the app tries `zenity` first, then `kdialog` or
   `tkinter` if those tools are unavailable. On Windows, it uses `tkinter`. If the desktop dialog is unavailable,
-  the app opens its built-in folder picker.
+  the app opens its built-in folder picker. Folders are accepted under your home or the data root, and also any
+  folder you picked in the desktop dialog (for example an external drive).
 - Use **VI / EN** in the top bar to switch languages. The browser remembers your choice and defaults to Vietnamese.
   Hover over terms with dotted underlines for definitions.
 
@@ -112,12 +116,13 @@ python scripts/serve_web.py --data /path/to/data --port 8765
 - `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` stores cut-in labels per clip. Before each save the
   web backs up the file, including comments, to `human_labels/.history/<clip>_<time>.yaml`. Re-run T3e to update
   TP / FP / FN.
-- E1 and E2 default to `data/exports/<run>/`. The index at `data/exports/index.jsonl` also records packages
-  published in other folders. `<run>/.web/` holds video and frame caches and job state.
+- E1 and E2 write `<folder>/<run>_phase<N>_<YYYYMMDD-HHMMSS>/` and default to `data/exports/<run>/`. The index at
+  `data/exports/index.jsonl` also records packages published in other folders. The package layout is in
+  `docs/training_handoff.md`. `<run>/.web/` holds video and frame caches and job state.
 
 The web saves both human-owned files via a temporary file and `os.replace`.
 
-## Handoff to the mentor
+## Handoff
 
 Sending this source code to the mentor raises no data issue: the data is on the mentor's side. Git holds no data
 (`/data/` is ignored), and the web sends nothing out except P2.2 / P2.3 after the confirm.
@@ -138,11 +143,11 @@ P2.5 / P2.6 (trajectory tokens, conversation, action space), also when only expo
 
 Files that are not in git, under the data root:
 
-| File | Used by |
-|---|---|
-| `data/weights/yolo11s.pt` | T3 cut-in tagger (YOLO11s) |
-| `data/hf/Qwen3-VL-8B-Instruct/` | tokenizer + processor (no weights needed) for P1.1, P1.2, pack export |
-| `data/hf/Alpamayo2-Super/config.json` | trajectory tokenizer config |
+| File                                  | Used by                                                               |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| `data/weights/yolo11s.pt`             | T3 cut-in tagger (YOLO11s)                                            |
+| `data/hf/Qwen3-VL-8B-Instruct/`       | tokenizer + processor (no weights needed) for P1.1, P1.2, pack export |
+| `data/hf/Alpamayo2-Super/config.json` | trajectory tokenizer config                                           |
 
 Exported packs point their trajectory tokenizer config at `data/hf/...`, so the training machine needs `data/hf/`
 too (keep the same relative layout next to the pack).
@@ -150,17 +155,16 @@ too (keep the same relative layout next to the pack).
 ### Calibration
 
 Calibration is shared per vehicle and split into periods by date: `Calibration_params/<vehicle>_Extrinsics_By_Dates.json`
-holds `periods` with `[valid_from, valid_to)`. VF6_01 has one period, `2026-02-28_2026-03-19` (`valid_from`
+holds `periods` with `[valid_from, valid_to)`. VF6*01 has one period, `2026-02-28_2026-03-19` (`valid_from`
 2026-02-28, `valid_to` 2026-03-20 exclusive, so 28/02 to 19/03 inclusive). The date comes from the clip folder name
-(`YYYYMMDD_...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
+(`YYYYMMDD*...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
 `no extrinsics period covers <date>` and write no clip output. The folder picker in **New run** checks this before accepting the clip.
 
 ### Adding a clip
 
 Follow **New run** under [Web](#web). On Linux and macOS the symlink in `data/raw/` points to the original clip folder.
 On Windows, adding a clip through the picker requires permission to create directory symlinks. You can also place a
-clip directly under `data/raw/`. Then create a run
-(`<YYYY-MM-DD>_<full|smoke>[_b..]`) and run the data steps from the web or with the scripts above.
+clip directly under `data/raw/`. Then create a run and run the data steps from the web or with the scripts above.
 
 ### Training
 
@@ -186,15 +190,23 @@ P2.6 in `smoke` to use exact IDs from a prior run. The sample format and pack la
 
 ## Steps
 
-| Block | Steps |
-|---|---|
-| `preprocess/` | T1 standard clip, T2 meta-action, T3 cut-in tagger, T3e tagger vs human labels |
-| `phase1/` | P1.1 samples, P1.2 structural checks and one collated example, P1.3 stage 1 VLM, P1.4 stage 2 action expert, P1.5 figures |
-| `phase2/` | P2.1 keyframes, P2.2 CoC by the VLM, P2.3 VLM validation, P2.4 human review, P2.5 samples, P2.6 training, P2.7 figures |
+| Block         | Steps                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `preprocess/` | T1 standard clip, T2 meta-action, T3 cut-in tagger, T3e tagger vs human labels                                            |
+| `phase1/`     | P1.1 samples, P1.2 structural checks and one collated example, P1.3 stage 1 VLM, P1.4 stage 2 action expert, P1.5 figures |
+| `phase2/`     | P2.1 keyframes, P2.2 CoC by the VLM, P2.3 VLM validation, P2.4 human review, P2.5 samples, P2.6 training, P2.7 figures    |
+
+E1 and E2 (dataset export) close the data pipeline. Splitting into train / val / test is not a data step: P1.3
+and P2.6 compute it at training time in mode `full` (`configs/split.yaml`).
 
 The full table (inputs, outputs, files to look at) is `src/tagdrive/pipeline/steps.py`, and the same table is
-written to each run's `steps.json` and `README.md`. Design, decisions and the comparison with the outputs this
-refactor replaced: `docs/ai/requirements/2026-11-28-feature-refactor.md`.
+written to each run's `steps.json` and `README.md`.
+
+Design records (in Vietnamese, under `docs/ai/`; each starts with what changed after it was written):
+
+- `requirements/2026-11-28-feature-refactor.md`: step table, naming, comparison with the outputs the refactor replaced.
+- `requirements/2026-12-01-feature-web-ui.md`: first web app (backend still in use).
+- `requirements/2026-12-02-feature-web-ui-v2.md`: current web (canvas, node panel, VI/EN), with its plan in `planning/`.
 
 ## Code
 
@@ -207,6 +219,8 @@ refactor replaced: `docs/ai/requirements/2026-11-28-feature-refactor.md`.
   copied from the autolabeler so they can be edited: `src/tagdrive/coc/prompts/`.
 - `tagdrive.train`: trajectory tokens, conversation, export, collate for Qwen3-VL, stage 1 / stage 2 / phase 2
   training, figures.
+- `tagdrive.server`: FastAPI app behind the web (run reports, jobs, review and label saves, export, folder dialogs).
+  `web/`: the React frontend; its build is committed in `src/tagdrive/server/static/`.
 
 Sample format and how to load it for training: `docs/training_handoff.md`.
 

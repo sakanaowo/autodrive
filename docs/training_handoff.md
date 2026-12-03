@@ -27,7 +27,26 @@ arrays/<clip_id>/<t0_us>.npz    quỹ đạo và thời gian ảnh của mẫu
 checks.json                     kiểm tra từng mẫu (mục 3); phase 2 thêm các câu bị bỏ và lý do
 ```
 
-Mọi đường dẫn trong `dataset.json` và `samples.jsonl` là **tương đối** (với thư mục mẫu hoặc thư mục clip), nên chuyển cả cây `data/` đi chỗ khác vẫn đọc được. Dùng E1 hoặc E2 để sao chép toàn bộ mẫu, ảnh và hiệu chuẩn vào một gói có thể mang đi.
+Mọi đường dẫn trong `dataset.json` và `samples.jsonl` là **tương đối** (với thư mục mẫu hoặc thư mục clip), nên chuyển cả cây `data/` đi chỗ khác vẫn đọc được.
+
+### Gói xuất (E1, E2): mang mẫu sang máy train
+
+Trên web, bấm "Xuất bộ dữ liệu" ở E1 (phase 1) hoặc E2 (phase 2). Gói luôn chứa **toàn bộ** mẫu của bước nguồn, chưa chia train / val / test. E1 chỉ xuất được khi P1.2 (kiểm cấu trúc mọi mẫu) đạt.
+
+```
+<thư mục chọn>/<run>_phase<N>_<YYYYMMDD-HHMMSS>/
+  dataset.json                     như trên; clips.<id>.source_dir trỏ vào clips/<clip_id>, có packed_from
+  samples.jsonl                    như trên
+  arrays/<clip_id>/<t0_us>.npz     như trên
+  clips/<clip_id>/calibration.json hiệu chuẩn của clip
+  clips/<clip_id>/<đường dẫn ảnh>  đúng các JPG mà mẫu dùng, giữ đường dẫn như trong samples.jsonl
+                                   (ảnh dùng chung chỉ chép một lần)
+  export.json                      phase, số mẫu, thời điểm xuất
+```
+
+- Gói đọc bằng `Phase1Collator` như một thư mục mẫu bình thường (mục 3).
+- `dataset.json` → `traj_tokenizer.config` là đường dẫn tương đối tới `data/hf/Alpamayo2-Super/config.json`. Vì vậy máy train cần có `data/hf/`, đặt theo cùng bố cục tương đối so với gói.
+- Mọi lần xuất được ghi vào `data/exports/index.jsonl`, kể cả gói nằm ngoài `data/exports/`.
 
 ## 2. Định dạng một mẫu
 
@@ -97,6 +116,10 @@ truyền `--pack-ids` ở mode `smoke` để dùng đúng danh sách mẫu từ 
 
 Ở mode `full`, P1.3 và P2.6 chia theo clip bằng `configs/split.yaml`. Các clip khởi hành trong cùng ô tọa độ 2 km
 vào cùng một tập. Full fine-tune model 8B cần FSDP hoặc ZeRO-3, hiện chưa được tích hợp.
+
+Chia tập **không phải bước của data pipeline**: gói xuất (E1, E2) chưa chia, và `dataset.json` không có trường
+`split` (gói cũ có trường này vẫn đọc được). Hai phase chia giống nhau, vì `dataset.json` của cả hai liệt kê mọi
+clip của run, kể cả clip không có mẫu.
 
 ## 6. Sửa prompt CoC
 
