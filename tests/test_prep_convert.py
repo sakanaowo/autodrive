@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 
 import pandas as pd
@@ -33,7 +34,7 @@ def test_convert_writes_the_standard_clip(tmp_path):
     assert meta["nav_clock_offset_s"] == pytest.approx(-18.0 + 0.028, abs=1e-3)
     assert meta["local_origin"]["lat"] == pytest.approx(21.0)
     assert meta["sensor_offset_ms"] == {"CAM_P_F": -33.33}
-    assert meta["source_dir"] == str(raw.resolve())
+    assert meta["source_dir"] == os.path.relpath(raw.resolve(), out.resolve())
     assert meta["frames"] == {"CAM_P_F": 90, "CAM_P_L": 89}
     assert "prep_version" in meta and meta["config"]["camera_gap_factor"] == 1.5
 

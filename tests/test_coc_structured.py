@@ -1,4 +1,5 @@
-"""Structured CoC sample (paper §4.1): prompt, schema, label record, C sample and review entry."""
+"""Structured CoC sample (paper §4.1): prompt, schema, label record and review entry. The structured part
+stays in the label file; a phase 2 sample points to it (`coc_trace`)."""
 
 import json
 
@@ -12,7 +13,6 @@ from tagdrive.coc.keyframes import Keyframe
 from tagdrive.coc.label import label_keyframe
 from tagdrive.coc.openai_client import ResponsesClient
 from tagdrive.coc.review import review_template
-from tagdrive.coc.sample import build_c_sample
 from tagdrive.coc.schemas import (LATERAL_DECISIONS, LONGITUDINAL_DECISIONS, StructuredCoCOutput, coc_sentence,
                                   structured_part)
 from tagdrive.prep.config import PrepConfig
@@ -64,15 +64,15 @@ def test_sentence_and_structured_part_of_both_label_kinds():
     assert coc_sentence(repo) == COC and structured_part(repo) is None
 
 
-def test_structured_label_and_c_sample(clip):
+def test_structured_label(clip):
     sdk = FakeOpenAI([json.dumps(STRUCTURED)])
     client = ResponsesClient(client=sdk, prices={"gpt-6.1-terra": Price(1.0, 5.0)}, reasoning_effort="medium")
     rec = label_keyframe(client, clip, KF, TAGS, CocConfig(structured=True))
     assert rec["coc_prompt_version"] == "coc_structured_v1"
     assert rec["final_content"] == StructuredCoCOutput.model_validate(STRUCTURED).model_dump()
     assert rec["prompt"][-1]["content"] == P.coc_structured.output_prompts
-    _, meta = build_c_sample(clip, rec, {}, "x.yaml")
-    assert meta["cot"] == COC and meta["structured"]["driving_decision"]["longitudinal"] == "Yield (agent right-of-way)"
+    assert coc_sentence(rec["final_content"]) == COC
+    assert structured_part(rec["final_content"])["driving_decision"]["longitudinal"] == "Yield (agent right-of-way)"
 
 
 def test_review_entry_shows_the_structured_part():

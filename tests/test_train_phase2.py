@@ -10,6 +10,7 @@ import yaml
 from helpers import make_raw_clip
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
+from tagdrive.train.conversation import build_messages
 from tagdrive.train.export import read_samples
 from tagdrive.train.phase2 import choose_cot, export_phase2
 from test_train_export import CKPT
@@ -54,7 +55,7 @@ def phase2(tmp_path_factory):
     entries = [{"clip_id": cid, "t_s": t, "coc": VLM_SENT, "note": "", "corrected_coc": "", **r} for t, r in REVIEW.items()]
     (run / "review.yaml").write_text(yaml.safe_dump({"reviewer": "test", "labels": entries}))
     out = root / "samples"
-    meta = export_phase2(run, [prepared], out, config_path=cfg)
+    meta = export_phase2(run, run / "review.yaml", [prepared], out, config_path=cfg)
     return out, meta, cid, cfg
 
 
@@ -68,12 +69,19 @@ def test_only_usable_traces_become_samples(phase2):
     assert meta["phase"] == 2 and meta["num_samples"] == 2 and meta["clips"][cid]["num_samples"] == 2
 
 
+def test_checks_list_samples_and_skipped_labels(phase2):
+    out, meta, cid, _ = phase2
+    checks = json.loads((out / "checks.json").read_text())
+    assert checks["num_samples"] == 2 and set(checks["per_sample"]) == {f"{cid}/3000000", f"{cid}/4000000"}
+    assert [s["reason"] for s in checks["skipped"]] == ["verdict_wrong", "verdict_unsure", "not_reviewed"]
+    assert meta["coc_labels"] == "../coc/run1" and meta["review"] == "../coc/run1/review.yaml"
+
+
 def test_record_is_a_phase1_record_plus_cot(phase2):
     out, meta, cid, _ = phase2
     _, records = read_samples(out)
     r = records[1]
-    phase1_keys = {"id", "clip_id", "t0_us", "split", "cameras", "images", "image_times_us", "history_tokens",
-                   "future_tokens", "arrays", "checks", "messages"}
+    phase1_keys = {"id", "clip_id", "t0_us", "cameras", "images", "history_tokens", "future_tokens", "arrays"}
     assert set(r) == phase1_keys | {"cot"}  # the sentence's history stays with its CoC trace
     assert len(r["history_tokens"]) == 45 and len(r["future_tokens"]) == 128
     assert (out / r["arrays"]).is_file()
@@ -84,7 +92,9 @@ def test_record_is_a_phase1_record_plus_cot(phase2):
 def test_assistant_writes_the_sentence_before_the_trajectory(phase2):
     out, _, _, _ = phase2
     _, records = read_samples(out)
-    system, user, assistant = records[0]["messages"]
+    r = records[0]
+    system, user, assistant = build_messages(r["images"], len(r["history_tokens"]), len(r["future_tokens"]),
+                                             cot=r["cot"])
     assert user["content"][-1]["text"] == ("output the chain-of-thought reasoning of the driving process, "
                                            "then output the future trajectory.")
     text = "".join(c["text"] for c in assistant["content"])

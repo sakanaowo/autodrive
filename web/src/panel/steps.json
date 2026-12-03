@@ -1,0 +1,130 @@
+{
+  "T1": {
+    "inputs": [
+      "artifact.all_raw_cameras",
+      "configs/prep.yaml"
+    ],
+    "outputs": [
+      "meta.json",
+      "camera/*.timestamps.parquet",
+      "egomotion.parquet",
+      "calibration.json",
+      "quality.json"
+    ]
+  },
+  "T2": {
+    "inputs": [
+      "artifact.t1_egomotion"
+    ],
+    "outputs": [
+      "tags.jsonl",
+      "ego.csv"
+    ]
+  },
+  "T3": {
+    "inputs": [
+      "artifact.cut_in_raw_inputs",
+      "configs/cut_in.yaml",
+      "artifact.yolo_weights"
+    ],
+    "outputs": [
+      "tags.jsonl",
+      "tracks.csv",
+      "lane.csv",
+      "run.yaml"
+    ]
+  },
+  "T3e": {
+    "inputs": [
+      "artifact.t3_tags",
+      "artifact.human_cut_in_labels"
+    ],
+    "outputs": [
+      "results.json",
+      "human_labels/<clip>.yaml",
+      "label_videos/<clip>.mp4"
+    ]
+  },
+  "P1.1": {
+    "inputs": [
+      "artifact.t1_clips"
+    ],
+    "outputs": [
+      "samples.jsonl",
+      "arrays/<clip>/<t0>.npz",
+      "dataset.json",
+      "checks.json"
+    ]
+  },
+  "P1.2": {
+    "inputs": [
+      "artifact.p11_sample",
+      "artifact.vlm_processor"
+    ],
+    "outputs": [
+      "*_conversation.txt",
+      "*_tokens.txt",
+      "*_input.png",
+      "*_answer.png",
+      "sample_validation.json"
+    ]
+  },
+  "P2.1": {
+    "inputs": [
+      "artifact.t1_clips",
+      "artifact.t2_meta_actions",
+      "artifact.t3_cut_in_tags",
+      "configs/coc.yaml"
+    ],
+    "outputs": [
+      "keyframes.json"
+    ]
+  },
+  "P2.2": {
+    "inputs": [
+      "artifact.p21_keyframes",
+      "artifact.front_camera_images",
+      "artifact.meta_action_text",
+      "artifact.structured_coc_prompt"
+    ],
+    "outputs": [
+      "<clip>/cot_<t>.yaml",
+      "usage.jsonl",
+      "run.yaml"
+    ]
+  },
+  "P2.3": {
+    "inputs": [
+      "artifact.p22_traces",
+      "artifact.p22_images"
+    ],
+    "outputs": [
+      "coc_eval_stage1_evidence.json(l)",
+      "coc_eval_stage2_behavior.json(l)",
+      "coc_eval_stage3_causal.json(l)",
+      "usage.jsonl"
+    ]
+  },
+  "P2.4": {
+    "inputs": [
+      "artifact.p22_traces",
+      "artifact.p23_scores"
+    ],
+    "outputs": [
+      "review.yaml"
+    ]
+  },
+  "P2.5": {
+    "inputs": [
+      "artifact.p22_traces",
+      "artifact.p24_review",
+      "artifact.t1_clips"
+    ],
+    "outputs": [
+      "samples.jsonl",
+      "arrays/",
+      "dataset.json",
+      "checks.json"
+    ]
+  }
+}

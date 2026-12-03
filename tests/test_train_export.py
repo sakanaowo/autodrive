@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -140,17 +142,25 @@ def test_record_content(dataset):
     _, records = read_samples(out)
     r = records[0]
     clip = meta["clips"][r["clip_id"]]
-    assert r["cameras"] == ["CAM_P_F", "CAM_P_L"] and r["split"] is None
+    # The collator rebuilds the conversation from the stored fields.
+    assert set(r) == {"id", "clip_id", "t0_us", "cameras", "images", "history_tokens", "future_tokens", "arrays"}
+    assert r["cameras"] == ["CAM_P_F", "CAM_P_L"] and "split" not in clip
     assert all(len(v) == 4 for v in r["images"].values())
-    from pathlib import Path
-
-    assert all((Path(clip["source_dir"]) / p).exists() for v in r["images"].values() for p in v)
+    assert not Path(clip["source_dir"]).is_absolute() and not Path(clip["prepared_dir"]).is_absolute()
+    assert all((resolve(out, clip["source_dir"]) / p).exists() for v in r["images"].values() for p in v)
     assert len(r["history_tokens"]) == 45 and len(r["future_tokens"]) == 128
-    assert r["checks"]["future_xy_err_max_m"] < 0.1 and r["checks"]["saturated_tokens"] == 0
     a = np.load(out / r["arrays"])
     assert a["ego_history_xyz"].shape == (16, 3) and a["ego_future_rot"].shape == (64, 3, 3)
-    assert a["action"].shape == (64, 2)
+    assert "action" not in a
     np.testing.assert_allclose(a["ego_future_xyz"][-1], [64.0, 0.0, 0.0], atol=0.05)  # 6.4 s at 10 m/s
+
+
+def test_checks_file(dataset):
+    out, meta, _ = dataset
+    checks = json.loads((out / "checks.json").read_text())
+    _, records = read_samples(out)
+    assert checks["num_samples"] == meta["num_samples"] and set(checks["per_sample"]) == {r["id"] for r in records}
+    assert checks["future_xy_err_max_m"]["max"] < 0.1 and checks["saturated_tokens"] == 0
 
 
 def test_tokens_match_arrays(dataset, tok):
@@ -189,11 +199,29 @@ def test_pack_is_self_contained(dataset, tmp_path):
     root = resolve(moved, clip["source_dir"])
     assert all((root / p).exists() for r in packed for v in r["images"].values() for p in v)
     assert (resolve(moved, clip["prepared_dir"]) / "calibration.json").exists()
-    np.testing.assert_array_equal(np.load(moved / packed[0]["arrays"])["action"],
-                                  np.load(out / records[0]["arrays"])["action"])
+    np.testing.assert_array_equal(np.load(moved / packed[0]["arrays"])["ego_future_xyz"],
+                                  np.load(out / records[0]["arrays"])["ego_future_xyz"])
+    assert meta["packed_from"] == os.path.relpath(out.resolve(), moved.resolve())
 
 
 def test_pack_rejects_unknown_ids(dataset, tmp_path):
     out, _, _ = dataset
     with pytest.raises(KeyError):
         pack_phase1(out, tmp_path / "pack", ["nope/0"])
+
+
+# actions of the future tokenizer
+
+
+def test_actions_from_tokens_match_the_real_path(dataset, tok):
+    out, _, _ = dataset
+    _, records = read_samples(out)
+    r = records[len(records) // 2]
+    a = np.load(out / r["arrays"])
+    real = tok.future_actions(a["ego_history_xyz"], a["ego_history_rot"], a["ego_future_xyz"], a["ego_future_rot"])
+    dec = tok.actions_from_tokens(r["future_tokens"])
+    assert real.shape == dec.shape == (64, 2)
+    np.testing.assert_allclose(real[5:-5], 0.0, atol=0.05)  # synthetic clip: straight at constant speed
+    s = tok.future.action_space
+    half_bin = np.array([float(s.accel_std), float(s.curvature_std)]) * 20 / 2999 / 2  # bins over [-10, 10] std
+    assert (np.abs(real - dec) <= half_bin + 1e-6).all()
