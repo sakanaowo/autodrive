@@ -1,4 +1,4 @@
-"""Block `preprocess` (tiền xử lý): steps T1-T4 (see `steps.py`). Each function runs one step for every clip of the run,
+"""Block `preprocess` (tiền xử lý): steps T1–T3e (see `steps.py`). Each function runs one step for every clip of the run,
 writes into the run tree and records the step in run.yaml."""
 
 from __future__ import annotations
@@ -12,12 +12,12 @@ import pandas as pd
 import yaml
 
 from tagdrive.data.loaders import image_folder
-from tagdrive.evaluate import LABEL_TEMPLATE, EvalResult, evaluate, load_labels
+from tagdrive.evaluate import LABEL_TEMPLATE, EvalResult, evaluate, is_labeled, load_labels
 from tagdrive.prep.check import plot_calib, plot_sample
 from tagdrive.prep.config import PrepConfig
 from tagdrive.prep.convert import convert_clip
 from tagdrive.prep.sample import InvalidSample, PreparedClip, ego_10hz
-from tagdrive.prep.split import SplitConfig, split_clips
+from tagdrive.prep.split import split_prepared_clips
 from tagdrive.schema import read_jsonl, write_jsonl
 from tagdrive.taggers import CutInTagger
 from tagdrive.taggers.meta_action import run_meta_action
@@ -165,8 +165,13 @@ def t3e_eval(run: Run, overwrite: bool = False, labels_from: Path | None = None,
             videos.mkdir(exist_ok=True)
             write_label_video(run.raw(clip) / "CAMERA" / FRONT, videos / f"{clip}.mp4")
 
-    total, per_clip = EvalResult(), {}
+    total, per_clip, unlabeled = EvalResult(), {}, []
     for clip in run.clips:
+        if not is_labeled(labels_dir / f"{clip}.yaml"):
+            n = sum(g.tag == tag for g in read_jsonl(run.step_dir("T3", clip) / "tags.jsonl"))
+            per_clip[clip] = {"labeled": False, "preds": n}
+            unlabeled.append(clip)
+            continue
         labels = [g for g in load_labels(labels_dir / f"{clip}.yaml") if g.tag == tag]
         preds = [g for g in read_jsonl(run.step_dir("T3", clip) / "tags.jsonl") if g.tag == tag]
         r = evaluate(preds, labels, min_tiou)
@@ -175,10 +180,11 @@ def t3e_eval(run: Run, overwrite: bool = False, labels_from: Path | None = None,
         total.false_positives += r.false_positives
         total.false_negatives += r.false_negatives
     res = {"tag": tag, "min_tiou": min_tiou, "time_axis": f"giây từ frame {FRONT} đầu tiên", "total": _result(total),
-           "clips": per_clip}
+           "clips": per_clip, "unlabeled": unlabeled}
     (out / "results.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
     print(f"T3e: TP {total.tp}  FP {total.fp}  FN {total.fn}  "
-          f"precision {_round(total.precision)}  recall {_round(total.recall)}")
+          f"precision {_round(total.precision)}  recall {_round(total.recall)}"
+          + (f"  (chưa gán nhãn, không tính: {len(unlabeled)} clip)" if unlabeled else ""))
     note = []
     if copied:
         note.append(f"nhãn người chép từ `{labels_from}`: {', '.join(clip_label(c) for c in copied)}")
@@ -194,15 +200,11 @@ def t4_split(run: Run, overwrite: bool = False, config: Path = CONFIGS / "split.
         print(f"T4: bỏ qua (mode {run.mode})")
         return
     out = run.prepare("T4", overwrite=overwrite)
-    starts = {}
-    for clip in run.clips:
-        o = json.loads((run.step_dir("T1", clip) / "meta.json").read_text())["local_origin"]
-        starts[clip] = (o["lat"], o["lon"])
-    res = split_clips(starts, SplitConfig.from_yaml(config))
+    res = split_prepared_clips({clip: run.step_dir("T1", clip) for clip in run.clips}, config)
     (out / "split.json").write_text(json.dumps(res, ensure_ascii=False, indent=1) + "\n")
     counts = {s: sum(v["split"] == s for v in res["clips"].values()) for s in ("train", "val", "test")}
     print(f"T4: {len(res['cells'])} ô, clip theo tập {counts}")
     run.record_step("T4", RUN)
 
 
-FUNCS = {"t1": t1_standard_clip, "t2": t2_meta_action, "t3": t3_cut_in, "t3e": t3e_eval, "t4": t4_split}
+FUNCS = {"t1": t1_standard_clip, "t2": t2_meta_action, "t3": t3_cut_in, "t3e": t3e_eval}

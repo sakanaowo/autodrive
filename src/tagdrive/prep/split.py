@@ -11,6 +11,7 @@ different splits. Alternative once there is more data: group clips whose tracks 
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from dataclasses import asdict, dataclass
@@ -69,3 +70,11 @@ def split_clips(starts: dict[str, tuple[float, float]], cfg: SplitConfig) -> dic
         got[split] += len(cells[cell])
     clips = {c: {"split": cell_split[cell], "cell": cell} for cell, cs in cells.items() for c in cs}
     return {"config": asdict(cfg), "cells": dict(sorted(cell_split.items())), "clips": dict(sorted(clips.items()))}
+
+
+def split_prepared_clips(prepared: dict[str, Path], config: Path) -> dict:
+    starts = {}
+    for clip, directory in prepared.items():
+        origin = json.loads((directory / "meta.json").read_text())["local_origin"]
+        starts[clip] = (origin["lat"], origin["lon"])
+    return split_clips(starts, SplitConfig.from_yaml(config))

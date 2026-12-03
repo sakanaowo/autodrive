@@ -1,3 +1,4 @@
+import datetime as dt
 import json
 
 import pytest
@@ -131,7 +132,10 @@ def test_record_step_and_readme_view(data):
     run.record_step("P1.3", "reuse", source="data/runs/stage1", date="2026-11-26")
     run.record_step("T2", "run", note="so khớp bản cũ")
     e = run.record["steps"]
-    assert e["P1.3"] == {"how": "reuse", "date": "2026-11-26", "source": "data/runs/stage1"}
+    assert {key: e["P1.3"][key] for key in ("how", "date", "source")} == {
+        "how": "reuse", "date": "2026-11-26", "source": "data/runs/stage1",
+    }
+    assert dt.datetime.fromisoformat(e["P1.3"]["recorded_at"]) <= dt.datetime.fromisoformat(e["T2"]["recorded_at"])
     assert e["T2"]["how"] == "run" and "commit" in e["T2"]
     with pytest.raises(ValueError):
         run.record_step("P1.4", "reuse")  # no source
@@ -148,3 +152,15 @@ def test_record_step_and_readme_view(data):
     assert "### Clip 28/02" in md and "(chưa có)" in md
     assert "[T1. Clip chuẩn](../01_standard_clip/README.md)" in md
     assert "dùng lại 2026-11-26, từ `data/runs/stage1`" in (run.path / "README.md").read_text()
+
+
+def test_run_save_uses_atomic_write(tmp_path, monkeypatch):
+    import tagdrive.pipeline.run as run_mod
+    calls = []
+    real = run_mod.write_atomic
+    monkeypatch.setattr(run_mod, "write_atomic", lambda p, t: (calls.append(p), real(p, t)))
+    from helpers import CLIP_ID, make_raw_clip
+    make_raw_clip(tmp_path / "raw", seconds=2.0, nav_end_s=4.0)
+    run = run_mod.Run.open(tmp_path, "2026-12-01_smoke", [CLIP_ID])
+    run.record_step("T1", "run")
+    assert run.yaml_path in calls

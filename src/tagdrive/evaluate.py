@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from .fileio import leading_comments, write_atomic
 from .schema import Tag
 
 _LABEL_KEYS = {"tag", "start_s", "end_s"}
@@ -33,6 +34,7 @@ LABEL_TEMPLATE = """\
 #   end_s    when the whole vehicle is inside the ego lane
 #   cls, side, note: optional (side = where it comes from: left / right)
 clip_id: {clip_id}
+labeled: false   # set to true once you have labeled this clip (an empty list then means: no cut-ins)
 labels: []
 #  - {{tag: cut_in, start_s: 0.0, enter_s: 0.0, end_s: 0.0, cls: car, side: right, note: ""}}
 """
@@ -42,6 +44,14 @@ def temporal_iou(a0: float, a1: float, b0: float, b1: float) -> float:
     inter = max(0.0, min(a1, b1) - max(a0, b0))
     union = max(a1, b1) - min(a0, b0)
     return inter / union if union > 0 else 0.0
+
+
+def is_labeled(path: str | Path) -> bool:
+    """False for a missing file or `labeled: false`; a file without the key (older files) counts as labeled."""
+    p = Path(path)
+    if not p.is_file():
+        return False
+    return bool((yaml.safe_load(p.read_text()) or {}).get("labeled", True))
 
 
 def load_labels(path: str | Path) -> list[Tag]:
@@ -57,6 +67,27 @@ def load_labels(path: str | Path) -> list[Tag]:
         attrs = {k: v for k, v in item.items() if k not in _LABEL_KEYS}
         labels.append(Tag(clip_id, item["tag"], float(item["start_s"]), float(item["end_s"]), 1.0, "human", attrs))
     return labels
+
+
+def _check_label(item: dict, i: int) -> None:
+    missing = _LABEL_KEYS - set(item)
+    if missing:
+        raise ValueError(f"label {i}: missing {sorted(missing)}")
+    if item["end_s"] < item["start_s"]:
+        raise ValueError(f"label {i}: end_s < start_s")
+    if item.get("enter_s") is not None and not item["start_s"] <= item["enter_s"] <= item["end_s"]:
+        raise ValueError(f"label {i}: enter_s outside start_s..end_s")
+
+
+def save_human_labels(path: str | Path, clip_id: str, labels: list[dict]) -> None:
+    """Write a clip's label file as `labeled: true` with `labels`, keeping the template's comment header.
+    All labels are checked before anything is written, so a bad call leaves the old file untouched."""
+    for i, item in enumerate(labels):
+        _check_label(item, i)
+    header = leading_comments(path) or "".join(line + "\n" for line in LABEL_TEMPLATE.split("clip_id:")[0].splitlines())
+    body = yaml.safe_dump({"clip_id": clip_id, "labeled": True, "labels": labels}, sort_keys=False,
+                          allow_unicode=True)
+    write_atomic(path, header + body)
 
 
 @dataclass

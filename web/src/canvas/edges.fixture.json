@@ -1,0 +1,23 @@
+[
+  {"source": "raw", "target": "T1"},
+  {"source": "raw", "target": "T3"},
+  {"source": "P1.2", "target": "E1"},
+  {"source": "P2.5", "target": "E2"},
+  {"source": "T1", "target": "T2"},
+  {"source": "T3", "target": "T3e"},
+  {"source": "T1", "target": "P1.1"},
+  {"source": "P1.1", "target": "P1.2"},
+  {"source": "T1", "target": "P2.1"},
+  {"source": "T2", "target": "P2.1"},
+  {"source": "T3", "target": "P2.1"},
+  {"source": "T1", "target": "P2.2"},
+  {"source": "T2", "target": "P2.2"},
+  {"source": "P2.1", "target": "P2.2"},
+  {"source": "T1", "target": "P2.3"},
+  {"source": "P2.2", "target": "P2.3"},
+  {"source": "P2.2", "target": "P2.4"},
+  {"source": "P2.3", "target": "P2.4"},
+  {"source": "T1", "target": "P2.5"},
+  {"source": "P2.2", "target": "P2.5"},
+  {"source": "P2.4", "target": "P2.5"}
+]

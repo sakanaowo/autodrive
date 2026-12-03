@@ -142,7 +142,7 @@ def test_record_content(dataset):
     _, records = read_samples(out)
     r = records[0]
     clip = meta["clips"][r["clip_id"]]
-    # only what training reads: the collate rebuilds the conversation, the split is per clip in dataset.json
+    # The collator rebuilds the conversation from the stored fields.
     assert set(r) == {"id", "clip_id", "t0_us", "cameras", "images", "history_tokens", "future_tokens", "arrays"}
     assert r["cameras"] == ["CAM_P_F", "CAM_P_L"] and "split" not in clip
     assert all(len(v) == 4 for v in r["images"].values())
@@ -161,13 +161,6 @@ def test_checks_file(dataset):
     _, records = read_samples(out)
     assert checks["num_samples"] == meta["num_samples"] and set(checks["per_sample"]) == {r["id"] for r in records}
     assert checks["future_xy_err_max_m"]["max"] < 0.1 and checks["saturated_tokens"] == 0
-
-
-def test_splits_go_per_clip(dataset, ckpt_config, tmp_path):
-    _, _, prepared = dataset
-    cid = prepared.name
-    meta = export_phase1([prepared], tmp_path / "s", config_path=ckpt_config, splits={cid: "test"})
-    assert meta["clips"][cid]["split"] == "test"
 
 
 def test_tokens_match_arrays(dataset, tok):

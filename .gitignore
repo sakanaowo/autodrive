@@ -11,6 +11,7 @@ __pycache__/
 build/
 develop-eggs/
 dist/
+!src/tagdrive/server/static/
 downloads/
 eggs/
 .eggs/
@@ -227,3 +228,8 @@ experiments/outputs/
 # Data mentor va output chay pipeline
 /data/
 /outputs/
+
+# web frontend
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo

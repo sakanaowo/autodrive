@@ -154,7 +154,7 @@ def _token_strip(ax, ids, labels, collator) -> None:
                  fontsize=10)
 
 
-def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, checks: dict, split: str,
+def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, checks: dict,
                 out: Path, title: str) -> None:
     fig = plt.figure(figsize=(17, 11))
     gs = fig.add_gridspec(3, 3, height_ratios=[0.32, 1.25, 0.8], width_ratios=[1.5, 1, 1], hspace=0.45)
@@ -216,7 +216,6 @@ def draw_answer(record, arrays, collator, batch, tok: TrajTokenizer, calib, chec
         f"past tokens  {record['history_tokens'][:6]} ...",
         f"future tokens  {record['future_tokens'][:6]} ...",
         "  (pairs: accel bin, curvature bin)",
-        f"split  {split}",
     ]), va="top", family="monospace", fontsize=9)
     fig.suptitle(f"{title}\nwhat the model must answer (assistant turn) and how it is scored", fontsize=11)
     fig.savefig(out, dpi=90, bbox_inches="tight")
@@ -289,7 +288,8 @@ def plot_phase1_trajectories(predictions: Path, out: Path, mode: str = "smoke") 
         (EXPERT, "--", "action expert (flow matching, 10 Euler steps)"),
         (VLM_COLOR, ":", "VLM's own 128 tokens, decoded")]], loc="lower center", ncol=4, fontsize=10, frameon=False)
     note = "memorised on purpose, not a held-out test" if mode == "smoke" else "trained samples, not a held-out test"
-    fig.suptitle(f"phase 1 {mode} run: the {n} trained samples from above (m, x right, y forward); {note}",
+    mode_label = f" {mode}" if mode else ""
+    fig.suptitle(f"phase 1{mode_label} run: the {n} trained samples from above (m, x right, y forward); {note}",
                  fontsize=12)
     fig.tight_layout(rect=(0, 0.03, 1, 0.97))
     fig.savefig(out, dpi=90)
@@ -357,7 +357,8 @@ def plot_phase2_answers(predictions: Path, generations: Path, out: Path, mode: s
         (BEFORE_COLOR, "--", "written before phase 2 (phase 1 model)"), (AFTER_COLOR, ":", "written after phase 2")]],
         loc="lower center", ncol=4, fontsize=10, frameon=False)
     note = "trained samples, memorised on purpose" if mode == "smoke" else "trained samples"
-    fig.suptitle(f"phase 2 {mode} run: the model writes a CoC sentence, then 128 trajectory tokens "
+    mode_label = f" {mode}" if mode else ""
+    fig.suptitle(f"phase 2{mode_label} run: the model writes a CoC sentence, then 128 trajectory tokens "
                  f"({note}; m, x right, y forward)", fontsize=12)
     fig.tight_layout(rect=(0, 0.03, 1, 0.96))
     fig.savefig(out, dpi=90)

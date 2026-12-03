@@ -16,13 +16,10 @@ from pathlib import Path
 
 import yaml
 
+from tagdrive.fileio import write_atomic
 from tagdrive.pipeline.steps import BLOCKS, HOW, HOW_VI, MODES, REUSE, SKIPPED, STEPS, Step, step
 
 RUN_ID = re.compile(r"^(\d{4}-\d{2}-\d{2})_(full|smoke)(?:_([b-z]))?$")
-MODE_VI = {
-    "full": "full fine-tune toàn bộ VLM (bf16, vision encoder LR × 0.1), tập train của bước chia tập",
-    "smoke": "QLoRA 4-bit, ít mẫu (pack), cố ý học thuộc để thông luồng",
-}
 VIEW_IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg")
 STEPS_FORMAT = 1
 
@@ -142,7 +139,7 @@ class Run:
         return self.record["clips"]
 
     def _save(self, rec: dict) -> None:
-        self.yaml_path.write_text(yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
+        write_atomic(self.yaml_path, yaml.safe_dump(rec, sort_keys=False, allow_unicode=True))
         self.write_steps_json()
         self.write_readmes(rec)
 
@@ -159,15 +156,22 @@ class Run:
     def in_mode(self, step_id: str) -> bool:
         return self.mode in step(step_id).modes
 
+    def step_output_entries(self, step_id: str, clip: str | None = None) -> list[str]:
+        """Names of existing outputs that require overwrite, excluding human files and the README."""
+        out = self.step_dir(step_id, clip)
+        if not out.is_dir():
+            return []
+        human = step(step_id).human
+        return [p.name for p in out.iterdir() if p.name != "README.md" and p.name not in human]
+
     def prepare(self, step_id: str, clip: str | None = None, overwrite: bool = False) -> Path:
         """Create the step's output dir. Refuses a dir that already has output unless `overwrite`;
         human files are left alone either way (writers check them with `guard`)."""
         if not self.in_mode(step_id):
             raise ValueError(f"step {step_id} does not run in mode {self.mode}")
         out = self.step_dir(step_id, clip)
-        s = step(step_id)
-        if out.is_dir() and not overwrite:
-            existing = [p.name for p in out.iterdir() if p.name != "README.md" and p.name not in s.human]
+        if not overwrite:
+            existing = self.step_output_entries(step_id, clip)
             if existing:
                 raise StepExists(f"{out} already has output ({', '.join(sorted(existing)[:5])}); use overwrite")
         out.mkdir(parents=True, exist_ok=True)
@@ -184,7 +188,7 @@ class Run:
 
     # ---- provenance ----------------------------------------------------------------------------------------
     def record_step(self, step_id: str, how: str, *, source: str | None = None, date: str | None = None,
-                    note: str | None = None) -> None:
+                    note: str | None = None, mode: str | None = None) -> None:
         """Write where the step's output came from into run.yaml, then regenerate the READMEs."""
         if how not in HOW:
             raise ValueError(f"how {how!r} not in {HOW}")
@@ -192,11 +196,17 @@ class Run:
             raise ValueError(f"step {step_id} does not run in mode {self.mode}")
         if how == REUSE and not source:
             raise ValueError("a reused step needs its source")
-        entry = {"how": how, "date": date or dt.date.today().isoformat()}
+        if mode is not None and mode not in MODES:
+            raise ValueError(f"mode {mode!r} not in {MODES}")
+        now = dt.datetime.now()
+        entry = {"how": how, "date": date or now.date().isoformat(),
+                 "recorded_at": now.isoformat(timespec="microseconds")}
         if how != REUSE:
             entry["commit"] = git_commit()
         if source:
             entry["source"] = source
+        if mode is not None:
+            entry["mode"] = mode
         if note:
             entry["note"] = note
         rec = self.record
@@ -229,6 +239,8 @@ class Run:
             text += f" {e['date']}"
         if e.get("source"):
             text += f", từ `{e['source']}`"
+        if e.get("mode"):
+            text += f", mode `{e['mode']}`"
         if e.get("note"):
             text += f" ({e['note']})"
         return text
@@ -238,7 +250,6 @@ class Run:
         lines = [
             f"# Run `{self.run_id}`",
             "",
-            f"- Mode: **{self.mode}**: {MODE_VI[self.mode]}",
             f"- Clip: {clips}",
             f"- Tạo lúc {rec['created']}, commit tagdrive `{rec['tagdrive_commit']}`",
             "- File sinh tự động từ `run.yaml` và `steps.json`, không sửa tay",

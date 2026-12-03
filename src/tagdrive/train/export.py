@@ -1,9 +1,9 @@
 """Phase 1 samples (images + past trajectory -> future trajectory) of prepared clips, written to disk.
 
-  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips and their split)
+  <out>/dataset.json                    settings shared by all samples (tokenizer, cameras, clips)
   <out>/samples.jsonl                   one sample per line: ids, image paths, trajectory tokens
   <out>/arrays/<clip_id>/<t0_us>.npz    trajectories (t0 vehicle frame), image times and frame indices
-  <out>/checks.json                     per sample: decoded future vs real, saturated tokens; and a summary
+  <out>/checks.json                     summary, checks for kept samples, and skipped samples with their reasons
 
 A sample holds only what training reads; the conversation is rebuilt by the collate (tagdrive.train.collate).
 Images are not copied: paths are relative to the clip's raw folder (`dataset.json` clips.<id>.source_dir).
@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -85,32 +86,36 @@ def summarize_checks(per_sample: dict[str, dict]) -> dict[str, Any]:
 
 
 def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: list[str] | None = None,
-                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000,
-                  splits: dict[str, str] | None = None) -> dict[str, Any]:
+                  config_path: str | Path = DEFAULT_CONFIG, step_us: int = 100_000) -> dict[str, Any]:
     """Write every valid t0 (step `step_us`) of the clips. `cameras` defaults to all cameras of each clip;
-    a t0 is kept only when all of them have their frames. `splits` ({clip: train | val | test}, from the split
-    step) goes into dataset.json per clip. Returns the dataset.json content."""
+    a t0 is kept only when all of them have their frames and its trajectory tokens are within bounds.
+    Returns the dataset.json content."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tok = TrajTokenizer.from_config(config_path)
-    clips, n, checks = {}, 0, {}
+    clips, n, checks, skipped = {}, 0, {}, []
     with open(out / "samples.jsonl", "w") as f:
         for d in clip_dirs:
             clip = PreparedClip(d)
+            cid = clip.meta["clip_id"]
             cams = ordered_cameras(cameras or clip.cameras)
             t0s = clip.valid_t0s(step_us, cams)
+            count = 0
             for t0 in t0s:
-                record, arrays, checks[f"{clip.meta['clip_id']}/{int(t0)}"] = build_record(clip, int(t0), cams, tok)
+                record, arrays, sample_checks = build_record(clip, int(t0), cams, tok)
                 path = out / record["arrays"]
+                if sample_checks["saturated_tokens"]:
+                    skipped.append({"clip_id": cid, "t0_us": record["t0_us"], "reason": "saturated_tokens"})
+                    path.unlink(missing_ok=True)
+                    continue
+                checks[record["id"]] = sample_checks
                 path.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(path, **arrays)
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
-            cid = clip.meta["clip_id"]
+                count += 1
             clips[cid] = {"source_dir": relative(clip.source, out), "prepared_dir": relative(d, out),
-                          "cameras": cams, "num_samples": int(len(t0s))}
-            if splits is not None:
-                clips[cid]["split"] = splits[cid]
-            n += len(t0s)
+                          "cameras": cams, "num_samples": count}
+            n += count
     meta = {
         "format": FORMAT,
         "phase": 1,
@@ -123,7 +128,8 @@ def export_phase1(clip_dirs: list[str | Path], out_dir: str | Path, cameras: lis
         "frame": "t0 vehicle frame: x forward, y left, z up (m)",
     }
     (out / "dataset.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-    (out / "checks.json").write_text(json.dumps(summarize_checks(checks), indent=1, ensure_ascii=False) + "\n")
+    report = {**summarize_checks(checks), "skipped": skipped}
+    (out / "checks.json").write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     return meta
 
 
@@ -140,10 +146,86 @@ def resolve(dataset_dir: str | Path, path: str | Path) -> Path:
     return Path(os.path.normpath(Path(dataset_dir) / path))
 
 
+def record_image_paths(dataset: Path, meta: dict, record: dict, cameras: list[str],
+                       root: Path | None = None) -> dict[str, list[Path]]:
+    """Resolve a sample's image paths using its clip's source, or an explicit override."""
+    source = root if root is not None else resolve(dataset, meta["clips"][record["clip_id"]]["source_dir"])
+    return {cam: [source / path for path in record["images"][cam]] for cam in cameras}
+
+
 def evenly_spaced(records: list[dict[str, Any]], n: int) -> list[dict[str, Any]]:
     """`n` records spread evenly over the list, first and last included."""
     idx = np.linspace(0, len(records) - 1, min(n, len(records))).round().astype(int)
     return [records[i] for i in idx]
+
+
+BYTES_PER_MB = 1_000_000
+
+
+class MissingSourceImages(FileNotFoundError):
+    def __init__(self, count: int):
+        super().__init__(f"{count} source image files are missing")
+        self.count = count
+
+
+def pack_files(src: Path, meta: dict, picked: list[dict]) -> tuple[dict, dict[Path, Path]]:
+    """Map each destination to the file copied there, counting shared frames once."""
+    clips = {}
+    files = {}
+    for record in picked:
+        cid = record["clip_id"]
+        clip_path = Path("clips") / cid
+        clip = meta["clips"][cid]
+        if cid not in clips:
+            calibration = resolve(src, clip["prepared_dir"]) / "calibration.json"
+            files[clip_path / calibration.name] = calibration
+            clips[cid] = {**clip, "source_dir": clip_path.as_posix(), "prepared_dir": clip_path.as_posix(),
+                          "num_samples": 0}
+        clips[cid]["num_samples"] += 1
+        source = resolve(src, clip["source_dir"])
+        for rel in (p for paths in record["images"].values() for p in paths):
+            files[clip_path / rel] = source / rel
+        arrays = Path(record["arrays"])
+        files[arrays] = src / arrays
+    return clips, files
+
+
+def _sample_lines(picked: list[dict]):
+    return (json.dumps(record, ensure_ascii=False) + "\n" for record in picked)
+
+
+def _packed_dataset(src: Path, out: Path, meta: dict, clips: dict, count: int) -> dict:
+    tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}
+    return {**meta, "num_samples": count, "clips": clips, "traj_tokenizer": tok_cfg, "packed_from": relative(src, out)}
+
+
+def preview_pack(dataset_dir: Path, meta: dict, picked: list[dict], *, out_dir: Path,
+                 export_metadata: str) -> dict[str, int | float]:
+    """Estimate the files copied and the manifests written by an export."""
+    clips, files = pack_files(dataset_dir, meta, picked)
+    size = 0
+    missing_images = set()
+    missing_payload = None
+    for dest, path in files.items():
+        try:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                raise FileNotFoundError(path)
+            size += info.st_size
+        except FileNotFoundError:
+            if dest.parts[0] == "clips" and dest.parts[2:] != ("calibration.json",):
+                missing_images.add(path)
+            else:
+                missing_payload = path
+    if missing_images:
+        raise MissingSourceImages(len(missing_images))
+    if missing_payload is not None:
+        raise FileNotFoundError(missing_payload)
+    packed = _packed_dataset(dataset_dir, out_dir, meta, clips, len(picked))
+    size += sum(len(line.encode("utf-8")) for line in _sample_lines(picked))
+    size += len(json.dumps(packed, indent=2, ensure_ascii=False).encode("utf-8"))
+    size += len(export_metadata.encode("utf-8"))
+    return {"samples": len(picked), "clips": len(clips), "est_size_mb": size / BYTES_PER_MB}
 
 
 def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) -> dict[str, Any]:
@@ -157,27 +239,17 @@ def pack_phase1(dataset_dir: str | Path, out_dir: str | Path, ids: list[str]) ->
         raise KeyError(f"not in {src}: {missing}")
     picked = [by_id[i] for i in ids]
 
-    clips = {}
-    for r in picked:
-        cid = r["clip_id"]
-        clip_out = out / "clips" / cid
-        if cid not in clips:
-            clip = meta["clips"][cid]
-            clip_out.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(resolve(src, clip["prepared_dir"]) / "calibration.json", clip_out)
-            clips[cid] = {**clip, "source_dir": f"clips/{cid}", "prepared_dir": f"clips/{cid}", "num_samples": 0}
-        clips[cid]["num_samples"] += 1
-        source = resolve(src, meta["clips"][cid]["source_dir"])
-        for rel in (p for paths in r["images"].values() for p in paths):
-            (clip_out / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source / rel, clip_out / rel)
-        (out / r["arrays"]).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src / r["arrays"], out / r["arrays"])
+    clips, files = pack_files(src, meta, picked)
+    if any(dest.is_absolute() or ".." in dest.parts for dest in files):
+        raise ValueError("Invalid relative path in sample manifest")
+    for dest, source in files.items():
+        target = out / dest
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
 
-    with open(out / "samples.jsonl", "w") as f:
-        f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in picked)
-    tok_cfg = {**meta["traj_tokenizer"], "config": relative(resolve(src, meta["traj_tokenizer"]["config"]), out)}
-    packed = {**meta, "num_samples": len(picked), "clips": clips, "traj_tokenizer": tok_cfg,
-              "packed_from": relative(src, out)}
-    (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False))
+    out.mkdir(parents=True, exist_ok=True)
+    with open(out / "samples.jsonl", "w", encoding="utf-8") as f:
+        f.writelines(_sample_lines(picked))
+    packed = _packed_dataset(src, out, meta, clips, len(picked))
+    (out / "dataset.json").write_text(json.dumps(packed, indent=2, ensure_ascii=False), encoding="utf-8")
     return packed

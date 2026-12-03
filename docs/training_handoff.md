@@ -11,25 +11,23 @@ Tài liệu cho người dùng mẫu train mà không cần hiểu pipeline sinh
 ```
 data/pipeline/<run-id>/
   phase1/01_samples/       mẫu phase 1: ảnh + quỹ đạo quá khứ -> quỹ đạo tương lai
-  phase1/01_samples/pack/  (chỉ mode smoke) các mẫu đã train, kèm ảnh và calibration, mang sang máy khác được
   phase2/05_samples/       mẫu phase 2: như phase 1, thêm câu CoC model phải viết trước quỹ đạo
-  phase2/05_samples/pack/  (chỉ mode smoke) như trên
   phase2/04_human_review/review.yaml   người duyệt câu CoC (mục 4)
   phase2/02_coc_vlm/<clip>/cot_<t0_us>.yaml   nhãn CoC đầy đủ của VLM
 ```
 
-Bộ đang có: `2026-11-26_smoke` (2 clip; phase 1: 282 mẫu, pack 16; phase 2: 6 mẫu, pack 4).
+Ví dụ run cũ còn giữ dữ liệu trong `pack/`: `2026-11-26_smoke` (2 clip; phase 1: 282 mẫu, pack 16; phase 2: 6 mẫu, pack 4).
 
 Một thư mục mẫu (giống nhau ở phase 1 và phase 2):
 
 ```
-dataset.json                    thông số chung: tokenizer quỹ đạo, camera, các clip (thư mục gốc, số mẫu, split nếu có)
+dataset.json                    thông số chung: tokenizer quỹ đạo, camera, các clip (thư mục gốc, số mẫu)
 samples.jsonl                   mỗi dòng một mẫu
 arrays/<clip_id>/<t0_us>.npz    quỹ đạo và thời gian ảnh của mẫu
 checks.json                     kiểm tra từng mẫu (mục 3); phase 2 thêm các câu bị bỏ và lý do
 ```
 
-Mọi đường dẫn trong `dataset.json` và `samples.jsonl` là **tương đối** (với thư mục mẫu hoặc thư mục clip), nên chuyển cả cây `data/` đi chỗ khác vẫn đọc được. Ảnh không bị chép, trừ trong `pack/`.
+Mọi đường dẫn trong `dataset.json` và `samples.jsonl` là **tương đối** (với thư mục mẫu hoặc thư mục clip), nên chuyển cả cây `data/` đi chỗ khác vẫn đọc được. Dùng E1 hoặc E2 để sao chép toàn bộ mẫu, ảnh và hiệu chuẩn vào một gói có thể mang đi.
 
 ## 2. Định dạng một mẫu
 
@@ -62,7 +60,7 @@ Quỹ đạo theo cùng quy ước với `load_physical_aiavdataset` của alpam
 ```python
 from tagdrive.train.collate import Phase1Collator
 
-collator = Phase1Collator.from_pretrained("data/pipeline/2026-11-26_smoke/phase2/05_samples/pack",
+collator = Phase1Collator.from_pretrained("data/pipeline/2026-11-26_smoke/phase2/05_samples",
                                           "data/hf/Qwen3-VL-8B-Instruct")  # hoặc id HF của VLM
 batch = collator(collator.records[:1])
 # input_ids, attention_mask, pixel_values, image_grid_thw (của processor), labels, ego_history_xyz/rot,
@@ -87,9 +85,18 @@ Mỗi keyframe (P2.1) cho một nhãn CoC của VLM (P2.2), được VLM tự ki
 
 Điểm 3 lượt tự kiểm **không dùng để lọc** (paper và repo không đặt ngưỡng; trong bộ hiện có, 2 nhãn người đánh `wrong` vẫn được chấm 0.80–0.98, điểm ảo giác chỉ 0.02–0.05). `dataset.json` → `used` ghi mỗi mẫu lấy từ nhãn nào (`coc_trace`); phần còn lại của nhãn (quyết định dọc/ngang, thành phần quan trọng, điểm) nằm trong file nhãn đó, không chép vào mẫu.
 
-## 5. Chia train/val/test
+## 5. Chế độ train và chia train/val/test
 
-Bước T4 (`preprocess/04_split/`) chỉ chạy ở mode `full`: chia **theo clip**, clip gom theo ô lưới toạ độ 2 km (tra offline từ NAV, không gửi toạ độ ra ngoài), để mẫu của cùng một đoạn đường không rơi vào hai tập. Kết quả ghi vào `dataset.json` → `clips.<id>.split`. Mode `smoke` không chia (chỉ có 2 clip, cố ý học thuộc vài mẫu để thông luồng).
+Chọn `--mode smoke|full` khi gọi P1.3, P1.4 hoặc P2.6. Mặc định là `smoke` cho mọi ID run, kể cả run web có hậu tố
+`_full`. Bước train lưu mode trong `training.json` và trong mục tương ứng của `run.yaml`. P1.4 dùng cùng mode và
+danh sách mẫu với P1.3. P2.6 cần model phase 1 tương ứng, dùng `adapter/` ở `smoke` hoặc `checkpoint/` ở `full`.
+
+Ở mode `smoke`, P1.3 và P2.6 mặc định chọn tối đa 16 mẫu cách đều. Bước train chỉ dùng lại `pack/` của run cũ khi
+mọi ID trong pack còn có trong danh sách mẫu hiện tại. Chạy lại P1.1 hoặc P2.5 sẽ xóa `pack/` của bước đó. Có thể
+truyền `--pack-ids` ở mode `smoke` để dùng đúng danh sách mẫu từ `samples.txt`.
+
+Ở mode `full`, P1.3 và P2.6 chia theo clip bằng `configs/split.yaml`. Các clip khởi hành trong cùng ô tọa độ 2 km
+vào cùng một tập. Full fine-tune model 8B cần FSDP hoặc ZeRO-3, hiện chưa được tích hợp.
 
 ## 6. Sửa prompt CoC
 

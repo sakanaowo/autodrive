@@ -7,8 +7,10 @@ person's file: code writes its empty skeleton once and never touches it again.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -21,14 +23,13 @@ from tagdrive.coc.validate import STAGES
 from tagdrive.prep.sample import PreparedClip
 from tagdrive.schema import read_jsonl
 from tagdrive.train.collate import Phase1Collator
-from tagdrive.train.export import pack_phase1, read_samples
+from tagdrive.train.export import read_samples
 from tagdrive.train.phase2 import export_phase2
-from tagdrive.train.phase2_train import KIND, train_phase2
 from tagdrive.train.tokens import DEFAULT_CONFIG
 from tagdrive.train.viz import plot_phase2_answers, plot_phase2_loss
 from tagdrive.viz import plot_keyframes
 
-from .phase1 import MODEL_ID, VLM, read_ids, reuse_output
+from .phase1 import MODEL_ID, VLM, clear_sample_pack, model_training_mode, read_ids, reuse_output, train_set, write_training_mode
 from .preprocess import CONFIGS, FRONT
 from .run import Run, clip_label
 from .steps import REUSE, RUN
@@ -55,6 +56,17 @@ def _rel(run: Run, path: Path) -> str:
 def keyframes_of(run: Run, clip: str) -> list[Keyframe]:
     data = json.loads((run.step_dir("P2.1", clip) / "keyframes.json").read_text())
     return [Keyframe.from_dict(d) for d in data]
+
+
+def keyframes_hash(run: Run) -> str:
+    """sha256 of the P2.1 keyframes.json bytes of every clip, in run order: changes when the keyframes change."""
+    h = hashlib.sha256()
+    for clip in run.clips:
+        path = run.step_dir("P2.1", clip) / "keyframes.json"
+        if not path.exists():
+            raise FileNotFoundError(f"P2.1 keyframes of clip {clip} missing: {path}")
+        h.update(path.read_bytes())
+    return h.hexdigest()
 
 
 # ---- P2.1 ----------------------------------------------------------------------------------------------------
@@ -86,16 +98,27 @@ def _usage_rows(path: Path, steps: set[str]) -> str:
 
 
 def p2_2_coc_vlm(run: Run, overwrite: bool = False, reuse: Path | None = None, api: bool = False,
-                 config: Path = CONFIGS / "coc.yaml", estimate: bool = False) -> None:
+                 config: Path = CONFIGS / "coc.yaml", estimate: bool = False,
+                 estimate_json: Path | None = None) -> None:
     """A CoC label per usable keyframe. `reuse`: copy `<reuse>/<clip>/cot_*.yaml` and the labeling rows of its
-    usage.jsonl; every keyframe of P2.1 must have its label there. `estimate`: print the cost, write nothing."""
+    usage.jsonl; every keyframe of P2.1 must have its label there. `estimate`: print the cost, write nothing.
+    `estimate_json` (implies `estimate`): also write the rows, total and keyframes hash there."""
     cfg = _config(config)
-    if estimate:
+    if estimate or estimate_json is not None:
+        kf_hash = keyframes_hash(run) if estimate_json is not None else None  # before the rows: a later P2.1 change shows
+        rows = []
         for clip in run.clips:
             pc = PreparedClip(run.step_dir("T1", clip))
             est = estimate_clip(pc, keyframes_of(run, clip), read_jsonl(run.step_dir("T2", clip) / "tags.jsonl"), cfg)
             cost = sum(e["cost_usd"] or 0 for e in est)
             print(f"P2.2 + P2.3 {clip_label(clip)}: {len(est)} keyframe, ước tính ~${cost:.2f}")
+            rows += [{"clip_id": clip, **e} for e in est]
+        if estimate_json is not None:
+            costs = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
+            doc = {"run_id": run.run_id, "keyframes_hash": kf_hash, "rows": rows,
+                   "total_usd": sum(costs) if costs else None}
+            estimate_json.parent.mkdir(parents=True, exist_ok=True)
+            estimate_json.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return
     if reuse is None and not api:
         raise RuntimeError(NO_API.format(step="P2.2"))
@@ -169,11 +192,43 @@ def p2_3_vlm_validation(run: Run, overwrite: bool = False, reuse: Path | None = 
 
 
 # ---- P2.4 ----------------------------------------------------------------------------------------------------
+def review_count_clause(review: dict, labels: list[tuple]) -> str:
+    """`x/y câu đã duyệt (ok n, wrong n)`: how many labels have a verdict, split by verdict."""
+    missing = unreviewed(review, labels)
+    verdicts = [e.get("verdict") for e in review["labels"] if e.get("verdict")]
+    summary = ", ".join(f"{v} {verdicts.count(v)}" for v in ("ok", "wrong", "unsure") if v in verdicts)
+    return f"{len(labels) - len(missing)}/{len(labels)} câu đã duyệt ({summary or 'chưa có'})"
+
+
+_COUNT_CLAUSE = re.compile(r"\d+/\d+ câu đã duyệt \([^)]*\)")
+_WEB_SUFFIX = re.compile(r"; sửa trên web \d{4}-\d{2}-\d{2}")
+
+
+def refresh_review_note(run: Run) -> str:
+    """Recompute the count clause of P2.4's note in run.yaml after a review edit on the web, and mark the date.
+    Keeps the rest of the record (how, source, date); records a new RUN step if P2.4 has none. Returns the note."""
+    clause = review_count_clause(load_review(run.step_dir("P2.4") / "review.yaml"), labels_of(run.step_dir("P2.2")))
+    today = dt.date.today().isoformat()
+    rec = (run.record.get("steps") or {}).get("P2.4")
+    if rec is None:
+        note = f"{clause}; sửa trên web {today}"
+        run.record_step("P2.4", RUN, note=note)
+        return note
+    old = _WEB_SUFFIX.sub("", rec.get("note") or "")
+    note = _COUNT_CLAUSE.sub(clause, old) if _COUNT_CLAUSE.search(old) else (f"{old}; {clause}" if old else clause)
+    note += f"; sửa trên web {today}"
+    # keep how / source / date as recorded; only the note changes
+    run.record_step("P2.4", rec["how"], source=rec.get("source"), date=rec.get("date"), note=note)
+    return note
+
+
 def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = None) -> None:
     """review.yaml, written by a person. An existing one is never touched; else copy `<reuse>/review.yaml`, else
     write the empty skeleton listing the labels of P2.2. Reports labels still without a verdict."""
     out = run.prepare("P2.4", overwrite=overwrite)
     path = out / "review.yaml"
+    if not path.is_file() and (run.record["steps"].get("P2.3") or {}).get("how") not in (RUN, REUSE):
+        raise ValueError("P2.3 must complete before creating the human review")
     labels = labels_of(run.step_dir("P2.2"))
     how, source, note = RUN, None, ""
     if path.exists():
@@ -186,9 +241,7 @@ def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = No
         note = "tạo khung trống để người duyệt"
     review = load_review(path)
     missing = unreviewed(review, labels)
-    verdicts = [e.get("verdict") for e in review["labels"] if e.get("verdict")]
-    summary = ", ".join(f"{v} {verdicts.count(v)}" for v in ("ok", "wrong", "unsure") if v in verdicts)
-    note += f"; {len(labels) - len(missing)}/{len(labels)} câu đã duyệt ({summary or 'chưa có'})"
+    note += "; " + review_count_clause(review, labels)
     print(f"P2.4: {note}")
     for c, t in missing:
         print(f"  chưa duyệt: {clip_label(c)} {t / 1e6:.2f} s")
@@ -199,47 +252,33 @@ def p2_4_human_review(run: Run, overwrite: bool = False, reuse: Path | None = No
 
 
 # ---- P2.5 ----------------------------------------------------------------------------------------------------
-def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG, pack_ids: Path | None = None) -> None:
-    """One sample per usable label of P2.2 as judged in P2.4 (a person's sentence first, else the VLM's when ok).
-    Mode smoke: `pack/` of every sample, or exactly the ids of `pack_ids` (samples.txt of a reused train run).
-    Mode full: the clip splits of T4 in dataset.json."""
+def p2_5_samples(run: Run, overwrite: bool = False, config: Path = DEFAULT_CONFIG) -> None:
+    """Build one sample per usable CoC label, with human corrections taking priority."""
     out = run.prepare("P2.5", overwrite=overwrite)
-    for sub in ("arrays", "pack"):
-        shutil.rmtree(out / sub, ignore_errors=True)
-    splits = None
-    if run.mode == "full":
-        split = json.loads((run.step_dir("T4") / "split.json").read_text())
-        splits = {c: v["split"] for c, v in split["clips"].items()}
+    shutil.rmtree(out / "arrays", ignore_errors=True)
+    clear_sample_pack(out)
     meta = export_phase2(run.step_dir("P2.2"), run.step_dir("P2.4") / "review.yaml",
-                         [run.step_dir("T1", c) for c in run.clips], out, config_path=config, splits=splits)
+                         [run.step_dir("T1", c) for c in run.clips], out, config_path=config)
     sources = [u["cot_source"] for u in meta["used"]]
     note = (f"{meta['num_samples']} mẫu ({sources.count('vlm')} câu VLM được duyệt ok, "
             f"{sources.count('human_corrected')} câu người sửa), bỏ {len(meta['skipped'])} câu")
-    if run.mode == "smoke":
-        _, records = read_samples(out)
-        ids = read_ids(pack_ids) if pack_ids is not None else [r["id"] for r in records]
-        packed = pack_phase1(out, out / "pack", ids)
-        how = f"đúng các mẫu đã train, id lấy từ `{pack_ids}`" if pack_ids is not None else "mọi mẫu"
-        note += f"; pack/ gồm {packed['num_samples']} mẫu, {how}"
     print(f"P2.5: {note}")
     run.record_step("P2.5", RUN, note=note)
 
 
 # ---- P2.6, P2.7 ----------------------------------------------------------------------------------------------
 def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, init_from: Path | None = None,
-               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None) -> None:
+               model_id: str = MODEL_ID, steps: int = 80, processor: str | None = None, pack_ids: Path | None = None,
+               *, mode: str = "smoke") -> None:
     """Phase 2 training from the phase 1 model (`init_from`, default P1.3 of the run: `adapter/` in mode smoke,
     `checkpoint/` in mode full). Trains on the pack (smoke) or the train split (full). `reuse`: a phase 2 train
     output folder to copy in instead; its samples.txt must be the samples of P2.5 it was trained on."""
-    src = run.step_dir("P2.5")
-    if run.mode == "smoke":
-        dataset, records = src / "pack", read_samples(src / "pack")[1]
-    else:
-        meta, all_records = read_samples(src)
-        dataset, records = src, [r for r in all_records if meta["clips"][r["clip_id"]]["split"] == "train"]
-    kind = KIND[run.mode]
-    _, every = read_samples(src)
+    dataset, records = train_set(run, "P2.5", pack_ids, mode=mode)
+    from tagdrive.train.phase2_train import KIND, train_phase2  # imports torch: kept out of module import
+
+    kind = KIND[mode]
     if reuse is not None:
+        _, every = read_samples(run.step_dir("P2.5"))
         trained = read_ids(reuse / "samples.txt")
         if trained != [r["id"] for r in records]:
             raise ValueError(f"{reuse}/samples.txt is not the train set of {dataset}")
@@ -247,15 +286,20 @@ def p2_6_train(run: Run, overwrite: bool = False, reuse: Path | None = None, ini
         if len(every) != len(trained):
             note += f"; P2.5 nay có {len(every)} mẫu, {len(every) - len(trained)} mẫu chưa được train"
         reuse_output(run, "P2.6", reuse, ["samples.txt", "loss.csv", kind, "generations.json", "predictions.npz"],
-                     overwrite, note)
+                     overwrite, note, mode)
         print(f"P2.6: dùng lại {reuse} ({note})")
         return
-    out = run.prepare("P2.6", overwrite=overwrite)
+    if init_from is None:
+        stage1_mode = model_training_mode(run, "P1.3")
+        if stage1_mode and stage1_mode != mode:
+            raise ValueError(f"P1.3 used mode {stage1_mode}; use --mode {stage1_mode} or pass a matching --init-from")
     init = init_from or run.step_dir("P1.3") / kind
+    out = run.prepare("P2.6", overwrite=overwrite)
     collator = Phase1Collator.from_pretrained(dataset, processor or str(run.data_root / VLM))
-    res = train_phase2(collator, records, init, out, run.mode, model_id, steps=steps)
+    res = train_phase2(collator, records, init, out, mode, model_id, steps=steps)
+    write_training_mode(out, mode)
     run.record_step("P2.6", RUN, note=f"{len(records)} mẫu, {steps} bước, từ `{_rel(run, init)}`; câu đúng "
-                    f"nguyên văn {res['identical_sentences']}/{len(records)}")
+                    f"nguyên văn {res['identical_sentences']}/{len(records)}", mode=mode)
 
 
 def p2_7_results(run: Run, overwrite: bool = False) -> None:
@@ -263,7 +307,8 @@ def p2_7_results(run: Run, overwrite: bool = False) -> None:
     out = run.prepare("P2.7", overwrite=overwrite)
     s = run.step_dir("P2.6")
     plot_phase2_loss(s / "loss.csv", out / "loss.png")
-    plot_phase2_answers(s / "predictions.npz", s / "generations.json", out / "answers.png", run.mode)
+    plot_phase2_answers(s / "predictions.npz", s / "generations.json", out / "answers.png",
+                        model_training_mode(run, "P2.6"))
     print(f"P2.7: {out / 'loss.png'}, {out / 'answers.png'}")
     run.record_step("P2.7", RUN)
 

@@ -88,29 +88,29 @@ STEPS: tuple[Step, ...] = (
     Step(
         "P1.1", "phase1", "01_samples", "Mẫu lái",
         "cắt mẫu theo t0: 8 camera × 4 ảnh (chỉ mục JPG), quỹ đạo quá khứ / tương lai, mã hoá 45 + 128 token",
-        ("clip chuẩn T1, mọi clip", "`split.json` của T4 (mode full)"),
-        ("samples.jsonl", "arrays/<clip>/<t0>.npz", "dataset.json", "checks.json", "pack/ (smoke)"),
-        view=("checks.json",), needs=("T1", "T4"),
+        ("clip chuẩn T1, mọi clip",),
+        ("samples.jsonl", "arrays/<clip>/<t0>.npz", "dataset.json", "checks.json"),
+        view=("checks.json",), needs=("T1",),
     ),
     Step(
         "P1.2", "phase1", "02_conversation", "Hội thoại và token của một mẫu",
-        "dựng hội thoại và collate một mẫu đúng như lúc train",
-        ("một mẫu của P1.1", "processor Qwen3-VL-8B (`data/hf`)"),
-        ("*_conversation.txt", "*_tokens.txt", "*_input.png", "*_answer.png"),
+        "kiểm cấu trúc mọi mẫu rồi dựng hội thoại và collate một mẫu minh hoạ",
+        ("mẫu của P1.1", "processor Qwen3-VL-8B (`data/hf`)"),
+        ("*_conversation.txt", "*_tokens.txt", "*_input.png", "*_answer.png", "sample_validation.json"),
         view=("*_input.png", "*_answer.png", "*_conversation.txt", "*_tokens.txt"), needs=("P1.1",),
     ),
     Step(
         "P1.3", "phase1", "03_train_vlm", "Stage 1: train VLM",
         "VLM học viết 128 token quỹ đạo tương lai",
-        ("`pack/` của P1.1 (smoke) hoặc tập train (full)", "Qwen3-VL-8B"),
-        ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)"),
+        ("mẫu P1.1: tập con (smoke) hoặc chia theo vùng (full)", "Qwen3-VL-8B"),
+        ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)", "training.json"),
         view=("loss.csv",), needs=("P1.1",), cost=TRAIN,
     ),
     Step(
         "P1.4", "phase1", "04_train_expert", "Stage 2: train action expert",
         "action expert học bằng flow matching, VLM đóng băng",
         ("model của P1.3", "mẫu của P1.1"),
-        ("loss.csv", "expert/", "predictions.npz", "errors.json"),
+        ("loss.csv", "expert/", "predictions.npz", "errors.json", "training.json"),
         view=("errors.json", "loss.csv"), needs=("P1.3", "P1.1"), cost=TRAIN,
     ),
     Step(
@@ -133,7 +133,7 @@ STEPS: tuple[Step, ...] = (
         "VLM (`gpt-6.1-terra`) viết Chain of Causation có cấu trúc: quyết định lái + thành phần quan trọng",
         ("keyframe P2.1", "16 ảnh `CAM_P_F` (2 Hz)", "meta-action dạng chữ", "prompt CoC có cấu trúc"),
         ("<clip>/cot_<t>.yaml", "usage.jsonl", "run.yaml"),
-        view=("*/cot_*.yaml", "run.yaml"), needs=("P2.1",), cost=API,
+        view=("*/cot_*.yaml", "run.yaml"), needs=("T1", "T2", "P2.1"), cost=API,
     ),
     Step(
         "P2.3", "phase2", "03_vlm_validation", "VLM tự kiểm tra",
@@ -141,28 +141,28 @@ STEPS: tuple[Step, ...] = (
         ("câu CoC của P2.2", "cùng bộ ảnh"),
         ("coc_eval_stage1_evidence.json(l)", "coc_eval_stage2_behavior.json(l)", "coc_eval_stage3_causal.json(l)",
          "usage.jsonl"),
-        view=("coc_eval_stage*.json",), needs=("P2.2",), cost=API,
+        view=("coc_eval_stage*.json",), needs=("T1", "P2.2"), cost=API,
     ),
     Step(
         "P2.4", "phase2", "04_human_review", "Người duyệt",
         "người duyệt từng câu: `ok` / `wrong` / `unsure`, câu sửa nếu có; code chỉ tạo khung, không ghi đè",
-        ("câu CoC của P2.2",),
+        ("câu CoC của P2.2", "điểm tự kiểm của P2.3"),
         ("review.yaml",),
-        view=("review.yaml",), needs=("P2.2",), cost=HUMAN, human=("review.yaml",),
+        view=("review.yaml",), needs=("P2.2", "P2.3"), cost=HUMAN, human=("review.yaml",),
     ),
     Step(
         "P2.5", "phase2", "05_samples", "Mẫu giải thích",
         "chọn câu train (câu người sửa > câu VLM được duyệt `ok`), ghép với trường của mẫu lái",
         ("câu CoC P2.2", "kết quả duyệt P2.4", "clip chuẩn T1"),
-        ("samples.jsonl", "arrays/", "dataset.json", "checks.json", "pack/ (smoke)"),
+        ("samples.jsonl", "arrays/", "dataset.json", "checks.json"),
         view=("checks.json",), needs=("T1", "P2.2", "P2.4"),
     ),
     Step(
         "P2.6", "phase2", "06_train", "Train phase 2",
         "model viết câu CoC rồi 128 token quỹ đạo; loss CE trên cả câu và quỹ đạo",
-        ("`pack/` của P2.5 (smoke) hoặc tập train (full)", "model phase 1 (P1.3) qua `--init-from`"),
+        ("mẫu P2.5: tập con (smoke) hoặc chia theo vùng (full)", "model phase 1 (P1.3) qua `--init-from`"),
         ("samples.txt", "loss.csv", "adapter/ (smoke) hoặc checkpoint/ (full)", "generations.json",
-         "predictions.npz"),
+         "predictions.npz", "training.json"),
         view=("generations.json",), needs=("P2.5", "P1.3"), cost=TRAIN,
     ),
     Step(
@@ -173,6 +173,8 @@ STEPS: tuple[Step, ...] = (
         view=("loss.png", "answers.png"), needs=("P2.6",),
     ),
 )
+
+TRAINING = frozenset({"T4", "P1.3", "P1.4", "P1.5", "P2.6", "P2.7"})
 
 BY_ID = {s.id: s for s in STEPS}
 
