@@ -1,227 +1,218 @@
 # tagdrive
 
-Pipeline that turns raw VF fleet clips into Alpamayo-style training data (VinUni internship project). It has three
-blocks: preprocessing (standard clip, meta-action, scenario tagger), phase 1 (learning to drive: images + past
-trajectory -> future trajectory) and phase 2 (learning to explain: a Chain-of-Causation sentence before the trajectory).
+Turn raw multi-camera driving logs into training data for vision-language-action (VLA) driving models, in the style
+of NVIDIA Alpamayo.
 
-## Setup
+The pipeline:
+
+1. normalises raw clips;
+2. tags driving events (ego meta-actions, cut-ins);
+3. builds two kinds of samples:
+   - **phase 1**, learning to drive: camera images and the past trajectory, with the future trajectory as target;
+   - **phase 2**, learning to explain: a Chain-of-Causation (CoC) sentence before the trajectory, labeled by a VLM
+     and reviewed by a person.
+
+A local web app shows every step on one canvas and covers reviewing labels and exporting datasets.
+
+## Features
+
+- **Preprocessing:** synchronised camera / NAV / calibration, ego-motion, meta-action tagging, and a cut-in tagger
+  (detection + tracking + rules in metres) evaluated against human labels.
+- **Training samples:**
+  - trajectory tokenisation;
+  - conversations in the Alpamayo 2 format;
+  - a Qwen3-VL collate function with loss masks.
+- **CoC labeling:**
+  - keyframe selection;
+  - VLM labeling and three-stage VLM validation (OpenAI Responses API);
+  - human review.
+- **Training:** smoke runs (QLoRA, small subset) and full fine-tuning code paths for both phases.
+- **Web app:**
+  - pipeline canvas with per-step metrics and checks;
+  - CoC review and cut-in labeling forms;
+  - dataset export;
+  - VI / EN interface.
+- **Reproducible runs:** each run lives in its own folder. `run.yaml` records what ran and what was reused, and a
+  generated `README.md` sits next to every step.
+
+## Requirements
+
+- Python 3.12 (conda recommended)
+- A clone of [NVlabs/alpamayo2](https://github.com/NVlabs/alpamayo2) next to this repository (trajectory tokens,
+  conversation format)
+- An NVIDIA GPU for the training steps; everything else runs on CPU
+- Optional:
+  - `ffmpeg` with libx264, for video playback in the web app;
+  - `zenity` or `kdialog` on Linux, for native folder dialogs (falls back to tkinter);
+  - Node.js, only to work on the frontend.
+
+## Installation
 
 ```bash
+conda create -n tagdrive python=3.12
 conda activate tagdrive
-# + [track] for detection/tracking (ultralytics, AGPL-3.0)
-pip install -e ".[dev,lidar,prep,coc,train,web]"
-# alpamayo2_super: trajectory tokens, conversation, action space
-pip install -e ../alpamayo2
-```
-
-Training in mode `smoke` (QLoRA 4-bit) also needs `peft` and `bitsandbytes`, and a GPU. The CoC steps that call the
-OpenAI API read `OPENAI_API_KEY` (exported, or in the git-ignored `.env`).
-
-## Data layout
-
-```
-VF/data/
-  raw/<clip>/          raw VF clips (8 cameras, LiDAR, NAV/IMU/vehicle CSV, calibration)
-  hf/                  tokenizer / config files (Qwen3-VL-8B-Instruct, Alpamayo2-Super)
-  weights/             yolo11s.pt
-  pipeline/<run-id>/   one run: README.md, run.yaml, steps.json, preprocess/, phase1/, phase2/
-```
-
-A run id is `<YYYY-MM-DD>_<suffix>[_b..]`. Runs created from the web use `_full`; older runs use `_smoke`. The
-suffix is only part of the name: the data pipeline has no mode and always writes every sample, and the training
-mode is the `--mode` option of the training steps (default `smoke`). Each step writes to its own folder,
-with a generated `README.md` (inputs, what it does, outputs, embedded figures) that reads well in VS Code's
-Markdown preview. `run.yaml` records, for each step, whether it ran (`run`, with date and commit), reused an earlier
-output (`reuse`, with its source) or was skipped. `steps.json` is the step table in machine-readable form.
-Paths inside a run are relative, so the whole `data/` tree can move to another machine. Set `$TAGDRIVE_DATA`
-to use a data folder other than `VF/data`.
-
-## Running
-
-```bash
-# T1 T2 T3 T3e
-python scripts/preprocess.py all --run 2026-12-01_smoke
-# P1.1 ... P1.5
-python scripts/phase1.py all --run 2026-12-01_smoke
-python scripts/phase2.py p2.1 --run 2026-12-01_smoke
-# cost of P2.2 + P2.3, no API call
-python scripts/phase2.py p2.2 --run 2026-12-01_smoke --estimate
-# PAID: OpenAI API
-python scripts/phase2.py p2.2 p2.3 p2.4 --run 2026-12-01_smoke --api
-# a person fills phase2/04_human_review/review.yaml, then:
-python scripts/phase2.py p2.5 p2.6 p2.7 --run 2026-12-01_smoke
-```
-
-Each script's docstring lists its steps and options (`--clips`, `--overwrite`, `--reuse-*`, `--pack-ids`,
-`--init-from`, `--model`, `--steps`, `--mode`). Rules the code enforces:
-
-- A step refuses to write over existing output unless `--overwrite`.
-- Files written by a person (`preprocess/03_scenario_tagger/eval/human_labels/`, `phase2/04_human_review/review.yaml`)
-  are never overwritten, not even with `--overwrite`.
-- P2.2 and P2.3 call the paid API only with `--api`.
-- `--reuse-*` copies a train / VLM output made elsewhere, after checking it matches the run's samples.
-- Training steps (P1.3, P1.4, P2.6) need a GPU. The default `--mode smoke` uses 4-bit QLoRA for VLM training
-  on a small subset. `--mode full` uses bf16 with the vision encoder at 0.1× the learning rate on the train split
-  computed from clip regions with `configs/split.yaml`. Full fine-tuning of the 8B model needs FSDP or ZeRO-3,
-  which is not wired up. P1.4 trains the action expert with the P1.3 VLM frozen in either mode.
-
-## Web
-
-The web app listens on `127.0.0.1`. See [Handoff to the mentor](#handoff-to-the-mentor) for the dependencies
-needed to run the pipeline steps.
-
-```bash
-# http://127.0.0.1:8000
-python scripts/serve_web.py
-python scripts/serve_web.py --data /path/to/data --port 8765
-```
-
-- Choose **Pipeline definition** (Định nghĩa pipeline) in the **Run** selector to see the pipeline and its
-  dependencies. Click a node to see the step's purpose, inputs, outputs and checks.
-- Select a run by date and clip count. The canvas shows step status and failed checks. Select a node to open
-  its panel and use the action at the top.
-  - **Overview** (Tổng quan) starts with the step's purpose, input and output, followed by metrics and checks.
-  - **Data** (Dữ liệu) shows clips, images, timelines or samples, depending on the step. Review CoC in P2.4
-    after P2.3 and label cut-in segments in T3e.
-  - **Technical** (Kỹ thuật) shows output files grouped by type, parameters and the log from the latest job.
-- Click **New run** (Run mới) and tick the clips to include. Use **Add clip from folder…** (Thêm clip từ thư mục…)
-  to browse for a new clip. Before linking the folder into `data/raw/`, the app checks for all 8 camera folders,
-  a NAV CSV and calibration valid on the recording date. Click **Create run** (Tạo run) and follow the canvas.
-- Click **Dataset export** in E1 or E2 to export every sample. E1 opens after P1.2 passes; until then the panel
-  says why (P1.2 not run, out of date, or N samples with structural errors, listed in P1.2's Data tab). Runs made
-  before 02/12 need one P1.2 rerun (structural check only, no API call). The dialog estimates the package size and
-  lets you change the destination folder. The export history lists previous destinations.
-- Folder selection uses the desktop dialog. On Linux, the app tries `zenity` first, then `kdialog` or
-  `tkinter` if those tools are unavailable. On Windows, it uses `tkinter`. If the desktop dialog is unavailable,
-  the app opens its built-in folder picker. Folders are accepted under your home or the data root, and also any
-  folder you picked in the desktop dialog (for example an external drive).
-- Use **VI / EN** in the top bar to switch languages. The browser remembers your choice and defaults to Vietnamese.
-  Hover over terms with dotted underlines for definitions.
-
-- The data root comes from `--data`, then `$TAGDRIVE_DATA`, then `VF/data` (`tagdrive.pipeline.default_data_root()`).
-- The prebuilt frontend in `src/tagdrive/server/static/` runs offline. Node is only needed to develop `web/`
-  (`npm --prefix web ci`, then `npm --prefix web run build`).
-- Install **ffmpeg with libx264** (`pacman -S ffmpeg`, `apt install ffmpeg` or `brew install ffmpeg`) to watch video.
-  The web transcodes MPEG-4 Part 2 video to H.264 on demand and caches it in `<run>/.web/cache/video/`.
-- Use the mentor's own OpenAI key. Export `OPENAI_API_KEY` or put it in `tagdrive/.env` (git-ignored). In P2.2 or
-  P2.3, click **Estimate cost** (Ước tính chi phí), check the run total and confirm with **Call API ({cost})**
-  (Gọi API ({cost})), where `{cost}` is the displayed total. This runs both P2.2 and P2.3 (`store=False`). Other
-  steps still work without a key.
-- Run P1.3, P1.4, P1.5, P2.6 and P2.7 with the scripts under [Training](#training).
-
-**Review files, sample packs and caches**
-
-- `phase2/04_human_review/review.yaml` stores P2.4 reviews. The web saves one entry at a time and backs up the file
-  to `04_human_review/.history/review_<time>.yaml` before each save. Saves return 409 while a job is running.
-- `preprocess/03_scenario_tagger/eval/human_labels/<clip>.yaml` stores cut-in labels per clip. Before each save the
-  web backs up the file, including comments, to `human_labels/.history/<clip>_<time>.yaml`. Re-run T3e to update
-  TP / FP / FN.
-- E1 and E2 write `<folder>/<run>_phase<N>_<YYYYMMDD-HHMMSS>/` and default to `data/exports/<run>/`. The index at
-  `data/exports/index.jsonl` also records packages published in other folders. The package layout is in
-  `docs/training_handoff.md`. `<run>/.web/` holds video and frame caches and job state.
-
-The web saves both human-owned files via a temporary file and `os.replace`.
-
-## Handoff
-
-Sending this source code to the mentor raises no data issue: the data is on the mentor's side. Git holds no data
-(`/data/` is ignored), and the web sends nothing out except P2.2 / P2.3 after the confirm.
-
-### Install
-
-```bash
-conda create -n tagdrive python=3.12 && conda activate tagdrive
 pip install -e ".[dev,lidar,prep,coc,train,track,web]"
-# clone of github.com/NVlabs/alpamayo2 next to this repo
 pip install -e ../alpamayo2
 ```
 
-`[web]` alone is enough to start the server and to run the cheap steps that need no torch (it imports no torch). The
-other extras are for running the steps: `[track]` brings ultralytics (AGPL-3.0), `[train]` and `[coc]` bring torch. Smoke
-training also needs `peft` and `bitsandbytes`. `pip install -e ../alpamayo2` is required before P1.1 to P1.4 and
-P2.5 / P2.6 (trajectory tokens, conversation, action space), also when only exporting packs from the web.
+Optional dependency groups:
 
-Files that are not in git, under the data root:
+| Extra | For |
+|---|---|
+| `web` | the web app (no torch needed) |
+| `prep` | raw clip → standard clip, samples |
+| `lidar` | LiDAR-based ground height |
+| `track` | the cut-in tagger (ultralytics, AGPL-3.0) |
+| `coc` | CoC labeling through the OpenAI API |
+| `train` | sample collation and training (QLoRA smoke runs also need `peft` and `bitsandbytes`) |
+| `dev` | tests |
 
-| File                                  | Used by                                                               |
-| ------------------------------------- | --------------------------------------------------------------------- |
-| `data/weights/yolo11s.pt`             | T3 cut-in tagger (YOLO11s)                                            |
-| `data/hf/Qwen3-VL-8B-Instruct/`       | tokenizer + processor (no weights needed) for P1.1, P1.2, pack export |
-| `data/hf/Alpamayo2-Super/config.json` | trajectory tokenizer config                                           |
+## Configuration
 
-Exported packs point their trajectory tokenizer config at `data/hf/...`, so the training machine needs `data/hf/`
-too (keep the same relative layout next to the pack).
+Copy the example environment file and fill in what you need:
 
-### Calibration
+```bash
+cp .env.example .env
+```
 
-Calibration is shared per vehicle and split into periods by date: `Calibration_params/<vehicle>_Extrinsics_By_Dates.json`
-holds `periods` with `[valid_from, valid_to)`. VF6*01 has one period, `2026-02-28_2026-03-19` (`valid_from`
-2026-02-28, `valid_to` 2026-03-20 exclusive, so 28/02 to 19/03 inclusive). The date comes from the clip folder name
-(`YYYYMMDD*...`). A clip of another vehicle, or from a date outside every period, makes T1 stop with
-`no extrinsics period covers <date>` and write no clip output. The folder picker in **New run** checks this before accepting the clip.
+| Variable | Where | Purpose |
+|---|---|---|
+| `OPENAI_API_KEY` | `.env` or shell | Paid CoC steps (P2.2, P2.3). All other steps work without it. |
+| `TAGDRIVE_DATA` | shell | Data root. Defaults to `../data` next to the repository. `--data` overrides it. |
 
-### Adding a clip
+`.env` is git-ignored and never written by the code. A variable exported in the shell takes precedence over `.env`.
 
-Follow **New run** under [Web](#web). On Linux and macOS the symlink in `data/raw/` points to the original clip folder.
-On Windows, adding a clip through the picker requires permission to create directory symlinks. You can also place a
-clip directly under `data/raw/`. Then create a run and run the data steps from the web or with the scripts above.
+Step settings live in `configs/`:
+
+| File | Settings |
+|---|---|
+| `prep.yaml` | clip preparation |
+| `cut_in.yaml` | cut-in tagger |
+| `coc.yaml` | CoC labeling model and prompts |
+| `split.yaml` | train / val / test split |
+
+### Data layout
+
+```
+data/
+  raw/<clip>/          raw clips: CAMERA/, LIDAR_TOP/, OTHERS/ (NAV, IMU, vehicle CSVs), calibration
+  hf/                  tokenizer and config files (Qwen3-VL processor, Alpamayo2-Super config.json)
+  weights/             detector weights (yolo11s.pt)
+  pipeline/<run-id>/   one run: run.yaml, steps.json, README.md, preprocess/, phase1/, phase2/
+  exports/             exported datasets and their index
+```
+
+Data is never committed.
+
+## Usage
+
+### Web app
+
+```bash
+python scripts/serve_web.py
+# or: python scripts/serve_web.py --data /path/to/data --port 8765
+```
+
+Open <http://127.0.0.1:8000>. The server only listens on localhost.
+
+- **Run selector:** pick an existing run, or **Pipeline definition** to see every step with its inputs and outputs.
+- **Node panel:** click a node to open it. **Overview** shows the step's goal, metrics and checks, **Data** draws
+  its real outputs, and **Technical** lists files and the job log.
+- **New run:** add a clip folder and create a run, then run the data steps from the canvas.
+- **Review:** CoC labels are reviewed in P2.4, and cut-in segments are labeled in T3e.
+- **Export:** export a dataset from E1 (phase 1) or E2 (phase 2). E1 opens once P1.2 has checked every sample.
+- **Paid steps:** P2.2 and P2.3 always show a cost estimate and ask for confirmation before calling the API.
+
+### Command line
+
+Each block of the pipeline has one script. Run ids look like `2026-12-01_full` (date, a suffix, optional `_b`, `_c`
+for later runs that day).
+
+```bash
+# preprocessing: T1 standard clip, T2 meta-action, T3 cut-in, T3e evaluation
+python scripts/preprocess.py all --run 2026-12-01_full
+
+# phase 1 samples and checks
+python scripts/phase1.py p1.1 p1.2 --run 2026-12-01_full
+
+# phase 2: keyframes, cost estimate (no API call), then the paid labeling steps
+python scripts/phase2.py p2.1 --run 2026-12-01_full
+python scripts/phase2.py p2.2 --run 2026-12-01_full --estimate
+python scripts/phase2.py p2.2 p2.3 --run 2026-12-01_full --api
+
+# after human review (phase2/04_human_review/review.yaml)
+python scripts/phase2.py p2.4 p2.5 --run 2026-12-01_full
+```
+
+Run any script with `--help` to see its steps and options.
+
+The scripts follow these rules:
+
+- A step does not overwrite existing output unless you pass `--overwrite`.
+- Files written by people (review and label files) are never overwritten.
+- The API is called only with `--api`.
 
 ### Training
 
-Training is not on the web. P1.3, P1.4 and P2.6 need a GPU; P1.5 and P2.7 only draw figures from the outputs and need
-none (they are not in the web either). On a GPU machine, with the same data root:
+Training runs from the command line on a GPU machine:
 
 ```bash
-# stage 1 VLM, stage 2 expert, figures
-python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_full --mode smoke --steps 160
-# phase 2 training, figures
-python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_full --mode smoke --steps 80
+python scripts/phase1.py p1.3 p1.4 p1.5 --run 2026-12-01_full --mode smoke
+python scripts/phase2.py p2.6 p2.7 --run 2026-12-01_full --mode smoke
 ```
 
-Use the same mode for P1.3 and P1.4. P2.6 defaults to the matching model from P1.3. `--init-from` can point to an
-`adapter/` for `smoke` or a `checkpoint/` for `full`. Each training step records its mode in `training.json` and in
-its `run.yaml` entry.
+There are two modes:
 
-`--model` sets the base VLM (default `Qwen/Qwen3-VL-8B-Instruct`, downloaded from Hugging Face into
-`~/.cache/huggingface`). `--reuse-vlm`, `--reuse-expert`, `--reuse-train` copy in a result trained elsewhere.
-Mode `smoke` selects up to 16 evenly spaced samples by default. A legacy pack can still be used if every ID in it
-exists in the current sample list. Rerunning P1.1 or P2.5 removes the generated pack. Pass `--pack-ids` to P1.3 or
-P2.6 in `smoke` to use exact IDs from a prior run. The sample format and pack layout are in `docs/training_handoff.md`.
+- `--mode smoke` (the default): QLoRA 4-bit on a small evenly spaced subset, to check the pipeline end to end.
+- `--mode full`: full fine-tuning on a region-based train split. For an 8B model this needs multi-GPU sharding
+  (FSDP / ZeRO-3), which is not wired up yet.
 
-## Steps
+## Project structure
 
-| Block         | Steps                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `preprocess/` | T1 standard clip, T2 meta-action, T3 cut-in tagger, T3e tagger vs human labels                                            |
-| `phase1/`     | P1.1 samples, P1.2 structural checks and one collated example, P1.3 stage 1 VLM, P1.4 stage 2 action expert, P1.5 figures |
-| `phase2/`     | P2.1 keyframes, P2.2 CoC by the VLM, P2.3 VLM validation, P2.4 human review, P2.5 samples, P2.6 training, P2.7 figures    |
+```
+configs/             step settings
+scripts/             entry points: preprocess.py, phase1.py, phase2.py, serve_web.py
+src/tagdrive/
+  pipeline/          step table, run folders, one function per step
+  data/              clip loaders (cameras, NAV, calibration, LiDAR)
+  prep/              raw clip -> standard clip, samples, split
+  taggers/, lane.py  meta-action and cut-in taggers, ego-lane boundaries
+  evaluate.py        temporal IoU against human labels
+  coc/               CoC labeling, validation, prompts
+  train/             trajectory tokens, conversation, export, collate, training, figures
+  server/            FastAPI backend of the web app (prebuilt frontend in server/static/)
+web/                 React frontend
+third_party/         vendored meta-action code from NVlabs/alpamayo-coc-autolabeler (Apache-2.0)
+tests/               pytest suite
+docs/                handoff and design documents
+```
 
-E1 and E2 (dataset export) close the data pipeline. Splitting into train / val / test is not a data step: P1.3
-and P2.6 compute it at training time in mode `full` (`configs/split.yaml`).
+## Development
 
-The full table (inputs, outputs, files to look at) is `src/tagdrive/pipeline/steps.py`, and the same table is
-written to each run's `steps.json` and `README.md`.
+```bash
+pytest
+npm --prefix web ci
+npm --prefix web test
+npm --prefix web run build
+npm --prefix web run dev
+```
 
-Design records (in Vietnamese, under `docs/ai/`; each starts with what changed after it was written):
+- `pytest` runs the Python tests.
+- `npm --prefix web test` runs the frontend unit tests.
+- `npm --prefix web run build` rebuilds `src/tagdrive/server/static/`. Commit the result.
+- `npm --prefix web run dev` starts the frontend dev server.
 
-- `requirements/2026-11-28-feature-refactor.md`: step table, naming, comparison with the outputs the refactor replaced.
-- `requirements/2026-12-01-feature-web-ui.md`: first web app (backend still in use).
-- `requirements/2026-12-02-feature-web-ui-v2.md`: current web (canvas, node panel, VI/EN), with its plan in `planning/`.
+## Documentation
 
-## Code
+- [`docs/training_handoff.md`](docs/training_handoff.md): sample format, export packages, and how to load samples
+  for training.
+- [`docs/labeling/cut_in.md`](docs/labeling/cut_in.md): cut-in labeling guideline.
+- [`docs/ai/`](docs/ai/): requirements, design and plans of each feature.
 
-- `tagdrive.pipeline`: the step table, run folders, one function per step (`preprocess.py`, `phase1.py`, `phase2.py`).
-- `tagdrive.prep`: raw clip -> standard clip (frame index per camera, egomotion, calibration, quality report),
-  samples at any t0 (keys as `load_physical_aiavdataset` of NVlabs/alpamayo2), checks, split.
-- `tagdrive.taggers`, `tagdrive.lane`, `tagdrive.evaluate`: meta-action, cut-in (detection + tracking + rules in
-  metres), temporal IoU against human labels.
-- `tagdrive.coc`: Alpamayo CoC auto-labeling (keyframes, VLM label, 3 validation stages, review file). Prompts are
-  copied from the autolabeler so they can be edited: `src/tagdrive/coc/prompts/`.
-- `tagdrive.train`: trajectory tokens, conversation, export, collate for Qwen3-VL, stage 1 / stage 2 / phase 2
-  training, figures.
-- `tagdrive.server`: FastAPI app behind the web (run reports, jobs, review and label saves, export, folder dialogs).
-  `web/`: the React frontend; its build is committed in `src/tagdrive/server/static/`.
+## Acknowledgements
 
-Sample format and how to load it for training: `docs/training_handoff.md`.
-
-Mentor data and everything derived from it (images, indexes, outputs) stay outside git.
+- Builds on [NVlabs/alpamayo2](https://github.com/NVlabs/alpamayo2) and
+  [NVlabs/alpamayo-coc-autolabeler](https://github.com/NVlabs/alpamayo-coc-autolabeler) (Apache-2.0); see
+  `third_party/alpamayo_coc/NOTICE.md`.
+- The cut-in tagger uses [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0). It is an optional
+  extra.
